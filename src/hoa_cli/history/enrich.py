@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -214,7 +214,7 @@ def load_outcomes(
     return outcomes
 
 
-def _record_field(record: Mapping[str, object], field: str) -> str | None:
+def record_field(record: Mapping[str, object], field: str) -> str | None:
     """Resolve a join_key field on a span or skeleton (checking nested metadata fallback)."""
     meta = record.get("metadata")
     meta_dict = meta if isinstance(meta, Mapping) else {}
@@ -274,7 +274,7 @@ def _session_matches_join_key(
         return False
     for field, expected in join_key.items():
         observed = [
-            val for rec in records if (val := _record_field(rec, field)) is not None
+            val for rec in records if (val := record_field(rec, field)) is not None
         ]
         if not observed:
             return False
@@ -296,9 +296,9 @@ def _is_settlement_span(span: Mapping[str, object]) -> bool:
     return span.get("is_settlement") is True
 
 
-def _span_target_rank(
-    orig_idx: int, span: Mapping[str, object]
-) -> tuple[int, int, int, int]:
+def span_target_rank(span: Mapping[str, object]) -> tuple[int, int, int]:
+    """Rank a span as the outcome target: a settlement span first, then the latest end, then the
+    latest start. Callers break ties themselves."""
     is_settlement = 1 if _is_settlement_span(span) else 0
     end_pos = _optional_int(span.get("l_end"))
     if end_pos is None:
@@ -310,8 +310,31 @@ def _span_target_rank(
         is_settlement,
         end_pos if end_pos is not None else -1,
         start_pos if start_pos is not None else -1,
-        orig_idx,
     )
+
+
+def link_outcomes[K: Hashable](
+    sessions: Mapping[K, Sequence[Mapping[str, object]]],
+    outcomes: Sequence[ExternalOutcome],
+    *,
+    session_id: Callable[[K], str],
+) -> dict[K, list[int]]:
+    """Map each session to the indices of the outcomes that join it, in outcome order.
+
+    An outcome whose join_key names a session_id is tried only on sessions with that id; any
+    other outcome is tried on every session, in mapping order. A session joins when its records
+    satisfy every join_key field and none of them conflicts.
+    """
+    by_id: dict[str, list[K]] = {}
+    for key in sessions:
+        by_id.setdefault(session_id(key), []).append(key)
+    links: dict[K, list[int]] = {}
+    for index, outcome in enumerate(outcomes):
+        key_sid = outcome.join_key.get("session_id")
+        for key in sessions if key_sid is None else by_id.get(key_sid, ()):
+            if _session_matches_join_key(sessions[key], outcome.join_key):
+                links.setdefault(key, []).append(index)
+    return links
 
 
 def _validate_history_record(
@@ -329,7 +352,7 @@ def _validate_history_record(
                 f"{loc}: 'external_outcomes' must be a list of JSON objects when present"
             )
     if is_skeleton:
-        sid = _record_field(record, "session_id")
+        sid = record_field(record, "session_id")
         if not sid:
             raise ValueError(
                 f"{loc}: skeleton record missing non-empty 'id' or 'session_id'"
@@ -466,19 +489,12 @@ def enrich_history(
         for sid in all_sids
     }
 
-    session_outcome_indices: dict[str, list[int]] = {}
-    matched_outcome_indices: set[int] = set()
-
-    for out_idx, outcome in enumerate(outcomes):
-        key_sid = outcome.join_key.get("session_id")
-        if key_sid is not None:
-            candidate_sids = [key_sid] if key_sid in session_records else []
-        else:
-            candidate_sids = all_sids
-        for sid in candidate_sids:
-            if _session_matches_join_key(session_records[sid], outcome.join_key):
-                session_outcome_indices.setdefault(sid, []).append(out_idx)
-                matched_outcome_indices.add(out_idx)
+    session_outcome_indices = link_outcomes(
+        session_records, outcomes, session_id=lambda sid: sid
+    )
+    matched_outcome_indices = {
+        index for indices in session_outcome_indices.values() for index in indices
+    }
 
     enriched_spans: list[dict[str, object]] = list(spans)
     span_sessions_enriched = 0
@@ -488,7 +504,7 @@ def enrich_history(
             continue
         span_sessions_enriched += 1
         target_idx, target_span = max(
-            sessions[sid], key=lambda item: _span_target_rank(item[0], item[1])
+            sessions[sid], key=lambda item: (*span_target_rank(item[1]), item[0])
         )
         updated, promoted = _apply_outcomes(
             target_span, [outcomes[i] for i in matched_ids], promote_pivot=True
