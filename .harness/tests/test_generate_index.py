@@ -332,7 +332,8 @@ class CheckDriftTests(unittest.TestCase):
                  "retired.alpha is a current skill"),
                 ('[retired.old]\nreplacement = "alpha"\nreason = " "\n',
                  "retired.old needs non-empty replacement and reason"),
-                ('[retired', "invalid TOML")):
+                ('[retired', "invalid TOML"),
+                ('retired = "old"\n', "retired must be a table")):
             with self.subTest(error=error):
                 registry.write_text(text, encoding="utf-8")
                 with patch("sys.stderr", new_callable=io.StringIO) as stderr:

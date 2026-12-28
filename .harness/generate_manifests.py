@@ -42,7 +42,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
-from lib import generated  # noqa: E402
+from lib import catalog, generated  # noqa: E402
 from lib import skill_metadata as sm  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
@@ -165,17 +165,6 @@ def read_project_version(root: Path = ROOT) -> str:
     return version.strip()
 
 
-def _first_sentence(text: str) -> str:
-    cleaned = " ".join(text.split())
-    if not cleaned:
-        return ""
-    for sep in (". ", "; "):
-        idx = cleaned.find(sep)
-        if idx > 0:
-            return cleaned[:idx].strip()
-    return cleaned.rstrip(".")
-
-
 def collect_general_skills(root: Path = ROOT, *, ctx: CheckContext | None = None) -> list[GeneralSkill]:
     """Discover curated general skills strictly under ``skills/<category>/<name>/SKILL.md``."""
     if ctx is None:
@@ -206,11 +195,10 @@ def collect_general_skills(root: Path = ROOT, *, ctx: CheckContext | None = None
         if name in seen_names:
             raise ValueError(f"duplicate general skill name: {name!r}")
         seen_names.add(name)
-        summary = " ".join(meta.get("summary", "").split())
-        if not summary:
-            description = parsed.data.get("description")
-            if isinstance(description, str):
-                summary = _first_sentence(description)
+        description = parsed.data.get("description")
+        summary = catalog.note(
+            meta.get("summary"), description if isinstance(description, str) else None
+        )
         if not summary:
             raise ValueError(f"missing summary/description in {skill_md}")
         collected.append(GeneralSkill(

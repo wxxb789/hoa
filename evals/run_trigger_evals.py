@@ -26,8 +26,6 @@ import json
 import sys
 from pathlib import Path
 
-import yaml
-
 EVALS = Path(__file__).resolve().parent
 ROOT = EVALS.parent
 for _p in (ROOT / ".harness", ROOT / ".harness" / "lib"):
@@ -35,6 +33,7 @@ for _p in (ROOT / ".harness", ROOT / ".harness" / "lib"):
         sys.path.insert(0, str(_p))
 
 import generate_index as gi  # noqa: E402
+from lib.catalog import external_skills  # noqa: E402
 import skill_metadata as sm  # noqa: E402
 
 REQUIRED_TOP = {"purpose", "procedure", "cases"}
@@ -119,31 +118,8 @@ def visible_routable_hoa_skill_names(root: Path = ROOT) -> set[str]:
 
 def external_catalog_rows(root: Path = ROOT) -> list[tuple[str, str, str]]:
     """Return (name, 'external-skill', description) for curated external skills from catalog/external-skills.yaml."""
-    manifest_path = root / "catalog" / "external-skills.yaml"
-    if not manifest_path.is_file():
-        return []
-    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
-    sources = manifest.get("sources") if isinstance(manifest, dict) else {}
-    if not isinstance(sources, dict):
-        return []
-    rows: list[tuple[str, str, str]] = []
-    seen: set[str] = set()
-    for _source_name, spec in sorted(sources.items()):
-        if not isinstance(spec, dict):
-            continue
-        include_map = spec.get("include") or {}
-        if not isinstance(include_map, dict):
-            continue
-        for rel_skill, reason in sorted(include_map.items()):
-            leaf = Path(str(rel_skill)).name
-            if leaf in seen:
-                continue
-            description = str(reason).strip() if isinstance(reason, str) else ""
-            if not description:
-                continue
-            seen.add(leaf)
-            rows.append((leaf, "external-skill", description))
-    return rows
+    included, _excluded = external_skills(root)
+    return [(leaf, "external-skill", reason) for leaf, reason in included.items()]
 
 
 def runtime_catalog_rows(

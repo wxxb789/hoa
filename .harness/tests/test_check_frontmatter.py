@@ -73,6 +73,10 @@ class CheckFrontmatterTests(unittest.TestCase):
         path = self.skill("wrong-name", valid_frontmatter("other"))
         findings = frontmatter.check_skill(path)
         self.assertTrue(any("does not match directory" in finding for finding in findings))
+        padded = self.skill("padded", valid_frontmatter("padded").replace(
+            "name: padded", 'name: " padded "'))
+        self.assertTrue(any("does not match directory" in finding
+                            for finding in frontmatter.check_skill(padded)))
 
     def test_empty_description_fails(self):
         text = valid_frontmatter("empty-desc").replace(
@@ -304,6 +308,29 @@ metadata:
         self.assertIn("description references retired or excluded skill 'old-skill'", out)
         self.assertIn("description references retired or excluded skill 'ce-retro'", out)
         self.assertIn("[retired.old-skill] replacement 'ce-plan'", out)
+
+    def test_registries_the_index_generator_rejects_are_findings(self):
+        self.skill("alpha")
+        retired = self.tmp / ".harness" / "retired_skills.toml"
+        manifest = self.tmp / "catalog" / "external-skills.yaml"
+        retired.parent.mkdir()
+        manifest.parent.mkdir()
+        for path, text, message in (
+                (retired, "[retired\n", "invalid TOML"),
+                (retired, '[retired.old-x]\nreplacement = 3\nreason = "r"\n',
+                 "retired.old-x needs non-empty replacement and reason"),
+                (retired, '[retired.alpha]\nreplacement = "beta"\nreason = "r"\n',
+                 "retired.alpha is a current skill"),
+                (manifest, "sources: [unclosed\n", "invalid YAML"),
+                (manifest, "sources:\n  a: {}\n  a: {}\n", "duplicate YAML key 'a'")):
+            with self.subTest(message=message):
+                retired.unlink(missing_ok=True)
+                manifest.unlink(missing_ok=True)
+                path.write_text(text, encoding="utf-8")
+                code, out, _ = self.run_main()
+                self.assertEqual(code, 1)
+                self.assertIn(str(Path(path.parent.name, path.name)), out)
+                self.assertIn(message, out)
 
 
 if __name__ == "__main__":

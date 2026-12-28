@@ -41,20 +41,19 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-import yaml
-
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 ROOT = HARNESS_DIR.parent
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR, ROOT / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from lib.catalog import EXTERNAL_MANIFEST, ManifestError, load_external_manifest  # noqa: E402
 from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 from hoa_cli.deps.manager import build_npx_skills_add_argv, format_command  # noqa: E402
 
-DEFAULT_MANIFEST = ROOT / "catalog" / "external-skills.yaml"
+DEFAULT_MANIFEST = ROOT / EXTERNAL_MANIFEST
 REQUIRED_SOURCE_KEYS = ("repo", "branch", "skill_root", "install_source")
 _SIBLING_REF_RE = re.compile(
     r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
@@ -75,10 +74,6 @@ def _clean_ref_tail(token: str) -> str:
             break
         cleaned = cleaned[:-1]
     return cleaned
-
-
-class ManifestError(ValueError):
-    """Raised when catalog/external-skills.yaml violates schema invariants."""
 
 
 def _git_path(value: str) -> PurePosixPath:
@@ -105,44 +100,6 @@ def _github_repo(value: str) -> PurePosixPath:
     if len(path.parts) != 2 or url.path != value:
         raise ManifestError(f"GitHub repository must be owner/name: {value!r}")
     return path
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """YAML SafeLoader that rejects duplicate mapping keys."""
-
-
-def _construct_mapping_unique(
-    loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False
-) -> dict[Any, Any]:
-    mapping: dict[Any, Any] = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
-            raise ManifestError(
-                f"duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}"
-            )
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
-
-
-_UniqueKeyLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_mapping_unique,
-)
-
-
-def load_manifest(path: Path) -> dict[str, Any]:
-    """Load and parse the YAML manifest, rejecting duplicate keys."""
-    if not path.is_file():
-        raise ManifestError(f"manifest not found: {path}")
-    raw = path.read_text(encoding="utf-8")
-    try:
-        data = yaml.load(raw, Loader=_UniqueKeyLoader)
-    except yaml.YAMLError as exc:
-        raise ManifestError(f"invalid YAML in {path}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ManifestError(f"manifest root must be a mapping: {path}")
-    return data
 
 
 def _validate_skill_map(source_name: str, field: str, raw: Any) -> dict[str, str]:
@@ -725,7 +682,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        data = load_manifest(args.manifest)
+        data = load_external_manifest(args.manifest)
     except ManifestError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -898,9 +855,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run(ctx: CheckContext) -> CheckResult:
-    manifest_path = ctx.root / "catalog" / "external-skills.yaml"
+    manifest_path = ctx.root / EXTERNAL_MANIFEST
     try:
-        data = load_manifest(manifest_path)
+        data = load_external_manifest(manifest_path)
     except ManifestError as exc:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     errors = validate_manifest(data)
