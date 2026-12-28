@@ -159,7 +159,15 @@ def parse_omp_root(
         for key, value in session_facts(events).items():
             facts[key] += value
         turn_index = 0
+        current_provider = meta["provider"] or ""
+        current_model = meta["model"] or ""
         for row, row_events in entries:
+            if row.get("type") == "model_change":
+                current_provider, current_model = split_model_identity(
+                    _as_str(row.get("provider")) or "",
+                    _as_str(_first(row.get("modelId"), row.get("model"))) or "",
+                )
+                continue
             if row.get("type") == "session" and row is not header:
                 # A file can hold more than one session header (HOA cohort fixtures).
                 meta = session_meta(row)
@@ -179,7 +187,10 @@ def parse_omp_root(
                 _first(
                     message.get("latency_ms"),
                     message.get("duration_ms"),
+                    message.get("durationMs"),
                     row.get("latency_ms"),
+                    row.get("duration_ms"),
+                    row.get("durationMs"),
                     row.get("duration"),
                 )
             )
@@ -196,6 +207,11 @@ def parse_omp_root(
                 provider, model = split_model_identity(
                     source_event.provider, source_event.model
                 )
+                if source_event.kind == "assistant" or row.get("type") == "message":
+                    # A turn without its own identity runs on the session's current model.
+                    provider = provider or current_provider
+                    model = model or current_model
+                    current_provider, current_model = provider, model
                 records.append(
                     _record(
                         record_id=f"{source}:{rel}:{turn_index}",

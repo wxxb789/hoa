@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ..history import agy_log
 from ..history.redact import (
@@ -420,15 +421,18 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     transcript.observable.difference_update(transcript.incomplete_detectors)
 
 
-def _omp_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
+def _omp_steps(transcript: Transcript, rows: list[tuple[dict, str]], path: str) -> None:
     branches = Branches()
+    copied = omp_log.copied_keys(Path(path))
     for row, locator in rows:
         if not row:
             transcript.boundary()
             continue
+        if omp_log.entry_key(row) in copied:
+            continue  # a fork's copy of its parent's entry belongs to the parent
         line = int(locator.rpartition(":")[2] or 0)
         events = omp_log.decode(row, locator, line)
-        if not events:
+        if not events or all(event.kind == "usage" for event in events):
             branches.note(str(row.get("id") or ""), str(row.get("parentId") or ""))
             continue
         # Do not compare retries across branches of an append-only session tree.
@@ -523,7 +527,7 @@ def observe_transcript(
     if kind == "codex":
         _codex_steps(transcript, rows)
     elif kind == "omp/pi":
-        _omp_steps(transcript, rows)
+        _omp_steps(transcript, rows, path)
     else:
         _claude_steps(transcript, rows)
         if transcript.complete and transcript._calls:

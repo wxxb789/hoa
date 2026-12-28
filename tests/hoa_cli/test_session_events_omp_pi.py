@@ -145,3 +145,101 @@ def test_stdout_capture_is_reported_unsupported(tmp_path: Path) -> None:
     assert source["unsupported"] == [
         "unsupported: omp stdout capture is not a session log"
     ]
+
+
+def _entry(
+    entry_id: str, parent: str | None, message: dict | None = None, **row
+) -> dict:
+    record = {"type": "message", "id": entry_id, "parentId": parent}
+    record["timestamp"] = f"2026-12-01T11:00:{len(entry_id):02d}Z"
+    if message is not None:
+        record["message"] = message
+    record.update(row)
+    return record
+
+
+def _call(call_id: str) -> dict:
+    return {
+        "role": "assistant",
+        "provider": "example",
+        "model": "example-model",
+        "content": [
+            {
+                "type": "toolCall",
+                "id": call_id,
+                "name": "bash",
+                "arguments": {"command": "pytest"},
+            }
+        ],
+        "usage": {"input": 1, "output": 1},
+        "stopReason": "toolUse",
+    }
+
+
+def _failed(call_id: str) -> dict:
+    return {
+        "role": "toolResult",
+        "toolCallId": call_id,
+        "toolName": "bash",
+        "content": [],
+        "isError": True,
+    }
+
+
+def _signals(path: Path) -> list[dict]:
+    profile = json.loads(
+        _run(
+            [
+                "mirror",
+                "profile",
+                "--data-origin",
+                "synthetic",
+                "--session",
+                str(path),
+                "--json",
+            ]
+        )
+    )
+    return profile["proof"]["signals"]
+
+
+def test_retry_across_a_usage_journal_entry_is_one_signal_and_a_fork_does_not_repeat_it(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "omp" / "project"
+    project.mkdir(parents=True)
+    rows = [
+        {"type": "session", "version": 3, "id": "main-id"},
+        _entry("a1", None, _call("c1")),
+        _entry("r1", "a1", _failed("c1")),
+        {
+            "type": "model_usage",
+            "id": "u1",
+            "parentId": "r1",
+            "timestamp": "2026-12-01T11:01:00Z",
+            "usage": {"input": 3, "output": 1},
+        },
+        _entry("a2", "r1", _call("c2")),
+        _entry("r2x", "a2", _failed("c2")),
+    ]
+    main = project / "main.jsonl"
+    main.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    fork = project / "fork.jsonl"
+    fork.write_text(
+        "".join(
+            json.dumps(row) + "\n"
+            for row in [
+                {
+                    "type": "session",
+                    "version": 3,
+                    "id": "fork-id",
+                    "parentSession": "main.jsonl",
+                },
+                *rows[1:],
+            ]
+        ),
+        encoding="utf-8",
+    )
+    [signal] = _signals(main)
+    assert signal["kind"] == "waste"
+    assert _signals(fork) == []

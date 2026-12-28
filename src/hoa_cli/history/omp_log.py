@@ -46,10 +46,16 @@ def tokens(raw: object) -> dict | None:
     """Canonical tokens: input adds cache read/write; reasoning is already inside output."""
     if not isinstance(raw, dict):
         return None
-    fresh, output, cache_read, cache_write = (
-        _int(raw.get(key)) for key in ("input", "output", "cacheRead", "cacheWrite")
-    )
-    reasoning = _int(raw.get("reasoningTokens", raw.get("reasoning")))
+
+    def first(*keys: str) -> int | None:
+        # Upstream camelCase keys; snake_case keys appear in HOA cohort fixtures.
+        return next((v for key in keys if (v := _int(raw.get(key))) is not None), None)
+
+    fresh = first("input", "input_tokens")
+    output = first("output", "output_tokens")
+    cache_read = first("cacheRead", "cache_read_tokens")
+    cache_write = first("cacheWrite", "cache_write_tokens")
+    reasoning = first("reasoningTokens", "reasoning", "reasoning_tokens")
     if fresh is None and output is None:
         return None
     total_input = (
@@ -114,7 +120,7 @@ def decode(record: dict, locator: str, line: int) -> list[SessionEvent]:
         stop = _text(message.get("stopReason")).casefold()
         error = _text(message.get("errorMessage"))
         provider = _text(message.get("provider"))
-        model = _text(message.get("model"))
+        model = _text(message.get("model")) or _text(message.get("modelId"))
         texts = (
             [content.strip()]
             if isinstance(content, str)
