@@ -26,7 +26,7 @@ SCAN_TIMEOUT_SECS = 300.0
 def _leak_lines(report_path: Path) -> tuple[str, ...] | None:
     try:
         findings = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     if not isinstance(findings, list):
         return None

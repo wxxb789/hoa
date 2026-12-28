@@ -17,6 +17,7 @@ import codecs
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tokenize
@@ -50,6 +51,28 @@ DIST_TO_MODULES: dict[str, set[str]] = {
 }
 
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
+FLOOR = re.compile(r'>=\s*(\d+)\.(\d+)')
+HEADER_FLOOR = re.compile(r'^# requires-python\s*=\s*"([^"]*)"', re.MULTILINE)
+
+
+def _project_floor(root: Path) -> tuple[int, int] | None:
+    """The `requires-python` lower bound in the repo's pyproject.toml, if any."""
+    try:
+        text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    spec = re.search(r'^requires-python\s*=\s*"([^"]*)"', text, re.MULTILINE)
+    match = FLOOR.search(spec.group(1)) if spec else None
+    return (int(match[1]), int(match[2])) if match else None
+
+
+def _floor_error(text: str, start: int, floor: tuple[int, int]) -> str | None:
+    header = HEADER_FLOOR.search(text.encode("utf-8")[start:].decode("utf-8"))
+    match = FLOOR.search(header.group(1)) if header else None
+    if match is None or (int(match[1]), int(match[2])) < floor:
+        found = header.group(1) if header else "no requires-python"
+        return f"PEP 723 requires-python {found!r} is below the project floor >={floor[0]}.{floor[1]}"
+    return None
 
 
 def _python_files(ctx: CheckContext) -> Iterator[PurePosixPath]:
@@ -305,8 +328,9 @@ def run(ctx: CheckContext) -> CheckResult:
             "FAIL", f"check_pep723_imports: {error}", tuple(errors), setup_error=True
         )
 
+    floor = _project_floor(ctx.root)
     checked = len(errors)
-    for (rel, tree), (start, _), names in zip(parsed, requests, results, strict=True):
+    for (rel, tree), (start, text), names in zip(parsed, requests, results, strict=True):
         path = ctx.root.joinpath(*rel.parts)
         try:
             if names is None:
@@ -315,6 +339,10 @@ def run(ctx: CheckContext) -> CheckResult:
                 if rel.parts[0] == "skills" and _main_guard(tree):
                     raise ValueError("missing required PEP 723 script block")
                 continue
+            if floor is not None and start is not None:
+                below = _floor_error(text, start, floor)
+                if below:
+                    raise ValueError(below)
             declared = _declared_modules(names)
             needed = _third_party_imports(
                 path, tree, root=ctx.root, eval_script=rel.parts[0] == "evals"

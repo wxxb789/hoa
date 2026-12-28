@@ -230,3 +230,17 @@ def test_native_results_stay_with_their_own_scripts(tmp_path):
     assert result.lines[1] == (
         f"{missing_dep}: imports yaml not declared in PEP 723 dependencies"
     )
+
+
+def test_header_below_the_project_floor_fails(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
+    low = START + '# requires-python = ">=3.13"\n# dependencies = []\n' + END + ENTRYPOINT
+    result = _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: low})
+    assert result.status == "FAIL"
+    assert any("below the project floor >=3.14" in line for line in result.lines)
+
+
+def test_header_at_the_project_floor_passes(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
+    ok = START + '# requires-python = ">=3.14"\n# dependencies = []\n' + END + ENTRYPOINT
+    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: ok}).status == "PASS"

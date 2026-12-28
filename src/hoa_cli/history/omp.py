@@ -303,7 +303,7 @@ def _detect_eval_features_py(code: str) -> tuple[bool, bool]:
                 tokenize.ENDMARKER,
             ):
                 tokens.append((tok.type, tok.string))
-    except (tokenize.TokenError, IndentationError):
+    except tokenize.TokenError, IndentationError:
         pass
     has_ptc = has_commit = False
     for i, (ttype, tstr) in enumerate(tokens):

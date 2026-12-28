@@ -662,7 +662,7 @@ def _parse_codex_sqlite(
         if rollout_raw:
             try:
                 rollout_path = (db_path.parent / rollout_raw).resolve()
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 pass
             else:
                 parsed_id = jsonl_sessions.get(rollout_path, tid)

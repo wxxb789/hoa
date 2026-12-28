@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.13"
+# requires-python = ">=3.14"
 # dependencies = ["markdown-it-py>=3"]
 # ///
 """Evidence-triggered structural audit for `gdd-consolidate` (Learn-mode consolidation).

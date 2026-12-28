@@ -600,7 +600,7 @@ def _skill_candidates(
         skill_md = directory / "SKILL.md"
         try:
             frontmatter, _, body = split_frontmatter(read_text_file(skill_md), skill_md)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             # A YAML error can quote text from a hidden package.
             raise ValueError(
                 f"skills_dir: cannot read metadata for skill {identifier!r}"

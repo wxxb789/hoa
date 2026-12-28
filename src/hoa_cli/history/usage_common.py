@@ -75,7 +75,7 @@ def _iter_jsonl_tolerant(path: Path, stats: dict) -> list[dict]:
                     continue
                 try:
                     row = json.loads(line.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
+                except UnicodeDecodeError, json.JSONDecodeError:
                     skipped += 1
                     continue
                 if isinstance(row, dict):

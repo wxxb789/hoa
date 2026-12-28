@@ -126,7 +126,7 @@ def _score(
         prediction = judge.evaluate_record(pack["questions"], record)
     except ModelRefusal:
         prediction, failure = None, "refusal"
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         prediction, failure = None, "scoring_error"
     source = (
         "live"

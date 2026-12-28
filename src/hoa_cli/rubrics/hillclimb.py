@@ -113,7 +113,7 @@ def evaluate_dataset(
                     ("dev", read_records(temporal_dev, labeled=True, strict=True))
                 )
             rows = read_records(dataset, labeled=True, strict=True)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             raise ValueError(
                 "invalid temporal-group dataset; no holdout diagnostics disclosed"
             ) from None

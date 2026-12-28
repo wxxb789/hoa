@@ -70,7 +70,7 @@ def terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
                     timeout=10,
                     creationflags=subprocess.CREATE_NO_WINDOW,
                 )
-            except (OSError, subprocess.TimeoutExpired):
+            except OSError, subprocess.TimeoutExpired:
                 pass
         try:
             proc.kill()

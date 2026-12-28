@@ -137,7 +137,7 @@ HOA 与 [`catalog/external-skills.yaml`](catalog/external-skills.yaml) 中声明
 - **Poteto（`backnotprop/pstack`）**：`architect`、`arena`、`tdd`、`interrogate`、`correct`、`sharpen`、`reframe`、`benchmark-checklist`、`blast-radius` 与验证 skill 构造器
 
 ```sh
-# 安装 hoa CLI（需要 Python 3.13+ 与 uv）
+# 安装 hoa CLI（需要 Python 3.14+ 与 uv）
 uv tool install git+https://github.com/wxxb789/hoa
 
 # 一键安装全部精选外部 skill 依赖

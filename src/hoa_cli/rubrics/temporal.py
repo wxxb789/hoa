@@ -36,7 +36,7 @@ def _indexed(name: str, rows: list[dict]) -> Iterator[tuple[str, str, datetime, 
             if not isinstance(stamp, str) or not _TIMESTAMP.fullmatch(stamp):
                 raise ValueError
             instant = datetime.fromisoformat(stamp).astimezone(UTC)
-        except (ValueError, OverflowError):
+        except ValueError, OverflowError:
             raise ValueError(
                 f"{name}: expected a valid ISO 8601 timestamp with an explicit UTC offset"
             ) from None

@@ -179,7 +179,7 @@ def read_strict_jsonl(path: Path) -> list[dict]:
 def _file_identity(path: Path) -> tuple[int, int] | None:
     try:
         info = os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError, NotADirectoryError:
         return None
     return info.st_dev, info.st_ino
 
