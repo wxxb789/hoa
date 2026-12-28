@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,6 @@ from hoa_cli.decisions import (
     EndpointCliSpec,
     HttpDecisionJudge,
     ReplayDecisionJudge,
-    client,
 )
 from hoa_cli.decisions.commands import DECIDE_ENDPOINT, LIVE_ENDPOINT
 from hoa_cli.rubrics.hillclimb_commands import HILLCLIMB_ENDPOINT
@@ -28,7 +28,7 @@ def _endpoint(base_url="https://judge.example.test/v1"):
 
 
 @pytest.fixture(params=["http", "replay"])
-def judge(request, monkeypatch) -> DecisionJudge:
+def judge(request) -> DecisionJudge:
     def probability(state):
         if state == "invalid":
             raise ValueError("invalid input")
@@ -55,8 +55,7 @@ def judge(request, monkeypatch) -> DecisionJudge:
             ]
         }
 
-    monkeypatch.setattr(client, "_post", post)
-    return HttpDecisionJudge.for_pack(_endpoint())
+    return replace(HttpDecisionJudge.for_pack(_endpoint()), transport=post)
 
 
 def test_judges_share_one_batch_and_record_contract(judge):

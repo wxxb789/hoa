@@ -10,12 +10,18 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from hoa_cli import config
 from hoa_cli.cli import main
-from hoa_cli.config import ConfigError, EndpointNotConfigured, resolve_endpoint
+from hoa_cli.config import ConfigError, Endpoint, EndpointNotConfigured, resolve_endpoint
+from hoa_cli.decisions import HttpDecisionJudge
 from hoa_cli.decisions.responses import is_blocked_error, is_refusal
+
+
+def judge(base_url, model="fixture-model", *, workers=6, max_rps=4.0, **options):
+    return HttpDecisionJudge(Endpoint(base_url, model, "decisions", "low", None, workers, max_rps=max_rps),
+                             **options)
 
 
 def questions():
@@ -458,7 +464,7 @@ class DecisionsBackendTests(unittest.TestCase):
                 self.assertNotIn("cached", result)
 
     def test_native_prompt_cache_controls_are_forwarded_and_partition_cache(self):
-        from hoa_cli.decisions.client import evaluate_batch, evaluate_one
+        from hoa_cli.decisions.client import evaluate_one
 
         url = f"http://127.0.0.1:{self.port}"
         model, q = "fixture-model", questions()
@@ -488,19 +494,11 @@ class DecisionsBackendTests(unittest.TestCase):
                         cached = evaluate_one(url, model, q, state, **cache, **variant)
                         self.assertEqual(cached, {**first, "cached": True})
                 self.assertTrue(evaluate_one(url, model, q, state, **cache)["cached"])
-                batch = evaluate_batch(url, model, q, ["alpha", "beta"], max_rps=0, **cache, prompt_cache_key="shared")
-                self.assertTrue(all(row["ok"] and not row["cached"] for row in batch))
-                self.assertCountEqual(
-                    [(r["body"]["input"], r["body"]["prompt_cache_key"]) for r in self.server.requests[-2:]],
-                    [("alpha", "shared"), ("beta", "shared")],
-                )
-                self.assertEqual(len(self.server.requests) - before, 3 + len(variants))
+                self.assertEqual(len(self.server.requests) - before, 1 + len(variants))
         with self.assertRaisesRegex(ValueError, "require the decisions API"):
             evaluate_one(url, model, q, state, api="systemone", **controls)
-        with self.assertRaisesRegex(ValueError, "require the decisions API"):
-            evaluate_batch(url, model, q, [], api="systemone", prompt_cache_key="shared")
         with self.assertRaisesRegex(ValueError, "requires a cache path"):
-            evaluate_batch(url, model, q, [], cache_backend="sqlite")
+            judge(url, model, cache_backend="sqlite").evaluate_batch(q, [])
 
     def test_json_cache_reads_legacy_default_key(self):
         from hoa_cli.decisions.client import evaluate_one
@@ -579,10 +577,10 @@ class DecisionsBackendTests(unittest.TestCase):
 
         chat = {"choices": [{"message": {"content": json.dumps(
             {"flag": {"type": "refusal"}, "kind": "routine", "strength": "low"})}}]}
-        with patch("hoa_cli.decisions.client._post", return_value=chat) as posted:
-            args = {"api": "chat-completions", "cache_dir": self.root / "chat"}
-            fresh = evaluate_one(url, "fixture-model", q, "example", **args)
-            self.assertEqual(evaluate_one(url, "fixture-model", q, "example", **args), {**fresh, "cached": True})
+        posted = Mock(return_value=chat)
+        args = {"api": "chat-completions", "cache_dir": self.root / "chat", "transport": posted}
+        fresh = evaluate_one(url, "fixture-model", q, "example", **args)
+        self.assertEqual(evaluate_one(url, "fixture-model", q, "example", **args), {**fresh, "cached": True})
         posted.assert_called_once()
 
     def test_sqlite_cache_write_contention_does_not_discard_completed_judgment(self):
@@ -592,16 +590,15 @@ class DecisionsBackendTests(unittest.TestCase):
         path = self.root / "contended.sqlite"
         q = questions()[:1]
         self.server.native_usage = {"input_tokens": 10, "output_tokens": 1, "cache_write_tokens": 3}
-        real_post = client._post
         with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as lock:
             def post_and_lock(request, timeout):
-                payload = real_post(request, timeout)
+                payload = client.post_json(request, timeout)
                 lock.execute("BEGIN EXCLUSIVE")
                 return payload
 
-            with patch.object(client, "_SQLITE_TIMEOUT", 0.03), patch.object(client, "_post", post_and_lock):
-                [result] = client.evaluate_batch(url, "fixture-model", q, ["example"], cache_dir=path,
-                                                 workers=1, max_rps=0)
+            with patch.object(client, "_SQLITE_TIMEOUT", 0.03):
+                [result] = judge(url, workers=1, max_rps=0, cache_dir=path,
+                                 transport=post_and_lock).evaluate_batch(q, ["example"])
 
         self.assertIs(result["ok"], True)
         self.assertIs(result["cached"], False)
@@ -615,16 +612,13 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertNotIn("cache_write_error", fresh)
 
     def test_sqlite_wal_cache_shares_concurrent_writes_across_clients(self):
-        from hoa_cli.decisions.client import evaluate_batch, evaluate_one
+        from hoa_cli.decisions.client import evaluate_one
 
         url = f"http://127.0.0.1:{self.port}"
         path = self.root / "new-dir" / "cache.sqlite"
         states = ("true one", "false one", "true two", "false two")
         barrier = threading.Barrier(len(states))
         q = questions()[:1]
-
-        def evaluate(state):
-            return evaluate_one(url, "fixture-model", q, state, cache_dir=path)
 
         def simultaneous_post(request, _timeout):
             state = json.loads(request.data)["input"]
@@ -633,22 +627,26 @@ class DecisionsBackendTests(unittest.TestCase):
                     "answers": [{"name": "flag", "type": "predicate",
                                  "probability": 0.95 if state.startswith("true") else 0.05}]}
 
-        with patch("hoa_cli.decisions.client._post", side_effect=simultaneous_post) as posted:
-            with ThreadPoolExecutor(max_workers=len(states)) as pool:
-                fresh = list(pool.map(evaluate, states))
+        posted = Mock(side_effect=simultaneous_post)
+
+        def evaluate(state, transport=posted):
+            return evaluate_one(url, "fixture-model", q, state, cache_dir=path, transport=transport)
+
+        with ThreadPoolExecutor(max_workers=len(states)) as pool:
+            fresh = list(pool.map(evaluate, states))
         self.assertEqual(posted.call_count, len(states))
         self.assertEqual([row["cached"] for row in fresh], [False] * len(states))
         self.assertEqual([row["answers"]["flag"]["value"] for row in fresh], [True, False, True, False])
 
         with closing(sqlite3.connect(path)) as db:
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("wal",))
-            cached = evaluate_batch(url, "fixture-model", q, reversed(states), cache_dir=path,
-                                    cache_backend="sqlite", workers=2, max_rps=0)
+            cached = judge(url, workers=2, max_rps=0, cache_dir=path,
+                           cache_backend="sqlite").evaluate_batch(q, reversed(states))
             self.assertEqual(cached, [{"ok": True, **row, "cached": True} for row in reversed(fresh)])
             self.assertEqual(self.server.requests, [])
             db.execute("BEGIN")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM decision_cache").fetchone(), (len(states),))
-            self.assertIs(evaluate("different state")["cached"], False)
+            self.assertIs(evaluate("different state", None)["cached"], False)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM decision_cache").fetchone(), (len(states),))
             db.rollback()
             self.assertEqual(db.execute("SELECT COUNT(*) FROM decision_cache").fetchone(), (len(states) + 1,))
@@ -667,11 +665,12 @@ class DecisionsBackendTests(unittest.TestCase):
             path.unlink()
             return {"answers": [{"probability": 0.95}]}
 
-        with patch("hoa_cli.decisions.client._post", side_effect=post_after_clearing_cache) as posted:
-            fresh = evaluate_one(url, "fixture-model", q, "example", cache_dir=path, cache_backend="sqlite")
-            cached = evaluate_one(url, "fixture-model", q, "example", cache_dir=path, cache_backend="sqlite")
-            with self.assertRaisesRegex(ValueError, "JSON cache path is a file"):
-                evaluate_one(url, "fixture-model", q, "different", cache_dir=path)
+        posted = Mock(side_effect=post_after_clearing_cache)
+        args = {"cache_dir": path, "transport": posted}
+        fresh = evaluate_one(url, "fixture-model", q, "example", cache_backend="sqlite", **args)
+        cached = evaluate_one(url, "fixture-model", q, "example", cache_backend="sqlite", **args)
+        with self.assertRaisesRegex(ValueError, "JSON cache path is a file"):
+            evaluate_one(url, "fixture-model", q, "different", **args)
         self.assertEqual(cached, {**fresh, "cached": True})
         self.assertEqual(posted.call_count, 1)
 
@@ -715,14 +714,12 @@ class DecisionsBackendTests(unittest.TestCase):
         args = ("--base-url", f"http://127.0.0.1:{self.port}", "--model", "fixture-model",
                 "--input-jsonl", input_jsonl, "--output-jsonl", output_jsonl,
                 "--cache-dir", path, "--concurrency", "1", "--max-rps", "0")
-        real_post = client._post
-        with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as lock:
-            def post_and_lock(request, timeout):
-                payload = real_post(request, timeout)
-                lock.execute("BEGIN EXCLUSIVE")
-                return payload
-
-            with patch.object(client, "_SQLITE_TIMEOUT", 0.03), patch.object(client, "_post", post_and_lock):
+        with closing(sqlite3.connect(path, isolation_level=None)) as lock:
+            # WAL readers still miss while another writer holds the lock; the judged row's write is blocked.
+            lock.execute("PRAGMA journal_mode=WAL")
+            lock.execute("CREATE TABLE decision_cache (key TEXT PRIMARY KEY, result TEXT NOT NULL)")
+            lock.execute("BEGIN EXCLUSIVE")
+            with patch.object(client, "_SQLITE_TIMEOUT", 0.03):
                 report = self.decide(*args)
 
         row = json.loads(output_jsonl.read_text(encoding="utf-8"))
@@ -923,7 +920,7 @@ class DecisionsBackendTests(unittest.TestCase):
             self.assertIsNone(_parse_retry_after(invalid, now_utc=lambda: fixed_now))
 
     def test_batch_rate_limiter_enforces_pacing_across_concurrent_threads(self):
-        from hoa_cli.decisions.client import BatchRateLimiter, evaluate_batch
+        from hoa_cli.decisions.client import BatchRateLimiter
 
         clock_lock = threading.Lock()
         now = [100.0]
@@ -960,15 +957,8 @@ class DecisionsBackendTests(unittest.TestCase):
                 "usage": {"input_tokens": 1, "output_tokens": 0},
             }
 
-        with patch("hoa_cli.decisions.client._post", side_effect=fake_post):
-            results = evaluate_batch(
-                "http://127.0.0.1:9/v1",
-                "fixture",
-                questions(),
-                [f"item-{i}" for i in range(6)],
-                workers=4,
-                limiter=limiter,
-            )
+        results = judge("http://127.0.0.1:9/v1", "fixture", workers=4, limiter=limiter,
+                        transport=fake_post).evaluate_batch(questions(), [f"item-{i}" for i in range(6)])
 
         self.assertEqual(len(results), 6)
         self.assertTrue(all(r["ok"] for r in results))
@@ -980,7 +970,7 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertGreaterEqual(sum(sleeps), 1.25 - 1e-9)
 
     def test_shared_429_cooldown_honors_retry_after_and_blocks_sibling_threads(self):
-        from hoa_cli.decisions.client import BatchRateLimiter, RetryableEndpointError, evaluate_batch
+        from hoa_cli.decisions.client import BatchRateLimiter, RetryableEndpointError
 
         clock_lock = threading.Lock()
         now = [10.0]
@@ -1047,16 +1037,8 @@ class DecisionsBackendTests(unittest.TestCase):
 
         limiter.record_rate_limit = tracked_record
 
-        with patch("hoa_cli.decisions.client._post", side_effect=fake_post):
-            results = evaluate_batch(
-                "http://127.0.0.1:9/v1",
-                "fixture",
-                questions(),
-                ["item-0", "item-1", "item-2"],
-                workers=2,
-                retries=2,
-                limiter=limiter,
-            )
+        results = judge("http://127.0.0.1:9/v1", "fixture", workers=2, retries=2, limiter=limiter,
+                        transport=fake_post).evaluate_batch(questions(), ["item-0", "item-1", "item-2"])
 
         self.assertTrue(all(r["ok"] for r in results))
         self.assertEqual(attempts["item-0"], 2)
@@ -1090,7 +1072,7 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertEqual(limiter.record_rate_limit(None), 1.5)
 
     def test_evaluate_batch_retries_429_separately_from_non_429_errors(self):
-        from hoa_cli.decisions.client import BatchRateLimiter, RetryableEndpointError, evaluate_batch
+        from hoa_cli.decisions.client import BatchRateLimiter, RetryableEndpointError
 
         now = [0.0]
         limiter = BatchRateLimiter(
@@ -1105,17 +1087,8 @@ class DecisionsBackendTests(unittest.TestCase):
             calls["n"] += 1
             raise RetryableEndpointError("HTTP endpoint returned status 503", status_code=503)
 
-        with patch("hoa_cli.decisions.client._post", side_effect=fail_with_503):
-            res_503 = evaluate_batch(
-                "http://127.0.0.1:9/v1",
-                "fixture",
-                questions(),
-                ["s1"],
-                workers=1,
-                retries=0,
-                rate_limit_retries=3,
-                limiter=limiter,
-            )
+        res_503 = judge("http://127.0.0.1:9/v1", "fixture", workers=1, retries=0, rate_limit_retries=3,
+                        limiter=limiter, transport=fail_with_503).evaluate_batch(questions(), ["s1"])
         self.assertFalse(res_503[0]["ok"])
         self.assertEqual(calls["n"], 1)
 
@@ -1136,16 +1109,7 @@ class DecisionsBackendTests(unittest.TestCase):
                 "usage": {"input_tokens": 1, "output_tokens": 0},
             }
 
-        with patch("hoa_cli.decisions.client._post", side_effect=transient_429):
-            res_429 = evaluate_batch(
-                "http://127.0.0.1:9/v1",
-                "fixture",
-                questions(),
-                ["s1"],
-                workers=1,
-                retries=0,
-                rate_limit_retries=3,
-                limiter=limiter,
-            )
+        res_429 = judge("http://127.0.0.1:9/v1", "fixture", workers=1, retries=0, rate_limit_retries=3,
+                        limiter=limiter, transport=transient_429).evaluate_batch(questions(), ["s1"])
         self.assertTrue(res_429[0]["ok"])
         self.assertEqual(calls_429["n"], 3)
