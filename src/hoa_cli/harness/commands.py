@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from ..io import emit_json
 from .loc_scan import DEFAULT_THRESHOLD, scan_repo_loc
@@ -11,18 +13,24 @@ from .lockfiles import scan_repo_lockfiles
 
 
 class _HarnessCommandParser(argparse.ArgumentParser):
-    def __init__(self, *args, challenge=False, **kwargs):
+    def __init__(self, *args: Any, challenge: bool = False, **kwargs: Any) -> None:  # noqa: ANN401  forwards ArgumentParser's own signature
         super().__init__(*args, **kwargs)
         self._load_challenge = challenge
 
-    def parse_known_args(self, args=None, namespace=None):
+    # Add the challenge arguments only when this subcommand is parsed, so other commands never
+    # import the engine. One signature stands in for ArgumentParser's overloads.
+    def parse_known_args(  # ty: ignore[incompatible-method-override]
+        self,
+        args: Sequence[str] | None = None,
+        namespace: argparse.Namespace | None = None,
+    ) -> tuple[argparse.Namespace, list[str]]:
         if self._load_challenge:
             from ._challenge_engine import add_arguments, run_cli
 
             add_arguments(self)
             self.set_defaults(func=run_cli)
             self._load_challenge = False
-        return super().parse_known_args(args, namespace)
+        return super().parse_known_args(args, namespace)  # ty: ignore[invalid-explicit-return]
 
 
 def _run_loc_scan(args: argparse.Namespace) -> int:

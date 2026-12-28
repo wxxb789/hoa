@@ -1,6 +1,7 @@
 """User-owned personal skill base, composer, and evidence-backed proposal loop."""
 
 from importlib import import_module
+from typing import Any
 
 HOSTS = ("claude", "omp", "pi", "codex", "opencode")
 
@@ -30,7 +31,7 @@ _EXPORTS = {
 __all__ = sorted(["HOSTS", *_EXPORTS])
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:  # noqa: ANN401  lazy re-export: the type is the target's
     module = _EXPORTS.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

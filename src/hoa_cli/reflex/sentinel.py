@@ -30,6 +30,7 @@ from __future__ import annotations
 import codecs
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -80,25 +81,25 @@ class _Receipt:
     case: str | None = None
 
 
-def _text(value, label: str) -> str:
+def _text(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label}: expected a nonempty string")
     return value
 
 
-def _object(value, label: str) -> dict:
+def _object(value: object, label: str) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"{label}: expected an object")
     return value
 
 
-def _list(value, label: str) -> list:
+def _list(value: object, label: str) -> list:
     if not isinstance(value, list):
         raise ValueError(f"{label}: expected an array")
     return value
 
 
-def _strings(value, label: str) -> list[str]:
+def _strings(value: object, label: str) -> list[str]:
     return [_text(item, f"{label}[{i}]") for i, item in enumerate(_list(value, label))]
 
 
@@ -114,7 +115,7 @@ def _read(path: Path, label: str) -> str:
         raise ValueError(f"{label} {path}: {exc}") from exc
 
 
-def _json(text: str, label: str):
+def _json(text: str, label: str) -> object:
     try:
         return loads_strict_json(text)
     except (ValueError, RecursionError) as exc:
@@ -133,7 +134,7 @@ def _repo_path(path: str, label: str, *, directory: bool = False) -> str:
     return path
 
 
-def _paths(value, label: str, *, directories: bool = False) -> set[str]:
+def _paths(value: object, label: str, *, directories: bool = False) -> set[str]:
     return {
         _repo_path(path, label, directory=directories)
         for path in _strings(value, label)
@@ -213,7 +214,7 @@ def _diff_paths(text: str) -> tuple[set[str], str | None]:
     return {_repo_path(path, "diff") for path in paths}, None
 
 
-def _records(value, label: str):
+def _records(value: object, label: str) -> Iterator[tuple[dict, str]]:
     for i, item in enumerate(_list(value, label)):
         key = f"{label}[{i}]"
         yield _object(item, key), key
@@ -233,7 +234,7 @@ def _receipt(record: dict, label: str) -> _Receipt:
 
 
 class _Events:
-    def __init__(self):
+    def __init__(self) -> None:
         self.revision: str | None = None
         self.latest_edit_revision: str | None = None
         self.edited = False
@@ -281,7 +282,7 @@ class _Events:
             self.failures[key] = self.failures.get(key, 0) + 1
 
 
-def _run_events(value) -> _Events:
+def _run_events(value: object) -> _Events:
     events = _Events()
     for record, label in _records(value, "run.events"):
         match record.get("kind"):
@@ -374,7 +375,7 @@ def _ledger_events(rows: list[tuple[int, dict]]) -> _Events:
     return events
 
 
-def _finding(kind: str, code: str, **evidence) -> dict:
+def _finding(kind: str, code: str, **evidence: object) -> dict:
     return {"kind": kind, "code": code, "evidence": evidence}
 
 
@@ -550,8 +551,10 @@ def _review_log(text: str) -> list:
     return _list(value, "review log")
 
 
-def _review(value, label: str) -> tuple[str, list[dict]]:
-    previous = current = None
+def _review(value: object, label: str) -> tuple[str, list[dict]]:
+    # Highest severity per finding id, for the last two review rounds.
+    previous: dict[str, int] | None = None
+    current: dict[str, int] | None = None
     for record, key in _records(value, label):
         previous, current = current, {}
         for finding, item in _records(record.get("findings"), f"{key}.findings"):
@@ -562,7 +565,7 @@ def _review(value, label: str) -> tuple[str, list[dict]]:
                     f"{item}.severity: unknown review severity {severity!r}"
                 )
             current[ident] = max(current.get(ident, 0), _SEVERITY[severity])
-    if previous is None:
+    if previous is None or current is None:
         return "unobserved", []
     added = sorted(current.keys() - previous.keys())
     worsened = sorted(

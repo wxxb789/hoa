@@ -33,7 +33,9 @@ def _emit_cleanup_warnings(payload: dict) -> None:
 def _format_failure(
     _args: argparse.Namespace, error: BaseException, as_json: bool
 ) -> FailureDetail | None:
-    status = getattr(error, "personal_write_status", None)
+    from .mutation import write_status
+
+    status = write_status(error)
     if status is None:
         return None
     exit_code = 130 if isinstance(error, KeyboardInterrupt) else 2

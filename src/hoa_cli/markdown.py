@@ -1,9 +1,11 @@
 """Map parsed CommonMark structure back to the original source."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 from io import StringIO
+
+from markdown_it import MarkdownIt
 
 
 def normalize_newlines(text: str) -> str:
@@ -21,13 +23,11 @@ class Marker:
 
 
 @cache
-def _parser():
-    from markdown_it import MarkdownIt
-
+def _parser() -> MarkdownIt:
     return MarkdownIt("commonmark")
 
 
-def _absorbed_headings(parser, content: str):
+def _absorbed_headings(parser: MarkdownIt, content: str) -> Iterator[str]:
     previous = ""
     for line in StringIO(content, newline=""):
         current = line.lstrip(" \t")

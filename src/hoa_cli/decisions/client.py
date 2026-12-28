@@ -17,13 +17,16 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.message import Message
 from email.utils import parsedate_to_datetime
 from functools import cache, partial
 from pathlib import Path
+from typing import IO
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import (
     HTTPRedirectHandler,
+    OpenerDirector,
     ProxyHandler,
     Request,
     build_opener,
@@ -315,12 +318,20 @@ def direct_loopback(base_url: str) -> bool:
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> None:
         return None
 
 
 @cache
-def _loopback_opener():
+def _loopback_opener() -> OpenerDirector:
     return build_opener(ProxyHandler({}), _NoRedirect())
 
 
@@ -781,7 +792,7 @@ def evaluate_one(
     }
     if advisory_metadata:
         result.update(parse_advisory_metadata(refusal_payload or payload))
-    if store is not None:
+    if store is not None and key is not None:
         write_error = store.write(
             key, json.dumps(result, ensure_ascii=False, allow_nan=False)
         )
