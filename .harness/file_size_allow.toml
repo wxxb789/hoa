@@ -45,10 +45,6 @@ due = 2027-01-31
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31
 
-[allow."tests/hoa_cli/test_harness_cmd.py"]
-reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-due = 2027-01-31
-
 [allow."tests/hoa_cli/test_decisions.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31
