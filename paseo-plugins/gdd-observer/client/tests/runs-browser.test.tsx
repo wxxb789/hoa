@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReactTestInstance } from "react-test-renderer";
 import type { FollowRunOutput, ListRunsUpdate, RunEvent, RunSummary } from "../../shared/runs";
 import { RunsScreen } from "../runs-browser";
+import { OBSERVER_DEFAULTS } from "../../shared/settings";
 import {
   hostProps,
   makeEvent,
@@ -310,6 +311,16 @@ describe("run browser surfaces", () => {
     });
     expect(view.texts()).toContain(missing);
     expect(view.texts()).not.toContain(notRecorded);
+  });
+
+  it("follows and labels a tail length saved by an earlier version as the option it maps to", async () => {
+    const run = makeRun();
+    testHost.settings = { ...testHost.settings, values: { ...OBSERVER_DEFAULTS, tailLines: 80 } } as typeof testHost.settings;
+    const view = await renderClient(<RunsScreen {...compactProps} params={{ runId: run.id }} />, {
+      scan: makeScan({ runs: [run] }),
+    });
+    expect(view.texts()).toContain("Recent activity · up to 50 items");
+    expect(view.invoke).toHaveBeenCalledWith("runs.follow", { id: run.id, tailLines: 50 });
   });
 
   it("shows meaningful activity without placeholder clocks or raw protocol labels", async () => {

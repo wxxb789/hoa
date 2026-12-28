@@ -34,3 +34,14 @@ export const observerSettings = defineSettings({
 export type ObserverSettings = z.infer<typeof observerSettingsSchema>;
 
 export const OBSERVER_DEFAULTS: ObserverSettings = observerSettingsSchema.parse({});
+
+/** The activity limits the settings screen offers; 50 is the most entries `state.json` holds. */
+export const TAIL_OPTIONS = [10, 20, 50] as const;
+
+/**
+ * The limit a stored `tailLines` means: the smallest offered option at or above it, so a value saved
+ * by an earlier version (40, 80, 500) is shown and applied as the same option.
+ */
+export function effectiveTail(stored: number): number {
+  return TAIL_OPTIONS.find((lines) => lines >= stored) ?? TAIL_OPTIONS[TAIL_OPTIONS.length - 1];
+}

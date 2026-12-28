@@ -2,7 +2,7 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
-import { OBSERVER_DEFAULTS, observerSettings } from "../shared/settings";
+import { effectiveTail, OBSERVER_DEFAULTS, observerSettings } from "../shared/settings";
 import { EmptyBlock } from "./empty-block";
 import { messages } from "./messages";
 import { RunDetailPane } from "./run-detail-pane";
@@ -48,7 +48,7 @@ export function RunsScreen({ theme, layout, host, params, navigation }: PluginSc
           host={host}
           navigation={navigation}
           selected={selected}
-          tailLines={values.tailLines}
+          tailLines={effectiveTail(values.tailLines)}
           pollIntervalMs={values.pollIntervalMs}
           onBack={onBack}
         />

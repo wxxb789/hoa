@@ -14,8 +14,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useContext, useMemo, useRef, useState } from "react";
 import { Text } from "react-native";
-import { ACTIVITY_LIMIT } from "../shared/runs";
-import { OBSERVER_DEFAULTS, observerSettings, type ObserverSettings } from "../shared/settings";
+import { effectiveTail, OBSERVER_DEFAULTS, observerSettings, TAIL_OPTIONS, type ObserverSettings } from "../shared/settings";
 import { errorText } from "./format";
 import { sourceKey } from "./labels";
 import { messages } from "./messages";
@@ -24,8 +23,6 @@ import { useObserverStyles } from "./styles";
 import { RUNS_LIST_QUERY_KEY, RunsListControllerContext, useRunsListQuery } from "./use-runs-query";
 
 const POLL_OPTIONS = [1000, 2000, 5000, 15000, 30000];
-/** `state.json` holds at most `ACTIVITY_LIMIT` entries, so no option promises more. */
-const TAIL_OPTIONS = [10, 20, ACTIVITY_LIMIT];
 export function ObserverSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const styles = useObserverStyles(theme, layout);
   const { t } = useTranslation(messages);
@@ -197,7 +194,7 @@ export function ObserverSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           />
           <SettingsSelect
             label={t("settingsScreen.tail")}
-            value={String(TAIL_OPTIONS.find((lines) => lines >= settings.values.tailLines) ?? ACTIVITY_LIMIT)}
+            value={String(effectiveTail(settings.values.tailLines))}
             options={tailOptions}
             disabled={settings.saving}
             onValueChange={(value) => void saveSetting({ tailLines: Number(value) })}
