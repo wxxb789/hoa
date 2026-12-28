@@ -36,6 +36,9 @@ def _allow(rel: str, todo: str = "2027-01") -> str:
 BIG = "x = 1\n" * 1001
 TODO = "- **2027-01: Split big.py.**\n"
 OTHER = "- **2027-01: Split other.py.**\n- **2027-02: Split big.py.**\n"
+WRAPPED = "- **2027-01: Split the long files:**\n  other.py,\n  big.py.\n- Unrelated.\n"
+LATER_SECTION = "- **2027-01: Split other.py.**\n\n## Done\nShrunk big.py.\n"
+SUFFIX = "- **2027-01: Split skills/x/tests/big.py.**\n"
 
 
 @pytest.mark.parametrize(
@@ -66,6 +69,21 @@ OTHER = "- **2027-01: Split other.py.**\n- **2027-02: Split big.py.**\n"
             "needs a TODO.md item dated **2027-01:",
         ),
         (
+            {"big.py": BIG, ALLOW: _allow("big.py"), "TODO.md": WRAPPED},
+            "PASS",
+            "1 allowlisted",
+        ),
+        (
+            {"big.py": BIG, ALLOW: _allow("big.py"), "TODO.md": LATER_SECTION},
+            "FAIL",
+            "needs a TODO.md item dated **2027-01:",
+        ),
+        (
+            {"tests/big.py": BIG, ALLOW: _allow("tests/big.py"), "TODO.md": SUFFIX},
+            "FAIL",
+            "needs a TODO.md item dated **2027-01:",
+        ),
+        (
             {"big.py": BIG, ALLOW: _allow("big.py", "2027-13"), "TODO.md": TODO},
             "FAIL",
             'todo = "YYYY-MM"',
@@ -87,6 +105,9 @@ OTHER = "- **2027-01: Split other.py.**\n- **2027-02: Split big.py.**\n"
         "no-todo",
         "bad-date",
         "file-named-under-another-month",
+        "wrapped-item",
+        "name-in-later-section",
+        "name-only-as-path-suffix",
         "month-13",
         "stale",
         "allow-not-table",

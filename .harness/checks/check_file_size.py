@@ -27,6 +27,8 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 ALLOW_FILE = ".harness/file_size_allow.toml"
 TODO_DATE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 TODO_ITEM = re.compile(r"^- \*\*(\d{4}-\d{2}):", re.M)
+# An item ends at the next line that is blank or starts in column 0.
+ITEM_END = re.compile(r"\n(?=\n|\S)")
 
 
 def _load_allow(root: Path) -> tuple[dict[str, str], list[str]]:
@@ -54,7 +56,7 @@ def _load_allow(root: Path) -> tuple[dict[str, str], list[str]]:
 
 
 def _todo_items(root: Path) -> tuple[dict[str, str], list[str]]:
-    """Map each `- **YYYY-MM:` TODO.md item to its text, up to the next `- ` line."""
+    """Map each `- **YYYY-MM:` TODO.md item to its text: its first line plus indented continuations."""
     path = root / "TODO.md"
     try:
         text = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -62,10 +64,15 @@ def _todo_items(root: Path) -> tuple[dict[str, str], list[str]]:
         return {}, [f"TODO.md: {error}"]
     items: dict[str, str] = {}
     for match in TODO_ITEM.finditer(text):
-        end = text.find("\n- ", match.end())
-        body = text[match.start() : len(text) if end < 0 else end]
+        end = ITEM_END.search(text, match.end())
+        body = text[match.start() : end.start() if end else len(text)]
         items[match[1]] = items.get(match[1], "") + body
     return items, []
+
+
+def _names(body: str, rel: str) -> bool:
+    """True when `body` mentions `rel` as a whole path, not as the tail of a longer one."""
+    return re.search(rf"(?<![\w/.-]){re.escape(rel)}(?![\w/-])", body) is not None
 
 
 def run(ctx: CheckContext) -> CheckResult:
@@ -89,7 +96,7 @@ def run(ctx: CheckContext) -> CheckResult:
             problems.append(
                 f"{ALLOW_FILE}: {rel} is gone or within {DEFAULT_THRESHOLD} lines; drop its entry"
             )
-        elif rel not in todo_items.get(todo, ""):
+        elif not _names(todo_items.get(todo, ""), rel):
             problems.append(
                 f"{ALLOW_FILE}: {rel} needs a TODO.md item dated **{todo}: naming the file"
             )
