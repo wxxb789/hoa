@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Type hints required (harness):** Ruff now enforces the `ANN` rules, so every new or edited
+  Python function needs parameter and return annotations, and `Any` in a signature needs a
+  `# noqa: ANN401` with a reason. The 198 files that predate the rule are listed under
+  `[lint.per-file-ignores]` in `ruff.toml`. The new `type-hint-debt` check keeps that list
+  honest and shrinking: it runs Ruff's `ANN` rules with no configuration and no `# noqa` over every
+  tracked Python file (only `# noqa: ANN401` keeps its effect), so nothing can hide a missing
+  annotation, and fails when a file has findings but no entry, an entry names a clean or untracked
+  file, or a pull request adds an entry.
+
 - **GDD stops saving Host stdout (Goal 0024):** run directories no longer get `events.ndjson` or
   `events.1.ndjson`; every Host keeps its own session history. Removed: the shared runner's stdout
   copy and its rotation, `GDD_RUN_EVENTS_MAX_BYTES`, the `events_bytes`, `events_bytes_total`,

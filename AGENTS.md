@@ -60,6 +60,11 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 - Record verified dead-code candidates and dated maintenance tasks in [TODO.md](TODO.md).
 - Stdlib first; no single-caller wrapper layers, custom verification envelopes, or lockfile ceremony
   on zero-dependency code. Diagnostics name the exact offending key, path, or value.
+- **Type hints are the design model.** Annotate every Python function (Ruff `ANN`). Express domain
+  shapes as dataclasses, `TypedDict`, `Literal`, enums, or `NewType`, and parse external JSON into
+  them at the boundary instead of passing `dict[str, Any]` around. A type that is hard to write
+  is a design smell: fix the shape. Files listed under `[lint.per-file-ignores]` in `ruff.toml`
+  are annotation debt; annotate one and delete its line, never add one.
 - **C++ Zero-Overhead Principle.** HOA may offer rich capabilities, but any feature unused in a
   user's workflow must incur zero runtime cost, zero extra prompt/context tokens, and zero
   output-schema noise — keep optional analyses, telemetry, and runtime-specific extensions strictly
