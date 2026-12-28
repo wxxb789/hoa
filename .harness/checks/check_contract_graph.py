@@ -241,10 +241,12 @@ def run(ctx: CheckContext) -> CheckResult:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="print the contract graph")
+    parser.add_argument("--root", type=Path, default=ROOT,
+                        help="repository root (defaults to parent of .harness/)")
     args = parser.parse_args(argv)
 
     try:
-        result = analyze()
+        result = analyze(args.root)
     except ValueError as error:
         print(f"check_contract_graph: {error}", file=sys.stderr)
         return 1

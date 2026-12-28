@@ -21,12 +21,13 @@ descriptions in one shared, size-limited catalog. A hidden skill is not listed, 
 the 1024-character agentskills spec cap applies to it.
 
 Usage:
-    uv run python .harness/checks/check_frontmatter.py
+    uv run python .harness/checks/check_frontmatter.py [--root <repo>]
 
 Exit codes: 0 every skill is valid, 1 at least one finding.
 """
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 import tomllib
@@ -43,7 +44,6 @@ from lib import skill_metadata as sm, skill_paths
 from lib.result import CheckContext, CheckResult
 
 ROOT = HARNESS_DIR.parent
-SKILLS = ROOT / "skills"
 
 
 def check_skill(
@@ -53,10 +53,9 @@ def check_skill(
 
 
 def layout_findings(
-    skills_root: Path | None = None, *, packages: list[Path] | None = None
+    root: Path, *, packages: list[Path] | None = None
 ) -> tuple[list[str], list[Path]]:
     """Curated-layout diagnostics plus the package directories to inspect."""
-    root = SKILLS if skills_root is None else skills_root
     findings: list[str] = []
     if not root.is_dir():
         return [f"{root}: missing skills directory"], []
@@ -193,7 +192,10 @@ def run(ctx: CheckContext) -> CheckResult:
     return CheckResult("PASS", f"check_frontmatter: {skills} skills OK")
 
 def main(argv=None) -> int:
-    result = run(CheckContext(SKILLS.parent, skills_root=SKILLS))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT,
+                        help="repository root (defaults to parent of .harness/)")
+    result = run(CheckContext(parser.parse_args(argv).root))
     for finding in result.lines:
         print(finding)
     if result.status == "FAIL":

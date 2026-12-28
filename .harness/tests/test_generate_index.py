@@ -207,17 +207,15 @@ class CollectTests(unittest.TestCase):
     def test_dir_without_skill_md_rejected(self):
         make_skill(self.tmp, "good")
         (self.tmp / "skills" / "engineering" / "broken-pkg").mkdir()
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "LIBRARY_FOLDERS", {}):
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
             with self.assertRaises(ValueError) as cm:
-                gi.collect()
+                gi.collect(self.tmp)
         self.assertIn("broken-pkg", str(cm.exception))
 
     def test_note_falls_back_to_frontmatter(self):
         make_skill(self.tmp, "unlisted-skill")
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "LIBRARY_FOLDERS", {}):
-            rows = gi.collect()
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
+            rows = gi.collect(self.tmp)
         self.assertEqual(rows, [{
             "name": "unlisted-skill", "type": "skill",
             "path": "skills/engineering/unlisted-skill/",
@@ -228,9 +226,8 @@ class CollectTests(unittest.TestCase):
 
     def test_frontmatter_summary_beats_description_for_both_languages(self):
         make_skill(self.tmp, "listed-skill", summary="summary-en", summary_zh="summary-zh")
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "LIBRARY_FOLDERS", {}):
-            rows = gi.collect()
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
+            rows = gi.collect(self.tmp)
         self.assertEqual(rows[0]["note_en"], "summary-en")
         self.assertEqual(rows[0]["note_zh"], "summary-zh")
 
@@ -239,26 +236,23 @@ class CollectTests(unittest.TestCase):
         skill.write_bytes(skill.read_bytes().replace(
             b"description: folded does one thing. And another.",
             b"description: >-\n  Folded first sentence. Second sentence."))
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "LIBRARY_FOLDERS", {}):
-            rows = gi.collect()
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
+            rows = gi.collect(self.tmp)
         self.assertEqual(rows[0]["note_en"], "Folded first sentence.")
         self.assertEqual(rows[0]["note_zh"], "Folded first sentence.")
 
     def test_missing_chinese_summary_falls_back_to_english_summary(self):
         make_skill(self.tmp, "english-only", summary="summary-en")
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "LIBRARY_FOLDERS", {}):
-            rows = gi.collect()
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
+            rows = gi.collect(self.tmp)
         self.assertEqual(rows[0]["note_en"], "summary-en")
         self.assertEqual(rows[0]["note_zh"], "summary-en")
 
     def test_no_frontmatter_and_no_summary_rejected(self):
         make_skill(self.tmp, "bare", frontmatter=False)
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "LIBRARY_FOLDERS", {}):
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
             with self.assertRaises(ValueError):
-                gi.collect()
+                gi.collect(self.tmp)
 
 
 class CheckDriftTests(unittest.TestCase):
@@ -267,10 +261,8 @@ class CheckDriftTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def _run(self, check):
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "ROOT", self.tmp), \
-             patch.object(gi, "LIBRARY_FOLDERS", {}):
-            return gi.main(["--check"] if check else [])
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
+            return gi.main(["--root", str(self.tmp), *(["--check"] if check else [])])
 
     def test_check_passes_when_up_to_date(self):
         make_skill(self.tmp, "s1")
@@ -330,10 +322,8 @@ class LibraryCollectTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def _collect(self):
-        with patch.object(gi, "SKILLS", self.tmp / "skills"), \
-             patch.object(gi, "ROOT", self.tmp), \
-             patch.object(gi, "LIBRARY_FOLDERS", self.FOLDERS):
-            return gi.collect()
+        with patch.object(gi, "LIBRARY_FOLDERS", self.FOLDERS):
+            return gi.collect(self.tmp)
 
     def _write_library_doc(self, text, folder="agents", name="reviewer", readme=False):
         make_skill(self.tmp, "s1")

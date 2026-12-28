@@ -39,7 +39,6 @@ from lib import skill_metadata as sm
 from lib.result import CheckContext, CheckResult
 
 ROOT = HARNESS_DIR.parent
-SKILLS = ROOT / "skills"
 
 # Library folders indexed beside skills. Each artifact is a directory (or a
 # single file) whose metadata comment lives in its main markdown file:
@@ -193,17 +192,9 @@ def retired_names(path: Path, current: set[str]) -> list[str]:
     return sorted(table)
 
 
-def collect(
-    root: Path | None = None,
-    *,
-    skills_root: Path | None = None,
-    ctx: CheckContext | None = None,
-) -> list[dict]:
+def collect(root: Path | None = None, *, ctx: CheckContext | None = None) -> list[dict]:
     if ctx is None:
-        ctx = CheckContext(
-            ROOT if root is None else root,
-            skills_root=SKILLS if root is None and skills_root is None else skills_root,
-        )
+        ctx = CheckContext(ROOT if root is None else root)
     rows = []
     dirs = ctx.skill_dirs()
     graph, errors = links.dependency_graph(
@@ -249,11 +240,10 @@ def _library_doc(entry: Path) -> Path | None:
     return None
 
 
-def _collect_library(root: Path | None = None) -> list[dict]:
-    resolved_root = ROOT if root is None else root
+def _collect_library(root: Path) -> list[dict]:
     rows = []
     for folder_name, artifact_type in sorted(LIBRARY_FOLDERS.items()):
-        folder = resolved_root / folder_name
+        folder = root / folder_name
         if not folder.is_dir():
             raise ValueError(f"configured library folder missing: {folder}")
         found = 0
@@ -464,8 +454,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true",
                     help="verify generated files are up to date; exit 1 on drift")
+    ap.add_argument("--root", type=Path, default=ROOT,
+                    help="repository root (defaults to parent of .harness/)")
     args = ap.parse_args(argv)
-    ctx = CheckContext(ROOT, skills_root=SKILLS)
+    ctx = CheckContext(args.root)
     if args.check:
         result = run(ctx)
         if result.status == "FAIL":

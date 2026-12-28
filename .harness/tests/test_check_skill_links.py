@@ -12,7 +12,6 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -53,9 +52,8 @@ class CheckSkillLinksTests(unittest.TestCase):
 
     def run_main(self):
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(links, "SKILLS", self.skills), \
-             redirect_stdout(out), redirect_stderr(err):
-            code = links.main([])
+        with redirect_stdout(out), redirect_stderr(err):
+            code = links.main(["--root", str(self.tmp)])
         return code, out.getvalue(), err.getvalue()
 
     def test_only_typed_declaration_establishes_a_dependency(self):
