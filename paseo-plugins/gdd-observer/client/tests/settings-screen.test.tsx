@@ -358,6 +358,12 @@ describe("observer settings screen", () => {
     expect(testHost.toast.error).not.toHaveBeenCalled();
   });
 
+  it.each([[40, "50"], [80, "50"], [15, "20"]] as const)("shows a tail of %s saved by an earlier version as the %s option", async (stored, shown) => {
+    readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: stored } });
+    const view = await renderClient(rootScreen());
+    expect(selects(view)[1].props.value).toBe(shown);
+  });
+
   it("persists a tail length choice as a full document and keeps the stored value on failure", async () => {
     const { save } = readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 20 } });
     const view = await renderClient(rootScreen());

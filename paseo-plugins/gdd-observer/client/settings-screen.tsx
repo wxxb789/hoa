@@ -197,7 +197,7 @@ export function ObserverSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           />
           <SettingsSelect
             label={t("settingsScreen.tail")}
-            value={String(settings.values.tailLines)}
+            value={String(TAIL_OPTIONS.find((lines) => lines >= settings.values.tailLines) ?? ACTIVITY_LIMIT)}
             options={tailOptions}
             disabled={settings.saving}
             onValueChange={(value) => void saveSetting({ tailLines: Number(value) })}
