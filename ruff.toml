@@ -153,7 +153,6 @@ mypy-init-return = true
 "tests/hoa_cli/test_decision_packs.py" = ["ANN"]
 "tests/hoa_cli/test_decisions.py" = ["ANN"]
 "tests/hoa_cli/test_discover_timemachine_autonomy.py" = ["ANN"]
-"tests/hoa_cli/test_harness_cmd.py" = ["ANN"]
 "tests/hoa_cli/test_history_agy.py" = ["ANN"]
 "tests/hoa_cli/test_history_agy_boundaries.py" = ["ANN"]
 "tests/hoa_cli/test_history_round3_regressions.py" = ["ANN"]

@@ -6,6 +6,12 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Harness CLI tests table-driven (tests):** `tests/hoa_cli/test_harness_cmd.py` (1,201 lines) becomes
+  `test_harness_cmd.py` for `loc-scan` (575) and `test_scan_lockfiles.py` (485), with one fixture
+  builder and case tables instead of near-identical functions. Same covered lines and arcs in
+  `hoa_cli.harness`, same mutant kill set, fully annotated; both entries leave the size allowlist
+  and the annotation debt list.
+
 - **Typed eval runners (annotation debt):** six `evals/` scripts are fully annotated and leave both
   debt lists (`ruff.toml` waivers 174 -> 168 files, `ty` baseline 718 -> 713). The sibling loader
   raises `ImportError` naming the file when Python cannot build a spec for it, where it used to fail
