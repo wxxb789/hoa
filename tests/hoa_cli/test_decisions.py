@@ -582,6 +582,11 @@ class DecisionsBackendTests(unittest.TestCase):
         fresh = evaluate_one(url, "fixture-model", q, "example", **args)
         self.assertEqual(evaluate_one(url, "fixture-model", q, "example", **args), {**fresh, "cached": True})
         posted.assert_called_once()
+        # Chat requests send the reasoning effort, so a different effort is a different cache entry.
+        self.assertIs(evaluate_one(url, "fixture-model", q, "example", effort="high", **args)["cached"], False)
+        self.assertEqual(posted.call_count, 2)
+        self.assertEqual([json.loads(call.args[0].data)["reasoning_effort"] for call in posted.call_args_list],
+                         ["low", "high"])
 
     def test_sqlite_cache_write_contention_does_not_discard_completed_judgment(self):
         from hoa_cli.decisions import client
@@ -1113,3 +1118,45 @@ class DecisionsBackendTests(unittest.TestCase):
                         limiter=limiter, transport=transient_429).evaluate_batch(questions(), ["s1"])
         self.assertTrue(res_429[0]["ok"])
         self.assertEqual(calls_429["n"], 3)
+
+    def test_non_429_errors_retry_up_to_the_budget_with_backoff(self):
+        from hoa_cli.decisions.client import BatchRateLimiter, RetryableEndpointError
+
+        sleeps = []
+        limiter = BatchRateLimiter(max_rps=0, sleep=sleeps.append, uniform=lambda _a, _b: 0.0)
+        calls = {"n": 0}
+
+        def always_503(_request, _timeout):
+            calls["n"] += 1
+            raise RetryableEndpointError("HTTP endpoint returned status 503", status_code=503)
+
+        [result] = judge("http://127.0.0.1:9/v1", workers=1, retries=2, limiter=limiter,
+                         transport=always_503).evaluate_batch(questions(), ["s1"])
+        self.assertEqual(result, {"ok": False, "error": "HTTP endpoint returned status 503"})
+        self.assertEqual(calls["n"], 3)
+        self.assertEqual(sleeps, [0.3, 0.6])
+
+    def test_fail_fast_aborts_states_that_have_not_been_sent(self):
+        from hoa_cli.decisions.client import RetryableEndpointError
+
+        sent = []
+
+        def first_fails(request, _timeout):
+            state = json.loads(request.data)["input"]
+            sent.append(state)
+            if state == "s1":
+                raise RetryableEndpointError("HTTP endpoint returned status 503", status_code=503)
+            return {"answers": [{"name": "flag", "type": "predicate", "probability": 0.9}]}
+
+        q = questions()[:1]
+        aborted = judge("http://127.0.0.1:9/v1", workers=1, max_rps=0, retries=0, fail_fast=True,
+                        transport=first_fails).evaluate_batch(q, ["s1", "s2", "s3"])
+        self.assertEqual(sent, ["s1"])
+        self.assertEqual([row["ok"] for row in aborted], [False, False, False])
+        self.assertEqual([row["error"] for row in aborted[1:]], ["aborted after earlier batch failure"] * 2)
+
+        sent.clear()
+        kept = judge("http://127.0.0.1:9/v1", workers=1, max_rps=0, retries=0,
+                     transport=first_fails).evaluate_batch(q, ["s1", "s2", "s3"])
+        self.assertEqual(sent, ["s1", "s2", "s3"])
+        self.assertEqual([row["ok"] for row in kept], [False, True, True])
