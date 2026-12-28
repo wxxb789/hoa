@@ -34,6 +34,15 @@ def skill_manifests(packages: Iterable[Path]) -> Iterator[Path]:
             yield manifest
 
 
+def reference_documents(package: Path) -> list[Path]:
+    """A package's `references/**/*.md` in path order: regular files, `.md` in any case."""
+    references = package / "references"
+    if not references.is_dir():
+        return []
+    return sorted(path for path in references.rglob("*")
+                  if path.is_file() and path.suffix.lower() == ".md")
+
+
 def is_alias(path: Path) -> bool:
     """Whether a discovery client could follow a symlink or NTFS junction."""
     return path.is_symlink() or path.is_junction()
