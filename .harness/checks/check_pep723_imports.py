@@ -66,7 +66,8 @@ def _floor(spec: str, where: str) -> tuple[int, ...] | None:
                 except ValueError:
                     raise ValueError(f"{where}: unparsable requires-python {spec!r}")
                 break
-    return max(floors) if floors else None
+    # Pad to three parts so 3.14 and 3.14.0 compare equal.
+    return max(floor + (0,) * (3 - len(floor)) for floor in floors) if floors else None
 
 
 def _project_floor(root: Path) -> tuple[int, ...] | None:
@@ -104,7 +105,7 @@ def _floor_error(text: str, start: int, floor: tuple[int, ...]) -> str | None:
     found = _floor(spec, "PEP 723 header") if isinstance(spec, str) else None
     if found is None or found < floor:
         shown = repr(spec) if isinstance(spec, str) else "no requires-python"
-        wanted = ".".join(map(str, floor))
+        wanted = ".".join(map(str, floor)).removesuffix(".0")
         return f"PEP 723 requires-python {shown} is below the project floor >={wanted}"
     return None
 
@@ -362,7 +363,10 @@ def run(ctx: CheckContext) -> CheckResult:
             "FAIL", f"check_pep723_imports: {error}", tuple(errors), setup_error=True
         )
 
-    floor = _project_floor(ctx.root)
+    try:
+        floor = _project_floor(ctx.root)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        return CheckResult("FAIL", f"check_pep723_imports: pyproject.toml: {error}")
     checked = len(errors)
     for (rel, tree), (start, text), names in zip(
         parsed, requests, results, strict=True

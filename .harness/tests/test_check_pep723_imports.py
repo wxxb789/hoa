@@ -281,3 +281,11 @@ def test_floor_reads_past_a_delimiter_inside_a_toml_string(tmp_path):
         _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: header + ENTRYPOINT}).status
         == "PASS"
     )
+
+
+def test_floor_ignores_trailing_zero_parts(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14.0"\n'
+    ok = (
+        START + '# requires-python = ">=3.14"\n# dependencies = []\n' + END + ENTRYPOINT
+    )
+    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: ok}).status == "PASS"
