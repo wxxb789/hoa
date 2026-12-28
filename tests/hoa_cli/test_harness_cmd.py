@@ -6,7 +6,7 @@ import io
 import json
 import os
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -32,7 +32,7 @@ def _git(repo: Path, *args: str, input_text: str | None = None) -> str:
     return proc.stdout.strip()
 
 
-def _repo(root: Path, files: dict[str, str | bytes]) -> Path:
+def _repo(root: Path, files: Mapping[str, str | bytes]) -> Path:
     """Initialise `root` as a Git repository and stage `files` (text or raw bytes)."""
     root.mkdir(parents=True, exist_ok=True)
     _git(root, "init", "--quiet", "--template=")
@@ -79,7 +79,7 @@ def _manifest(
 
 
 @contextmanager
-def _directory_alias(path: Path, target: Path) -> Iterator[None]:
+def _directory_alias(path: Path, target: Path) -> Generator[None]:
     if os.name == "nt":
         subprocess.run(
             ["cmd.exe", "/c", "mklink", "/J", str(path), str(target)],
