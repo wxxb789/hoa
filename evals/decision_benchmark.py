@@ -191,7 +191,7 @@ def run_suite(
     }
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate-only", action="store_true", help="validate cases and rubrics offline without network")
     parser.add_argument("--preset", default=None, help="filter to a single preset")
