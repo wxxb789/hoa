@@ -68,6 +68,31 @@
     "tool_calls_partial": {"type": "boolean"},
     "cost_partial": {"type": "boolean"},
     "result": {"type": "string", "enum": ["valid", "invalid", "missing"]},
-    "result_error": {"type": "string"}
+    "result_error": {"type": "string"},
+    "current_tool": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["name", "detail", "since"],
+      "properties": {
+        "name": {"type": "string"},
+        "detail": {"type": "string", "maxLength": 160},
+        "since": {"type": "string"}
+      }
+    },
+    "last_event_at": {"type": ["string", "null"]},
+    "activity": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "at", "summary"],
+        "properties": {
+          "kind": {"type": "string"},
+          "at": {"type": "string"},
+          "summary": {"type": "string", "maxLength": 160}
+        }
+      }
+    }
   }
 }

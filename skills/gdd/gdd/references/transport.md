@@ -148,7 +148,24 @@ Route documentation (configuration, input, and exit-0 success marker):
 - **Events:** rotate to `events.1.ndjson` at half the limit. The current log's
   truncation marker appears after bytes have been dropped. An observer
   reading only the active segment treats counts as partial once any
-  rotated segment exists. `tail` shows type and up to 160 characters of text.
+  rotated segment exists.
+- **Live view:** each progress write (every 2 s) and the final `state.json`
+  carry what the run is doing, folded from the agent's stdout:
+  - `current_tool`: `{name, detail, since}` for the open tool call, or `null`.
+    `detail` is the call's intent or its main argument (description, command,
+    path, query, ...), at most 160 characters. It is cleared by the stream's
+    end event for that call. Set only on routes whose stream reports a tool
+    start and its end: Claude, Codex, DSH, OMP, Pi, and Omo. OpenCode reports
+    each tool once after it finished, and Copilot's end event is not
+    documented, so on those routes the call appears in `activity` only.
+  - `last_event_at`: the time of the last stdout line folded; it stays put
+    while the stream pauses.
+  - `activity`: the last 50 entries, oldest first, each `{kind, at,
+    summary}`: the event type, its time, and a one-line summary of at most
+    160 characters (the tool and its detail, or the first text the event
+    carries).
+- **`tail SLUG [N]`** prints the last N (default 20) `activity` entries from
+  `state.json` as `kind: summary`. It does not read `events.ndjson`.
 - **Results:** when a route does not use a native schema flag, the stage
   prompts for JSON. Prefer structured output, then the whole answer as
   JSON, then its last JSON fence. Validation does not change run state;

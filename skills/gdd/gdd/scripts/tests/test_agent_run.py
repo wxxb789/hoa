@@ -777,7 +777,7 @@ sys.exit(agent_run.main())
         listed = gdd_process.run(["bash", forwarder, "list"], capture_output=True, text=True, env=env, timeout=90)
         self.assertIn("fwd", listed.stdout)
 
-    def test_t16_tail_renders_one_line_per_event(self):
+    def test_t16_tail_renders_one_line_per_activity_entry(self):
         self.start("tail")
         self.finished("tail")
         events = read(os.path.join(self.run_dir("tail"), "events.ndjson")).splitlines()
@@ -787,6 +787,7 @@ sys.exit(agent_run.main())
         for line, raw in zip(lines, events):
             kind = json.loads(raw)["type"]
             self.assertTrue(line == kind or (line.startswith(f"{kind}: ") and len(line) <= len(kind) + 162), line)
+        self.assertEqual(self.cli("tail", "tail", "2").stdout.splitlines(), lines[-2:])
 
     def test_t17_detachment_rule(self):
         self.start("detached", env={"STUB_HANG": "1"})

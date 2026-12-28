@@ -6,6 +6,7 @@
     STUB_HANG=1             after the fixture, sleep until killed
     STUB_DRAIN_ENDPOINT=<port or path>   leave a grandchild holding stdout until local release
     STUB_PROGRESS_RELEASE=<path>   wait for the progress retry before exiting
+    STUB_PAUSE_AT=<n> STUB_PAUSE_RELEASE=<path>   after the n-th fixture line, wait for <path>
     STUB_RECORD=<json>      write argv, stdin, cwd and the DSH_* env keys present
 """
 import os
@@ -39,11 +40,17 @@ def main():
             "pi_coding_agent_dir": os.environ.get("PI_CODING_AGENT_DIR"),
         })
     if os.environ.get("STUB_FIXTURE"):
+        pause_at = int(os.environ.get("STUB_PAUSE_AT") or 0)
         with open(os.environ["STUB_FIXTURE"], encoding="utf-8") as handle:
-            for line in handle:
-                if line.strip() and not line.startswith("#"):
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
+            lines = [line for line in handle if line.strip() and not line.startswith("#")]
+        for number, line in enumerate(lines, 1):
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            if number == pause_at:
+                release = Path(os.environ["STUB_PAUSE_RELEASE"])
+                if not agent_run.wait_until(release.exists, 60):
+                    print(f"stub timed out waiting for {release}", file=sys.stderr)
+                    return 2
     if release := os.environ.get("STUB_PROGRESS_RELEASE"):
         if not agent_run.wait_until(lambda: Path(release).exists(), 10):
             print(f"stub timed out waiting for {release}", file=sys.stderr)
