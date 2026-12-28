@@ -19,9 +19,8 @@ from tests.hoa_cli.mirror_usage_support import (
     event,
     gdd_dispatch,
     gdd_state,
-    meta,
+    rollout,
     task,
-    token_count,
     tokens,
     usage,
     write_jsonl,
@@ -366,12 +365,8 @@ def test_gdd_codex_dispatch_uses_one_inclusive_run_or_raw_session(
     gdd_dispatch(root, RUN)
     stream = usage(1100, 250, cached_input_tokens=500)
     write_jsonl(
-        root / "codex" / "exec.jsonl",
-        [
-            event("thread.started", thread_id="codex-thread"),
-            event("turn.started"),
-            event("turn.completed", usage=stream, **ACME_CODEX),
-        ],
+        root / "codex" / "rollout.jsonl",
+        rollout("codex-thread", stream, **ACME_CODEX),
     )
 
     (gdd,) = analyze(tmp_path, "--logs-root", root)["tasks"]
@@ -385,35 +380,6 @@ def test_gdd_codex_dispatch_uses_one_inclusive_run_or_raw_session(
     assert gdd["tokens"]["total_tokens"] == (1200 if has_run_usage else 1350)
     expected_usd = (1040 if has_run_usage else 1150) / 1e6
     assert gdd["cost"]["total_usd"] == pytest.approx(expected_usd)
-
-
-def test_terminal_gdd_totals_do_not_erase_failed_turn_from_codex_stream(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "cohort"
-    gdd_state(root, RUN, "codex-thread", usage=U120)
-    gdd_dispatch(root, RUN)
-    write_jsonl(
-        root / "codex" / "rollout.jsonl",
-        [meta("codex-thread"), token_count(total_token_usage=U120)],
-    )
-    write_jsonl(
-        root / "codex" / "exec.jsonl",
-        [
-            event("thread.started", thread_id="codex-thread"),
-            event("turn.completed", usage=U120),
-            event("turn.failed"),
-        ],
-    )
-
-    report = analyze(tmp_path, "--logs-root", root)
-    (gdd,) = report["tasks"]
-    assert gdd["task_id"] == "gdd:demo:0002"
-    assert gdd["tokens"]["total_tokens"] == 120
-    assert gdd["coverage"]["pct"] == report["summary"]["coverage"]["turns_pct"] == 50.0
-    assert gdd["stages"]["implement"] == {"attempts": 1, "roles": ["stages"]}
-    assert report["summary"]["sessions"] == 1
-    assert report["summary"]["cost"]["complete"] is False
 
 
 def test_gdd_resumed_codex_attempts_count_each_run_not_the_overlapping_raw_thread(
@@ -436,11 +402,8 @@ def test_gdd_resumed_codex_attempts_count_each_run_not_the_overlapping_raw_threa
         )
     gdd_dispatch(root, *runs)
     write_jsonl(
-        root / "codex" / "exec.jsonl",
-        [
-            event("thread.started", thread_id="codex-thread"),
-            *(event("turn.completed", usage=counts) for counts in runs.values()),
-        ],
+        root / "codex" / "rollout.jsonl",
+        rollout("codex-thread", *runs.values()),
     )
 
     report = analyze(tmp_path, "--logs-root", root)
@@ -461,13 +424,7 @@ def test_gdd_running_snapshot_does_not_use_provisional_state_or_raw_usage(
     root = tmp_path / "cohort"
     gdd_state(root, RUN, "codex-thread", state="running", usage=U120)
     gdd_dispatch(root, RUN)
-    write_jsonl(
-        root / "codex" / "exec.jsonl",
-        [
-            event("thread.started", thread_id="codex-thread"),
-            event("turn.completed", usage=U120, duration_ms=23),
-        ],
-    )
+    write_jsonl(root / "codex" / "rollout.jsonl", rollout("codex-thread", U120))
 
     report = analyze(tmp_path, "--logs-root", root)
     (gdd,) = report["tasks"]
@@ -552,8 +509,8 @@ def test_invalid_utf8_usage_source_preserves_observed_tokens_but_not_completion(
     root = tmp_path / "cohort"
     counts = usage(10, 5, total_tokens=15)
     invalid = (
-        b'{"type":"turn.completed","description":"\xff",'
-        b'"usage":{"input_tokens":100,"output_tokens":50}}\n'
+        b'{"type":"token_usage_record","description":"\xff",'
+        b'"payload":{"usage":{"input_tokens":100,"output_tokens":50}}}\n'
     )
     if source == "gdd-runs":
         gdd_state(root, "valid-run", "valid-thread", usage=counts)
@@ -562,11 +519,8 @@ def test_invalid_utf8_usage_source_preserves_observed_tokens_but_not_completion(
         bad_state.write_bytes(invalid)
     else:
         log = write_jsonl(
-            root / "codex" / "exec.jsonl",
-            [
-                event("thread.started", thread_id="valid-thread"),
-                event("turn.completed", usage=counts, **ACME_CODEX),
-            ],
+            root / "codex" / "rollout.jsonl",
+            rollout("valid-thread", counts, **ACME_CODEX),
         )
         header, valid = log.read_bytes().split(b"\n", 1)
         log.write_bytes(header + b"\n" + invalid + valid)

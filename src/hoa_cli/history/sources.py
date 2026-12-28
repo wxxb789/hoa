@@ -132,6 +132,17 @@ def numbered_records(
                 stream_stats["consumed_bytes"] = consumed
                 stream_stats["head_sha256"] = head_hash
         return
+    if path.name.endswith(".zst"):
+        # A compressed log is complete when written; read it whole (no byte cursor).
+        from .codex_log import lines
+
+        for line, raw in enumerate(lines(path), start=1):
+            yield line, json_object(raw)
+        if stream_stats is not None:
+            stream_stats.pop("_stream", None)
+            stream_stats["consumed_bytes"] = path.stat().st_size
+            stream_stats["head_sha256"] = ""
+        return
     if max_bytes is None:
         with path.open(encoding="utf-8", errors="replace") as stream:
             for line, raw in enumerate(stream, start=1):

@@ -7,10 +7,11 @@ import math
 import re
 from collections import defaultdict
 from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..history import agy_log
+from ..history import agy_log, codex_log
 from ..history.gdd_artifacts import MACHINE_REVIEW_MARKER
 from ..history.redact import redact_text
 from ..history.usage import (
@@ -508,7 +509,7 @@ def _native_sessions(
                 evidence.gdd_states[path.parent.name].append(
                     (sid, turns, _ref(kind, path.as_posix(), "Terminal GDD run state."))
                 )
-            if kind in ("agy", "omp/pi", "claude") and len(by_session) == 1:
+            if kind in ("agy", "omp/pi", "claude", "codex") and len(by_session) == 1:
                 values.update(stats["session_facts"])
             if kind in ("omp/pi", "claude") and all(
                 record.snapshot_mode == "delta"
@@ -568,9 +569,14 @@ def _session_file(evidence: Evidence, path: Path, table: RateTable) -> dict[str,
         return _native_sessions(evidence, path, "codex", table, [])
     errors = []
     first_error = None
-    if path.suffix.casefold() in (".jsonl", ".ndjson"):
+    if path.suffix.casefold() in (".jsonl", ".ndjson") or codex_log.is_rollout(path):
         rows = []
-        with path.open(encoding="utf-8-sig") as handle:
+        with ExitStack() as stack:
+            handle = (
+                codex_log.lines(path)
+                if path.name.endswith(".zst")
+                else stack.enter_context(path.open(encoding="utf-8-sig"))
+            )
             for number, line in enumerate(handle, 1):
                 if not line.strip():
                     continue

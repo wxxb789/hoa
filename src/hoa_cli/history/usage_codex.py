@@ -1,14 +1,14 @@
-"""Read-only Codex usage extractors for rollout, exec stream, and SQLite snapshots."""
+"""Read-only Codex usage extractors for rollouts and the SQLite thread store."""
 
 from __future__ import annotations
 
 import sqlite3
-from collections import defaultdict
 from collections.abc import Iterable
 from contextlib import closing
-from dataclasses import dataclass
 from pathlib import Path
 
+from . import codex_log
+from .session_events import session_facts
 from .usage_codex_reconcile import _append_codex_record, _select_codex_representation
 from .usage_common import (
     ROLES,
@@ -165,11 +165,10 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[d
         kind = row.get("type")
         payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
         if kind == "session_meta":
+            if rollout_meta:
+                continue  # a later session_meta is the parent prefix a subagent inherits
             meta = codex_meta(row)
-            rollout_meta = {
-                **rollout_meta,
-                **{k: v for k, v in meta.items() if v not in (None, False)},
-            }
+            rollout_meta = {k: v for k, v in meta.items() if v not in (None, False)}
             if meta["provider"]:
                 current_provider = meta["provider"]
             if meta["model"]:
@@ -475,140 +474,6 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[d
     return records
 
 
-@dataclass(slots=True)
-class _CodexTurnSummary:
-    source_file: str
-    response_ids: set[str]
-    tokens: dict
-    stats: dict
-
-
-def _parse_codex_stream_file(
-    rows: list[dict],
-    rel: str,
-    stats: dict,
-    pending_summaries: dict[str, list[_CodexTurnSummary]],
-) -> list[dict]:
-    records: list[dict] = []
-    exact: dict[str, int] = {}
-    session_id = rel
-    pending_turns = 0
-    responses_in_turn: set[str] = set()
-    current_provider = ""
-    current_model = ""
-    task_id = role = stage = data_origin = None
-    attempt = None
-    turn_index = 0
-    for row in rows:
-        kind = row.get("type")
-        if kind == "thread.started" or row.get("thread_id"):
-            session_id = (
-                _as_str(_first(row.get("thread_id"), row.get("id"), session_id))
-                or session_id
-            )
-        meta = session_meta(row)
-        task_id = meta["task_id"] or task_id
-        role = meta["role"] or role
-        stage = meta["stage"] or stage
-        attempt = meta["attempt"] if meta["attempt"] is not None else attempt
-        data_origin = meta["data_origin"] or data_origin
-        response_id = _as_str(row.get("response_id"))
-        provider = _as_str(_first(row.get("model_provider"), row.get("provider")))
-        model = _as_str(row.get("model"))
-        if not response_id:
-            current_provider = provider or current_provider
-            current_model = model or current_model
-        if kind == "turn.started":
-            if not (pending_turns and responses_in_turn):
-                pending_turns += 1
-            responses_in_turn.clear()
-            continue
-        if kind in ("turn.completed", "turn.failed"):
-            if pending_turns > 0:
-                pending_turns -= 1
-            if responses_in_turn and not response_id and kind == "turn.completed":
-                usage = row.get("usage")
-                if isinstance(usage, dict):
-                    tokens, _ = _codex_tokens(usage)
-                    if tokens["total_tokens"] is None:
-                        tokens["total_tokens"] = _nonneg_int(usage.get("total_tokens"))
-                    pending_summaries[session_id].append(
-                        _CodexTurnSummary(rel, responses_in_turn, tokens, stats)
-                    )
-                    responses_in_turn = set()
-                else:
-                    responses_in_turn.clear()
-                continue  # Never count the summary as an additional response.
-            responses_in_turn.clear()
-        elif kind == "response.completed" and response_id:
-            responses_in_turn.add(response_id)
-        else:
-            continue
-        turn_index += 1
-        raw_usage = row.get("usage")
-        tokens, has_usage = _codex_tokens(raw_usage)
-        latency = _nonneg_number(_first(row.get("latency_ms"), row.get("duration_ms")))
-        record = _record(
-            record_id=f"codex-stream:{rel}:{turn_index}",
-            source="codex",
-            source_file=rel,
-            session_id=session_id,
-            task_id=task_id,
-            parent_session=None,
-            role=role,
-            stage=stage,
-            attempt=attempt,
-            is_subagent=False,
-            provider=provider or current_provider or None,
-            model=model or current_model or None,
-            tokens=tokens,
-            latency_ms=latency,
-            timestamp=_as_str(row.get("timestamp")),
-            snapshot_mode="delta",
-            has_usage=has_usage,
-            data_origin=data_origin,
-        )
-        if response_id:
-            record["response_id"] = response_id
-            if isinstance(raw_usage, dict):
-                reported_total = _nonneg_int(raw_usage.get("total_tokens"))
-                if reported_total is not None:
-                    record["reported_total_tokens"] = reported_total
-            if isinstance(checkpoint_usage := row.get("thread_token_usage"), dict):
-                checkpoint, valid = _codex_tokens(checkpoint_usage)
-                if valid:
-                    record["response_checkpoint"] = checkpoint["total_tokens"]
-        _append_codex_record(records, exact, record, stats)
-    if pending_turns and responses_in_turn:
-        pending_turns -= 1
-    if pending_turns > 0:
-        for _ in range(pending_turns):
-            turn_index += 1
-            records.append(
-                _record(
-                    record_id=f"codex-stream:{rel}:missing-{turn_index}",
-                    source="codex",
-                    source_file=rel,
-                    session_id=session_id,
-                    task_id=task_id,
-                    parent_session=None,
-                    role=role,
-                    stage=stage,
-                    attempt=attempt,
-                    is_subagent=False,
-                    provider=current_provider or None,
-                    model=current_model or None,
-                    tokens=_empty_tokens(),
-                    latency_ms=None,
-                    timestamp=None,
-                    snapshot_mode="delta",
-                    has_usage=False,
-                    data_origin=data_origin,
-                )
-            )
-    return records
-
-
 def _parse_codex_sqlite(
     db_path: Path,
     resolved: Path,
@@ -661,7 +526,7 @@ def _parse_codex_sqlite(
         parsed_id = tid
         if rollout_raw:
             try:
-                rollout_path = (db_path.parent / rollout_raw).resolve()
+                rollout_path = codex_log.resolve(db_path.parent / rollout_raw).resolve()
             except OSError, ValueError:
                 pass
             else:
@@ -728,11 +593,10 @@ def parse_codex_roots(
     databases: list[tuple[int, Path, Path]] = []
     jsonl_sessions: dict[Path, str] = {}
     sessions: dict[str, list[dict]] = {}
-    streams: dict[str, list[dict]] = {}
-    pending_summaries: dict[str, list[_CodexTurnSummary]] = defaultdict(list)
     for root_index, (root, label, files) in enumerate(roots):
         stats = _source_stats("codex", label)
         inputs.append(stats)
+        facts = {"user_turns": 0, "tool_calls": 0, "tool_errors": 0}
         if not root.exists():
             stats["status"] = "not-found"
             continue
@@ -743,41 +607,26 @@ def parse_codex_roots(
             stats["files"] += 1
             rel = path.relative_to(root).as_posix()
             rows = _iter_jsonl_tolerant(path, stats)
-            is_rollout = any(
-                row.get("type")
-                in ("session_meta", "token_usage_record", "turn_context", "event_msg")
-                for row in rows
-            )
-            parsed = (
-                _parse_codex_rollout_file(rows, rel, stats)
-                if is_rollout
-                else _parse_codex_stream_file(rows, rel, stats, pending_summaries)
-            )
+            if codex_log.is_exec_stream(rows):
+                stats["errors"].append(f"{rel}: {codex_log.UNSUPPORTED_EXEC}")
+                stats.setdefault("unsupported", []).append(codex_log.UNSUPPORTED_EXEC)
+                continue
+            for key, value in session_facts(codex_log.events(path, rows)).items():
+                facts[key] += value
+            parsed = _parse_codex_rollout_file(rows, rel, stats)
             if not parsed:
                 continue
             sid = parsed[0]["session_id"]
             jsonl_sessions[realpath] = sid
             for record in parsed:
                 record["root_index"] = root_index
-            by_thread = sessions if is_rollout else streams
-            current = by_thread.get(sid)
-            by_thread[sid] = (
+            current = sessions.get(sid)
+            sessions[sid] = (
                 _select_codex_representation(current, parsed, stats=stats)
                 if current
                 else parsed
             )
-    for sid, stream in streams.items():
-        rollout = sessions.get(sid)
-        sessions[sid] = (
-            _select_codex_representation(
-                rollout,
-                stream,
-                stats=inputs[stream[0]["root_index"]],
-                alternate_view=True,
-            )
-            if rollout
-            else stream
-        )
+        stats["session_facts"] = facts
     for index, path, realpath in databases:
         _parse_codex_sqlite(
             path, realpath, inputs[index], jsonl_sessions, sessions, index
@@ -785,30 +634,9 @@ def parse_codex_roots(
 
     parsed: list[tuple[list[dict], dict]] = [([], stats) for stats in inputs]
     for sid, group in sessions.items():
-        if summaries := pending_summaries.get(sid):
-            # Only the reconciled views have all known fields for these responses.
-            responses = {
-                record["response_id"]: record
-                for record in group
-                if record.get("response_id")
-            }
-            for summary in summaries:
-                observed = [
-                    responses[rid] for rid in summary.response_ids if rid in responses
-                ]
-                for field, count in summary.tokens.items():
-                    if not count:
-                        continue
-                    total = sum(record[field] or 0 for record in observed)
-                    if count > total:
-                        summary.stats["errors"].append(
-                            f"{summary.source_file}: {sid}: Codex turn.completed has an "
-                            f"unexplained delta of {count - total} tokens over "
-                            f"observed responses ({field})"
-                        )
         checkpoint = max(record.get("response_checkpoint", 0) for record in group)
         # A known response without usage could account for the checkpoint gap.
-        # Exec's anonymous turns are separate; legacy rollout counters may overlap.
+        # Legacy rollout counters may overlap.
         if (
             checkpoint
             and not any(
@@ -820,7 +648,6 @@ def parse_codex_roots(
                 record["total_tokens"] or 0
                 for record in group
                 if record.get("response_id")
-                or record["record_id"].startswith("codex-stream:")
             )
         ):
             inputs[group[0]["root_index"]]["errors"].append(

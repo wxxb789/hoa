@@ -5,12 +5,12 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .redact import (
-    EXIT_ERR_RE,
     RegexPatterns,
     matches_high_signal,
     redact_text,
     strip_codex_frames,
 )
+from .codex_log import is_tool_item, legacy_item, parent_thread, tool_failed
 from .sources import Scope, json_object, numbered_records, parse_with_cursor
 from .steps import (
     assistant_step,
@@ -67,6 +67,7 @@ def _codex_steps(
     meta = {
         "raw_lines": 0,
         "user_turns": 0,
+        "tool_calls": 0,
         "tool_errors": 0,
         "hook_errors": 0,
         "stop_anomalies": 0,
@@ -177,14 +178,7 @@ def _codex_steps(
                     if isinstance(command, list)
                     else str(command)
                 )
-                output = str(
-                    item.get("aggregatedOutput", item.get("aggregated_output")) or ""
-                )
-                exit_code = item.get("exitCode", item.get("exit_code"))
-                is_error = exit_code not in (0, None) or bool(
-                    EXIT_ERR_RE.search(output)
-                )
-                if not is_error and is_read_only_tool(
+                if not tool_failed(item) and is_read_only_tool(
                     f"exec({command.replace(chr(10), ' ; ')})"
                 ):
                     pre_window_read_streak += 1
@@ -259,7 +253,7 @@ def _codex_steps(
                 item.get("aggregatedOutput", item.get("aggregated_output")) or ""
             )
             exit_code = item.get("exitCode", item.get("exit_code"))
-            is_error = exit_code not in (0, None) or bool(EXIT_ERR_RE.search(output))
+            is_error = tool_failed(item)
             if exit_code not in (0, None):
                 output = f"exit={exit_code} {output}"
             special = matches_high_signal(command, extra_high_signal)
@@ -271,23 +265,7 @@ def _codex_steps(
             read_only = is_read_only_tool(summary)
             result = item.get("result")
             status = item.get("status")
-            fields = json_object(result)
-            payload = json_object(fields.get("Ok", fields))
-            structured = json_object(
-                payload.get("structuredContent", payload.get("structured_content"))
-            )
-            is_error = (
-                status != "completed"
-                or bool(item.get("error"))
-                or "Err" in fields
-                or any(
-                    obj.get("ok") is False
-                    or obj.get("isError") is True
-                    or obj.get("is_error") is True
-                    or obj.get("error")
-                    for obj in (fields, payload, structured)
-                )
-            )
+            is_error = tool_failed(item)
             output = str(item.get("error") or result or status or "")
             if result and status and status != "completed":
                 output = f"status={status} {output}"
@@ -296,17 +274,17 @@ def _codex_steps(
             record_turn(
                 item.get("model_provider") or item.get("provider"), item.get("model")
             )
-            summary, output, is_error, special, read_only = (
-                "codex",
-                str(item.get("message") or ""),
-                True,
-                False,
-                False,
-            )
             meta["stop_anomalies"] += 1
+            note = stop_note("error", str(item.get("message") or ""), extra_redact)
+            steps.append(assistant_stop_step(line, note))
+            continue
+        elif is_tool_item(kind):
+            summary, output, is_error = kind, "", tool_failed(item)
+            special = read_only = False
         else:
             continue
 
+        meta["tool_calls"] += 1
         meta["tool_errors"] += int(is_error)
         label = "TOOL_ERR" if is_error else "TOOL_OK"
         step = {"line": line, "pivot": is_error, "text": f"[L{line} {label} {summary}]"}
@@ -340,36 +318,6 @@ def _codex_steps(
     if pre_window_brief:
         meta["brief_excerpt"] = pre_window_brief
     return meta, steps
-
-
-def _codex_response_item(
-    payload: dict, calls: dict[str, tuple[str, dict]]
-) -> tuple[str, dict]:
-    kind, call_id = payload.get("type"), payload.get("call_id")
-    if kind == "message" and payload.get("role") in ("user", "assistant"):
-        return ("UserMessage" if payload["role"] == "user" else "AgentMessage"), payload
-    if kind == "function_call" and isinstance(call_id, str):
-        name = str(payload.get("name") or "")
-        if name in ("exec_command", "shell_command", "shell", "write_stdin"):
-            args = json_object(payload.get("arguments"))
-            calls[call_id] = (
-                "CommandExecution",
-                {"command": args.get("cmd") or args.get("command") or name},
-            )
-        elif name.startswith("mcp__"):
-            server, _, tool = name[5:].partition("__")
-            calls[call_id] = ("McpToolCall", {"server": server, "tool": tool})
-    elif (
-        kind == "function_call_output" and isinstance(call_id, str) and call_id in calls
-    ):
-        item_kind, item = calls.pop(call_id)
-        output = payload.get("output")
-        if item_kind == "CommandExecution":
-            item["aggregated_output"] = output
-        else:
-            item.update(status="completed", result=output)
-        return item_kind, item
-    return "", {}
 
 
 def _read_codex_rollout(
@@ -441,7 +389,7 @@ def _read_codex_rollout(
         ):
             failures.append((raw_lines, "turnFailed", payload))
         elif record_type == "response_item" and not has_completed:
-            kind, item = _codex_response_item(payload, calls)
+            kind, item = legacy_item(payload, calls)
             if kind:
                 rows.append((raw_lines, kind, item))
 
@@ -465,11 +413,13 @@ def _read_codex_rollout(
         or "subagent" in json_object(session.get("source"))
     ):
         source = "subagent"
+    parent = parent_thread(session)
     meta.update(
         raw_lines=raw_lines,
         tid=session.get("id") or path.stem,
         project=project,
-        is_subagent=(source == "subagent"),
+        is_subagent=source == "subagent" or parent is not None,
+        **({"parent_session": parent} if parent else {}),
         include_clean=_codex_clean_thread(source, session.get("agent_role")),
     )
     return meta, steps

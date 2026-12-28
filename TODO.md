@@ -30,6 +30,11 @@
   skills/gdd/gdd/scripts/gdd.py and skills/gdd/gdd/scripts/agent_run.py by behavior once the
   session-log decoder and live-view goals have landed, then drop their entries in
   [file_size_allow.toml](.harness/file_size_allow.toml).
+- **Known flaky test (2026-12-29):**
+  `LastRunAttributionTests::test_last_run_reports_observed_state_and_maps_others_to_unknown` in
+  [test_gdd.py](skills/gdd/gdd/scripts/tests/test_gdd.py) can fail on the `gdd-runner
+  (windows-latest)` CI job when temp-dir cleanup raises `OSError: [WinError 145] The directory is
+  not empty` on `gdd-test-*/state`. A rerun passes. Fix the teardown race; until then, rerun.
 - **Managed resume deferred:** `gdd.py stage --resume-run` is not implemented; the design is in the
   2026-11-21 GDD resume-cap pre-review.
 

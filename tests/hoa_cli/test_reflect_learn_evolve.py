@@ -784,7 +784,7 @@ def test_profile_triage_keys_review_receipts_on_blocking_findings(tmp_path):
 
 @pytest.mark.parametrize(
     "case",
-    "absent gray_zone shared-id codex-unpaired codex-completed codex-started codex-paired codex-mixed".split(),
+    "absent gray_zone shared-id codex-unpaired codex-paired".split(),
 )
 def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case):
     _, host = personal_skill
@@ -795,23 +795,27 @@ def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case)
         before = sid == "baseline"
         path = tmp_path / f"{sid}.jsonl"
         if case.startswith("codex-"):
-            rows = [dict(type="thread.started", thread_id=sid, complete=True)]
-            paired = ("started", "completed")
-            lone = {"codex-started": ("started",), "codex-completed": ("completed",)}
+            meta = dict(id=sid, complete=True)
+            rows = [dict(type="session_meta", payload=meta, complete=True)]
             for identifier in "ab":
                 item = dict(
-                    type="command_execution", command="pytest -q", id=identifier
+                    type="CommandExecution", command="pytest -q", id=identifier
                 )
                 item["exit_code"] = int(before)
-                events = (
-                    paired if before or identifier == "a" else lone.get(case, paired)
-                )
-                if not before and case == "codex-unpaired":
-                    events = ("completed",)
-                rows.extend(dict(type=f"item.{event}", item=item) for event in events)
-            if not before and case == "codex-mixed":
-                output = dict(type="function_call_output", call_id="c", output="ok")
-                rows.append(dict(type="response_item", payload=output))
+                completed = dict(type="item_completed", item=item)
+                rows.append(dict(type="event_msg", payload=completed))
+            if not before and case == "codex-unpaired":
+                # A pre-pagination call whose output never arrived.
+                rows = [
+                    rows[0],
+                    *(
+                        dict(type="response_item", payload=payload)
+                        for payload in (
+                            dict(type="function_call", call_id="c", name="shell"),
+                            dict(type="message", role="assistant", content="Done."),
+                        )
+                    ),
+                ]
             profile = _profile(_jsonl(path, *rows))
             coverage = profile["proof"]["recurrence"]["coverage"]
             paired = before or case == "codex-paired"

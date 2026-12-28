@@ -324,7 +324,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
                     {"type": "text", "text": "<environment_context>INTERNAL_ENV</environment_context>\nCheck private.example"},
                 ]}),
                 ("clean-review", 0, "agentMessage", {"text": "Clean internal review"}),
-                ("failed-explorer", 0, "mcpToolCall", {"server": "mock", "tool": "inspect", "status": "completed", "result": {"structuredContent": {"ok": False}}}),
+                ("failed-explorer", 0, "mcpToolCall", {"server": "mock", "tool": "inspect", "status": "completed", "result": {"content": [], "isError": True}}),
                 ("preferred", 0, "agentMessage", {"text": "Stale database copy"}),
                 ("excluded", 0, "agentMessage", {"text": "Out of scope"}),
             ]

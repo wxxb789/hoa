@@ -193,7 +193,7 @@ def write_jsonl(path: Path, rows: list[LogRow]) -> Path:
 
 
 def event(kind: str, **fields: object) -> LogRow:
-    """A flat row: Codex exec stream, Claude, OMP/Pi session header, or AGY step."""
+    """A flat row: Claude, OMP/Pi session header, or AGY step."""
     return {"type": kind, **fields}
 
 
@@ -216,6 +216,14 @@ def record(response_id: str | None = None, **payload: object) -> LogRow:
     if response_id is not None:
         payload = {"response_id": response_id, **payload}
     return wrapped("token_usage_record", **payload)
+
+
+def rollout(thread: str, *responses: LogRow, **fields: object) -> list[LogRow]:
+    """A Codex rollout of ``thread``: one identified ``token_usage_record`` per usage."""
+    return [
+        meta(thread, **fields),
+        *(record(f"r{n}", usage=counts) for n, counts in enumerate(responses, 1)),
+    ]
 
 
 def assistant(**message: object) -> LogRow:
