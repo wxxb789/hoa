@@ -20,7 +20,7 @@
   [test_detach_supervisors.py](skills/gdd/gdd/scripts/tests/test_detach_supervisors.py).
 - **2027-01: Test files over 1000 lines.** Shrink each test file listed with `due = 2027-01-31` in
   [file_size_allow.toml](.harness/file_size_allow.toml) by de-duplication and table-driven cases,
-  then drop its entry: tests/hoa_cli/test_personal.py, tests/hoa_cli/test_mirror_usage.py,
+  then drop its entry: tests/hoa_cli/test_mirror_usage.py,
   tests/test_gdd_nonconvergence.py, skills/gdd/gdd/scripts/tests/test_gdd.py,
   tests/hoa_cli/test_mirror_compare.py, tests/hoa_cli/test_decision_cascade.py,
   tests/hoa_cli/test_decisions.py,
