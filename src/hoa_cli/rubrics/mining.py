@@ -485,6 +485,9 @@ def _anchor_scores(
             continue
         answers = result["answers"]
         score = composite_score(answers, stage)
+        if score is None:  # no finite score head: the anchor cannot be measured
+            failed.append(row["id"])
+            continue
         admitted = is_admitted_positive(answers, stage, min_score=min_score)
         if row["expected"]:
             positives.append(score)
