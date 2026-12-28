@@ -1,10 +1,19 @@
 """dsh CLI route for gdd's shared runner."""
+from __future__ import annotations
+
 import os
 
 from agent_run import Route, die
 
+from typing import TYPE_CHECKING
 
-def fold_dsh(acc, event):
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from agent_run import Acc, Event
+
+
+
+def fold_dsh(acc: Acc, event: Event) -> None:
     kind = event.get("type")
     if isinstance(event.get("model"), str) and event["model"].strip():
         acc["observed_model"] = event["model"].strip()
@@ -30,7 +39,7 @@ def fold_dsh(acc, event):
         acc["error"] = str(event.get("message") or "error event")
 
 
-def dsh_argv(args, extra):
+def dsh_argv(args: Namespace, extra: list[str]) -> list[str]:
     policy = os.environ.get("DSH_APPROVAL_POLICY") or "never"
     if policy != "never":
         die(f"start: DSH_APPROVAL_POLICY={policy!r} is refused: a detached run has no approval channel")
@@ -40,7 +49,7 @@ def dsh_argv(args, extra):
     return argv + ["--permission-mode", mode, "--approval-policy", "never", "-"]
 
 
-def prepare(args):
+def prepare(args: Namespace) -> None:
     for field in ("model", "thinking"):
         if getattr(args, field):
             die(f"start: --{field} is not supported on the DSH route")

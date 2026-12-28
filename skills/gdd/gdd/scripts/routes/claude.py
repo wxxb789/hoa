@@ -1,12 +1,21 @@
 """claude CLI route for gdd's shared runner."""
+from __future__ import annotations
+
 import json
 import uuid
 
-from agent_run import Route, flags, read_json, text_parts, tokens
+from agent_run import Route, flags, obj, read_json, text_parts, tokens
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from agent_run import Acc, Event
 
 
-def fold_claude(acc, event):
-    kind, message = event.get("type"), event.get("message") if isinstance(event.get("message"), dict) else {}
+
+def fold_claude(acc: Acc, event: Event) -> None:
+    kind, message = event.get("type"), obj(event, "message")
     if kind == "system" and event.get("subtype") == "init":
         acc["session_id"] = event.get("session_id") or acc["session_id"]
         if isinstance(event.get("model"), str) and event["model"].strip():
@@ -32,7 +41,7 @@ def fold_claude(acc, event):
         acc["cost_usd"] = round(cost, 6) if isinstance(cost, (int, float)) else acc["cost_usd"]
 
 
-def claude_argv(args, extra):
+def claude_argv(args: Namespace, extra: list[str]) -> list[str]:
     session = ["--resume", args.resume] if args.resume else ["--session-id", str(uuid.uuid4())]
     schema = args.schema and json.dumps(read_json(args.schema), separators=(",", ":"))
     return ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions", *session,

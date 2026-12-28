@@ -6,6 +6,14 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Typed gdd routes and skill scripts (annotation debt):** the eight gdd route modules, `land-queue`,
+  `review-evidence`, `review-receipt`, `gdd-consolidate`'s `batch_audit`, and five `writing` scripts
+  are fully annotated and leave both debt lists (`ruff.toml` waivers 168 -> 152 files, `ty` baseline
+  713 -> 707). The route contract now names its shapes: `agent_run.Event` (one decoded Host event)
+  and `agent_run.Acc` (the run summary a route folds into), and `agent_run.obj(event, key)`
+  replaces fifteen copies of "the object at this key, or an empty one". Revisions: `gdd` 81 -> 82,
+  `gdd-consolidate` 6 -> 7, `writing` 13 -> 14.
+
 - **`skill_config` tests generated, not enumerated (tests):** `.harness/tests/test_skill_config.py`
   checks the layer order (flag -> env -> repo -> user -> default) against a small reference model
   over 6,750 combinations of layer state, key spelling and file format; round-trips seeded random

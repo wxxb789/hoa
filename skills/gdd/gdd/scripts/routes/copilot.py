@@ -1,11 +1,20 @@
 """GitHub Copilot CLI route for gdd's shared runner."""
+from __future__ import annotations
+
 import uuid
 
 import skill_config
 from agent_run import Route, die, flags
 
+from typing import TYPE_CHECKING
 
-def usage_summary(usage):
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from agent_run import Acc, Event
+
+
+
+def usage_summary(usage: Event) -> Event:
     summary = {key: value for key in ("premiumRequests", "totalApiDurationMs", "sessionDurationMs")
                if type(value := usage.get(key)) in (int, float)}
     if isinstance(changes := usage.get("codeChanges"), dict):
@@ -17,7 +26,7 @@ def usage_summary(usage):
     return summary
 
 
-def fold_copilot(acc, event):
+def fold_copilot(acc: Acc, event: Event) -> None:
     kind, data = event.get("type"), event.get("data")
     data = data if isinstance(data, dict) else {}
     for src in (event, data):
@@ -52,7 +61,7 @@ def fold_copilot(acc, event):
                 telemetry["copilot_usage"] = summary
 
 
-def copilot_argv(args, extra):
+def copilot_argv(args: Namespace, extra: list[str]) -> list[str]:
     options = {arg.partition("=")[0] for arg in extra if arg.startswith("-")}
     if reserved := options & {"--session-id", "--resume", "-r", "--continue"}:
         die(f"start: Copilot {' / '.join(sorted(reserved))} in --extra is not supported; use gdd --resume ID")

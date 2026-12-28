@@ -18,7 +18,7 @@ from machine_review import (
 )
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--session-dir', type=Path, required=True)
     p.add_argument('--route', choices=RECEIPT_FORMATS, default='pi',

@@ -234,6 +234,18 @@ def message_succeeded(marker):
     return marker not in (None, "error", "aborted", "length")
 
 
+# One decoded line of a Host's JSON event stream.
+type Event = dict[str, Any]
+# The run summary a route folds events into; `new_acc` sets its keys.
+type Acc = dict[str, Any]
+
+
+def obj(event: Event, key: str) -> Event:
+    """The JSON object at `event[key]`, or an empty one when it is missing or not an object."""
+    value = event.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 @dataclass(frozen=True)
 class Route:
     """Contract for ROUTE exports in built-in routes/<agent>.py or custom sibling gdd-route-*/scripts/route.py modules."""
@@ -241,7 +253,7 @@ class Route:
     name: str
     prompt: Literal["stdin", "argv"]  # "argv" appends the prompt last
     argv: Callable[[argparse.Namespace, list[str]], list[str]]  # flags after the binary
-    fold: Callable[[dict[str, Any], dict[str, Any]], None]
+    fold: Callable[[Acc, Event], None]
     marker: str  # diagnostic description of the exit-0 success marker
     succeeded: Callable[[object], bool]
     scrub_env: tuple[str, ...] = ()
@@ -844,10 +856,10 @@ def run_agent(args):
 
 
 def first_text(event):
-    message = event.get("message") if isinstance(event.get("message"), dict) else {}
-    item = event.get("item") if isinstance(event.get("item"), dict) else {}
-    part = event.get("part") if isinstance(event.get("part"), dict) else {}
-    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    message = obj(event, "message")
+    item = obj(event, "item")
+    part = obj(event, "part")
+    data = obj(event, "data")
     candidates = [event.get("text"), text_parts(message.get("content")), item.get("text"), part.get("text"),
                   event.get("result"), data.get("content"), part.get("tool")]
     return next((c for c in candidates if isinstance(c, str) and c), "")
@@ -881,10 +893,10 @@ def tool_signal(event):
     Copilot's end event is not documented. Those calls go to activity and never open a tool.
     """
     kind = event.get("type")
-    message = event.get("message") if isinstance(event.get("message"), dict) else {}
-    item = event.get("item") if isinstance(event.get("item"), dict) else {}
-    data = event.get("data") if isinstance(event.get("data"), dict) else {}
-    part = event.get("part") if isinstance(event.get("part"), dict) else {}
+    message = obj(event, "message")
+    item = obj(event, "item")
+    data = obj(event, "data")
+    part = obj(event, "part")
     if kind == "tool_execution_start":  # omp, pi, omo
         return [(event.get("toolCallId"), event.get("toolName"),
                  event.get("intent") or _detail(event.get("args")))], [], True
@@ -907,7 +919,7 @@ def tool_signal(event):
     if kind == "tool.execution_start":  # copilot
         return [(data.get("toolCallId"), data.get("toolName"), _detail(data.get("arguments")))], [], False
     if kind == "tool_use":  # opencode
-        state = part.get("state") if isinstance(part.get("state"), dict) else {}
+        state = obj(part, "state")
         return [(part.get("callID"), part.get("tool"), _detail(state.get("input")))], [], False
     return [], [], True
 

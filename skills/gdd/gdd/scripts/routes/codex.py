@@ -1,11 +1,20 @@
 """codex CLI route for gdd's shared runner."""
+from __future__ import annotations
+
 import os
 from pathlib import Path
 
-from agent_run import Route, flags, tokens
+from agent_run import Route, flags, obj, tokens
 
-def fold_codex(acc, event):
-    kind, item = event.get("type"), event.get("item") if isinstance(event.get("item"), dict) else {}
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from agent_run import Acc, Event
+
+
+def fold_codex(acc: Acc, event: Event) -> None:
+    kind, item = event.get("type"), obj(event, "item")
     if isinstance(event.get("model"), str) and event["model"].strip():
         acc["observed_model"] = event["model"].strip()
     if isinstance(event.get("provider"), str) and event["provider"].strip():
@@ -33,7 +42,7 @@ DISABLED_FEATURES = (
 _TRUTHY = {"1", "true", "yes", "on"}
 
 
-def _disabled_host_skills():
+def _disabled_host_skills() -> list[str]:
     """Build Codex skills.config entries disabling every installed host SKILL.md."""
     raw = os.environ.get("GDD_CODEX_NO_HOST_SKILLS", "").strip().lower()
     if raw not in _TRUTHY:
@@ -58,7 +67,7 @@ def _disabled_host_skills():
     return ["-c", f"skills.config=[{','.join(entries)}]"] if entries else []
 
 
-def codex_argv(args, extra):
+def codex_argv(args: Namespace, extra: list[str]) -> list[str]:
     """Unquoted -c values parse as literal strings, so a Windows `.cmd` shim can carry them too."""
     effort = args.thinking and f"model_reasoning_effort={args.thinking}"
     disabled = [token for feature in DISABLED_FEATURES for token in ("--disable", feature)]

@@ -1,10 +1,19 @@
 """opencode CLI route for gdd's shared runner."""
-from agent_run import Route, die, flags, sanitize, tokens
+from __future__ import annotations
+
+from agent_run import Route, die, flags, obj, sanitize, tokens
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+    from agent_run import Acc, Event
 
 
-def fold_opencode(acc, event):
+
+def fold_opencode(acc: Acc, event: Event) -> None:
     """`step_finish` per step; the answer is the text after the last `step_start`; an `error` sticks."""
-    kind, part = event.get("type"), event.get("part") if isinstance(event.get("part"), dict) else {}
+    kind, part = event.get("type"), obj(event, "part")
     for src in (event, part):
         if isinstance(src, dict):
             model_val = src.get("modelID") or src.get("model")
@@ -23,19 +32,19 @@ def fold_opencode(acc, event):
     elif kind == "step_finish":
         acc["turns"] += 1
         acc["success_marker"] = "error" if acc["success_marker"] == "error" else part.get("reason")
-        count = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
-        cache = count.get("cache") if isinstance(count.get("cache"), dict) else {}
+        count = obj(part, "tokens")
+        cache = obj(count, "cache")
         usage = tokens({**count, "cache_read": cache.get("read"), "cache_write": cache.get("write")}, "input",
                        "output", "cache_read", "reasoning", "cache_read", "cache_write")
         acc["usage"] = {key: acc["usage"][key] + usage[key] for key in usage}
         if isinstance(part.get("cost"), (int, float)):
             acc["cost_usd"] = round((acc["cost_usd"] or 0) + part["cost"], 6)
     elif kind == "error":
-        error = event.get("error") if isinstance(event.get("error"), dict) else {}
+        error = obj(event, "error")
         acc["success_marker"], acc["error"] = "error", str(error.get("message") or error.get("type") or "error event")
 
 
-def opencode_argv(args, extra):
+def opencode_argv(args: Namespace, extra: list[str]) -> list[str]:
     """--standalone runs a private server inside this process tree, so kill and liveness reach the work."""
     if args.thinking and not args.model:
         die("start: --thinking on the opencode route needs --model (thinking is the #variant suffix)")

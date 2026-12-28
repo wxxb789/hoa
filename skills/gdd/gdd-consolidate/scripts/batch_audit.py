@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import subprocess
 import json
 import os
 import re
 import sys
 from collections import Counter
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from urllib.parse import unquote
 
@@ -32,7 +34,7 @@ from markdown_it import MarkdownIt
 
 sys.dont_write_bytecode = True
 
-def _load_gdd_process():
+def _load_gdd_process() -> ModuleType:
     gdd_scripts = Path(__file__).resolve().parents[2] / "gdd" / "scripts"
     if gdd_scripts.is_dir() and str(gdd_scripts) not in sys.path:
         sys.path.insert(0, str(gdd_scripts))
@@ -61,7 +63,7 @@ SKIP_DIR_PARTS = frozenset({
 DOC_CANDIDATES = ("docs/core-design.md", "AGENTS.md")
 
 
-def _run_git(repo: Path, *args: str):
+def _run_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return _load_gdd_process().run(
         ["git", "-c", "core.quotePath=false", "-C", str(repo), *args],
         capture_output=True,

@@ -605,12 +605,6 @@
         "startColumn": 71,
         "endColumn": 82,
         "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 63,
-        "endColumn": 72,
-        "lineCount": 1
       }
     ],
     "skills/gdd/gdd/scripts/challenge.py": [
@@ -836,38 +830,6 @@
         "rule": "not-callable",
         "startColumn": 12,
         "endColumn": 61,
-        "lineCount": 1
-      }
-    ],
-    "skills/gdd/gdd/scripts/routes/opencode.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 16,
-        "endColumn": 25,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 49,
-        "endColumn": 58,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 26,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 47,
-        "endColumn": 56,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 81,
-        "endColumn": 90,
         "lineCount": 1
       }
     ],

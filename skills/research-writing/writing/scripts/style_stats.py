@@ -32,7 +32,7 @@ from pathlib import Path
 from statistics import mean, median
 
 
-def clean(text):
+def clean(text: str) -> str:
     text = re.sub(r"─+ \[TRUNCATED\].*", "", text, flags=re.S)
     text = re.sub(r"Page: \d+ of \d+.*", "", text)
     text = re.sub(r"^Source: .*$", "", text, flags=re.M)
@@ -47,7 +47,7 @@ def clean(text):
     return "\n".join(out)
 
 
-def stats(path):
+def stats(path: Path) -> dict[str, str | float]:
     raw = clean(path.read_text())
     code = re.findall(r"```.*?```", raw, flags=re.S)
     prose = re.sub(r"```.*?```", "", raw, flags=re.S)
@@ -99,7 +99,7 @@ COLS = ["file", "chars", "heads", "quote_blocks", "code", "code_pct", "imgs", "l
         "sent_short", "nums", "num_per_1k", "me", "q", "paren", "ascii_ratio"]
 
 
-def main():
+def main() -> None:
     d = Path(sys.argv[1])
     prefix = sys.argv[2] if len(sys.argv) > 2 else ""
     rows = [stats(f) for f in sorted(d.glob(f"{prefix}*.md")) if f.stat().st_size > 800]
@@ -112,7 +112,7 @@ def main():
         print("| " + " | ".join(str(r[c]) for c in COLS) + " |")
     print()
     for k in ["chars", "para_mean", "sent_mean", "sent_short", "num_per_1k", "me", "heads"]:
-        v = [r[k] for r in rows]
+        v = [float(r[k]) for r in rows]  # every key here is numeric; only "file" is text
         print(f"{k}: mean={mean(v):.1f} median={median(v):.1f}")
 
 

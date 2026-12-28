@@ -24,7 +24,7 @@ from pathlib import Path
 TEXT_SUFFIXES = {".md", ".txt", ".log", ".json", ".jsonl", ".yaml", ".yml", ".csv", ".tsv"}
 
 
-def corpus_text(paths):
+def corpus_text(paths: list[str]) -> str:
     chunks = []
     for raw in paths:
         p = Path(raw).expanduser()
@@ -42,7 +42,7 @@ def corpus_text(paths):
     return "\n".join(chunks)
 
 
-def numbers(text):
+def numbers(text: str) -> list[str]:
     # strip fenced code: code samples carry their own numbers (line numbers, ports)
     body = re.sub(r"```.*?```", " ", text, flags=re.S)
     seen = []
@@ -53,7 +53,7 @@ def numbers(text):
     return seen
 
 
-def main():
+def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("draft")
     ap.add_argument("--corpus", action="append", required=True,

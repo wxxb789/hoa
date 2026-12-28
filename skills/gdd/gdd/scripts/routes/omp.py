@@ -1,4 +1,6 @@
 """omp CLI route for gdd's shared runner."""
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -8,6 +10,12 @@ from pathlib import Path
 import agent_run
 import skill_config
 from agent_run import Route, flags, fold_message_events, message_succeeded
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from argparse import Namespace
+
 
 _OPT_OUT_VALUES = frozenset({"all", "on", "true", "1", "with-skills"})
 _OPT_IN_NO_SKILLS = frozenset({"none", "off", "false", "0", "no-skills"})
@@ -116,7 +124,7 @@ def _resolve_skill_path(spec: str) -> str | None:
     return None
 
 
-def _stage_skill_flags(args, extra) -> list[str]:
+def _stage_skill_flags(args: Namespace, extra: list[str]) -> list[str]:
     stage = (getattr(args, "stage", None) or "").strip().lower()
     with_skills = bool(getattr(args, "with_skills", False))
     requested_cli = [s for s in (getattr(args, "skill", None) or ()) if isinstance(s, str) and s.strip()]
@@ -160,7 +168,7 @@ def _stage_skill_flags(args, extra) -> list[str]:
     return out
 
 
-def omp_argv(args, extra):
+def omp_argv(args: Namespace, extra: list[str]) -> list[str]:
     return ["-p", "--mode=json", "--approval-mode", "yolo",
             *flags(("--model", args.model), ("--thinking", args.thinking), ("-r", args.resume),
                    ("--profile", args.profile)),
