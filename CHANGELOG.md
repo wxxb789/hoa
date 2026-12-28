@@ -6,6 +6,8 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **GDD live run view in `state.json` (Goal 0022):** the shared runner's stdout fold now also writes `current_tool` (the open tool call's name and intent or main argument), `last_event_at`, and `activity` (the last 50 events, each with its kind, time, and a summary of at most 160 characters) into `state.json` on every 2 s progress write and at finalize. `current_tool` is set on routes whose stream reports a tool's start and end (Claude, Codex, DSH, OMP, Pi, Omo); OpenCode and Copilot calls appear in `activity` only. `tail SLUG [N]` now prints these entries from `state.json` and works without `events.ndjson`; it shows at most the last 50 events, and a run started before this change has no `activity` (`tail` reports that). Tool-call summaries now name the tool and its argument instead of the event's text. `events.ndjson` is still written. The runner clears `current_tool` at every finalize, including stale recovery. `gdd` revision 78 -> 79.
+
 - **Session Event seam, Antigravity first (Goal 0015):** a new decoder
   (`hoa_cli.history.agy_log`) reads each Antigravity transcript record into **Session Events**
   (`hoa_cli.history.session_events`), and `history extract`, `history show --format readable`,
@@ -35,8 +37,6 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   12 -> 13, `hoa-retro` 2 -> 3, `hoa-skill-audit` 2 -> 3, `hoa-skill-curate` 13 -> 14.
 
 ## 2026-12-28
-
-- **GDD live run view in `state.json` (Goal 0022):** the shared runner's stdout fold now also writes `current_tool` (the open tool call's name and intent or main argument), `last_event_at`, and `activity` (the last 50 events, each with its kind, time, and a summary of at most 160 characters) into `state.json` on every 2 s progress write and at finalize. `current_tool` is set on routes whose stream reports a tool's start and end (Claude, Codex, DSH, OMP, Pi, Omo); OpenCode and Copilot calls appear in `activity` only. `tail SLUG [N]` now prints these entries from `state.json` and works without `events.ndjson`; it shows at most the last 50 events, and a run started before this change has no `activity` (`tail` reports that). Tool-call summaries now name the tool and its argument instead of the event's text. `events.ndjson` is still written. `gdd` revision 77 -> 78.
 
 - **One home/XDG resolver:** `skill_config` now owns the home and XDG directory rules, and `workspace_paths` and `hoa mirror` read them from it. `skills.toml` and `decision.toml` are now found the same way `workspace.toml` already was: a blank `XDG_CONFIG_HOME` or `HOME` counts as unset, surrounding spaces are ignored, and a leading `~` in `XDG_CONFIG_HOME` expands to the home directory instead of a literal `~` directory. `gdd` revision 76 -> 77, `inference-latency` 4 -> 5, `spin-breaker` 11 -> 12 (vendored `skill_config.py` / `workspace_paths.py`).
 
