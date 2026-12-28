@@ -6,6 +6,22 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **One Session identity; schema-only tool errors (Goal 0021):** mining span ids, usage records,
+  `mirror analyze` task sessions, Mirror profile evidence, and the rubric bridge all name a
+  **Session** `{host}:{native_session_id}` (`claude`, `codex`, `omp`, `pi`, `agy`). A **Subagent
+  Session** that shares its parent's native id adds `:agent:{agentId}`.
+  `hoa_cli.history.session_events.session_key` owns the format.
+  - Mining ids drop the project segment (`codex:{project}:{tid}` → `codex:{tid}`); OMP/Pi use the
+    header `id` instead of the file path, and an OMP/Pi `parent_session` is the parent's key, not
+    a path. GDD `state.json` keeps the Host's native id (it is a resume handle); `mirror analyze`
+    joins it on the native part.
+  - Tool errors come only from schema fields: `EXIT_ERR_RE` and every text heuristic built on it
+    are deleted, so output that merely contains "Exit code 1" is no longer a failure.
+  - **Rescan once:** existing span ids, `skeletons.jsonl`/`spans.jsonl`, outcome
+    `join_key.session_id` values, and evolve baselines name sessions the old way. The mining
+    cursor version is now 3, so an old cursor fails with `unsupported cursor version`; delete it
+    and rerun `hoa history extract` (and regenerate any profile used as an evolve baseline).
+
 - **Typed skill scripts, part 2 (annotation debt):** `spin_breaker`, `inventory`, `ghc_search`, and
   gdd's `stage_result`, `repo_identity`, `pr_merge_report`, `gdd_wave2`, `machine_review` and
   `watch-pr-checks`, plus `writing`'s `zh_draft_check`, are fully annotated and leave the

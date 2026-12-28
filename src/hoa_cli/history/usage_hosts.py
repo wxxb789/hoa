@@ -9,6 +9,7 @@ from . import agy_log, claude_log, omp_log
 from .session_events import session_facts
 from .steps import split_model_identity
 from .usage_common import (
+    keyed,
     _as_str,
     _empty_tokens,
     _first,
@@ -187,7 +188,7 @@ def parse_omp_root(
     stats["sessions"] = len(sessions)
     stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
     stats["session_facts"] = facts
-    return records, stats
+    return keyed(records, source), stats
 
 
 def _claude_session(path: Path, rows: list[dict]) -> tuple[str, str | None]:
@@ -321,7 +322,7 @@ def parse_claude_roots(
         stats["snapshot_modes"]["delta"] = len(records)
         stats["sessions"] = len(sessions)
         stats["sessions_with_usage"] = len(used_sessions)
-        result.append((records, stats))
+        result.append((keyed(records, "claude"), stats))
     return result
 
 
@@ -396,4 +397,4 @@ def parse_agy_root(
     stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
     stats["session_facts"] = facts
     stats["unsupported"] = list(agy_log.UNSUPPORTED)
-    return records, stats
+    return keyed(records, "agy"), stats

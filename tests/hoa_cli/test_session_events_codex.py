@@ -91,12 +91,13 @@ def test_mining_usage_and_profile_agree_on_a_codex_home(tmp_path: Path) -> None:
         ]
     )
     lines = (tmp_path / "skeletons.jsonl").read_text(encoding="utf-8").splitlines()
-    mined = {sk["id"].rpartition(":")[2]: sk for sk in map(json.loads, lines)}
+    mined = {sk["id"].removeprefix("codex:"): sk for sk in map(json.loads, lines)}
     assert {tid: {k: sk[k] for k in FACT_KEYS} for tid, sk in mined.items()} == {
         tid: thread["facts"] for tid, thread in THREADS.items()
     }
     assert {tid: sk["parent_session"] for tid, sk in mined.items()} == {
-        tid: thread["parent"] for tid, thread in THREADS.items()
+        tid: thread["parent"] and f"codex:{thread['parent']}"
+        for tid, thread in THREADS.items()
     }
 
     usage = _usage("--codex-root", str(FIXTURE))
@@ -109,7 +110,7 @@ def test_mining_usage_and_profile_agree_on_a_codex_home(tmp_path: Path) -> None:
     # The thread store repeats thread-main's rollout usage; it is never added on top.
     assert usage["tokens"]["total_tokens"] == sum(t["tokens"] for t in THREADS.values())
     sessions = {sid for task in usage["tasks"] for sid in task["sessions"]}
-    assert sessions == set(THREADS)
+    assert sessions == {f"codex:{tid}" for tid in THREADS}
 
     for tid, thread in THREADS.items():
         profile = json.loads(
@@ -126,7 +127,9 @@ def test_mining_usage_and_profile_agree_on_a_codex_home(tmp_path: Path) -> None:
             )
         )
         [session] = profile["proof"]["session_observations"]
-        assert session["session_id"] == tid
+        assert session["session_id"] == f"codex:{tid}"
+        # The transcript's coverage lands on the same key as its usage.
+        assert session["complete"] is True
         metrics = session["metrics"]
         assert {k: metrics[k] for k in FACT_KEYS} == thread["facts"]
         assert metrics["total_tokens"] == thread["tokens"]
@@ -153,7 +156,7 @@ def _mine(root: Path, out: Path) -> dict[str, dict]:
         + ["--out-dir", str(out)]
     )
     lines = (out / "skeletons.jsonl").read_text(encoding="utf-8").splitlines()
-    return {sk["id"].rpartition(":")[2]: sk for sk in map(json.loads, lines)}
+    return {sk["id"].removeprefix("codex:"): sk for sk in map(json.loads, lines)}
 
 
 def _compress_main(day: Path, *, keep_plain: bool) -> None:

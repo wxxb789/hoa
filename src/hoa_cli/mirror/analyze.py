@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from ..history.session_events import native_id, session_key
 from ..history.usage import (
     gdd_roles_for_rows,
     parse_agy_root,
@@ -219,9 +220,12 @@ def _reconcile_gdd_sessions(
         source = record["source"]
         return "codex" if source == "codex-sqlite" else source
 
+    # A GDD state stores the Host's native session id; raw records carry its session key.
     raw_sources: dict[str, set[str]] = {}
     for record in raw_records:
-        raw_sources.setdefault(record["session_id"], set()).add(raw_source(record))
+        raw_sources.setdefault(native_id(record["session_id"]), set()).add(
+            raw_source(record)
+        )
 
     groups: dict[tuple[str | None, str], list[dict]] = {}
     for record in gdd_records:
@@ -231,12 +235,14 @@ def _reconcile_gdd_sessions(
             sources = raw_sources.get(sid, ())
             if not agent and len(sources) == 1:
                 agent = next(iter(sources))
+            if agent:
+                record["session_id"] = session_key(agent, sid)
             groups.setdefault((agent, sid), []).append(record)
 
     raw_by_session: dict[tuple[str, str], list[dict]] = {}
     combined: list[dict] = []
     for record in raw_records:
-        key = (raw_source(record), record["session_id"])
+        key = (raw_source(record), native_id(record["session_id"]))
         if key in groups:
             raw_by_session.setdefault(key, []).append(record)
         else:
@@ -311,11 +317,11 @@ def _reconcile_gdd_sessions(
 
 def _resolve_records(records: list[UsageRecord]) -> list[UsageRecord]:
     session_info: dict[tuple[str, str], dict] = {}
-    gdd_sessions: set[str] = set()
+    gdd_sessions: dict[str, str] = {}  # native id -> the GDD record's session id
     for record in records:
         key = (record.source, record.session_id)
         if record.source == "gdd-run":
-            gdd_sessions.add(record.session_id)
+            gdd_sessions[native_id(record.session_id)] = record.session_id
         info = session_info.setdefault(
             key,
             {"task_id": None, "parent": None, "is_subagent": False},
@@ -333,8 +339,8 @@ def _resolve_records(records: list[UsageRecord]) -> list[UsageRecord]:
         candidate = (key[0], parent)
         if candidate in session_info:
             return candidate
-        if parent in gdd_sessions:
-            return ("gdd-run", parent)
+        if (gdd := gdd_sessions.get(native_id(parent))) is not None:
+            return ("gdd-run", gdd)
         return None
 
     resolved_tasks: dict[tuple[str, str], str] = {}
@@ -351,6 +357,8 @@ def _resolve_records(records: list[UsageRecord]) -> list[UsageRecord]:
             pkey = parent_key(key)
             if pkey is not None and pkey != key and pkey not in stack:
                 task = resolve_task(pkey, stack | {key})
+            elif native_id(key[1]) != key[1]:
+                task = key[1]  # already a {host}:{native} session key
             else:
                 task = f"{key[0]}:{key[1]}"
         resolved_tasks[key] = task

@@ -14,7 +14,7 @@ from . import agy_log
 from .agy import extract_agy_root, read_agy_evidence
 from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
-from .cursor import CursorState, load_cursor
+from .cursor import CURSOR_VERSION, CursorState, load_cursor
 from .omp import (
     empty_omp_eval_counts,
     extract_omp_root,
@@ -531,7 +531,7 @@ def extract_all(
         ),
         **(
             {
-                "cursor_version": 2,
+                "cursor_version": CURSOR_VERSION,
                 "cursor_last_run_at": codex_db_since.isoformat()
                 if codex_db_since
                 else None,

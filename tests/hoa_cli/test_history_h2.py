@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hoa_cli.cli import main
+from hoa_cli.history.cursor import CURSOR_VERSION
 
 FAKE_TOKEN = "ghp_" + "b" * 28
 
@@ -380,9 +381,9 @@ class HistoryBriefPivotCursorTests(unittest.TestCase):
                 "--attach-brief",
                 "--out-dir", str(out1),
             )[0])
-            self.assertEqual((m1["skeleton_count"], m1["cursor_version"]), (1, 2))
+            self.assertEqual((m1["skeleton_count"], m1["cursor_version"]), (1, CURSOR_VERSION))
             cursor_data = json.loads(cursor_path.read_text(encoding="utf-8"))
-            self.assertEqual(cursor_data["version"], 2)
+            self.assertEqual(cursor_data["version"], CURSOR_VERSION)
             self.assertIn("last_run_at", cursor_data)
             self.assertNotIn(str(short_path.resolve()), cursor_data["files"])
             entry = cursor_data["files"][str(session_path.resolve())]
@@ -493,7 +494,7 @@ class HistoryBriefPivotCursorTests(unittest.TestCase):
             )
             self.assertIn("invalid JSON cursor", err_bad)
 
-            # Legacy plain ISO timestamp stored at a .json path is accepted and upgraded to v2 on save.
+            # Legacy plain ISO timestamp stored at a .json path is accepted and upgraded to the current version on save.
             legacy_json_ts = tmp / "legacy-ts.json"
             legacy_json_ts.write_text("2025-01-01T00:00:00+00:00\n", encoding="utf-8")
             out_upgrade = tmp / "out_upgrade"
@@ -501,9 +502,9 @@ class HistoryBriefPivotCursorTests(unittest.TestCase):
                 "history", "extract", "--omp-root", str(tmp / "omp"),
                 "--cursor-file", str(legacy_json_ts), "--out-dir", str(out_upgrade),
             )[0])
-            self.assertEqual(m_up["cursor_version"], 2)
+            self.assertEqual(m_up["cursor_version"], CURSOR_VERSION)
             upgraded = json.loads(legacy_json_ts.read_text(encoding="utf-8"))
-            self.assertEqual(upgraded["version"], 2)
+            self.assertEqual(upgraded["version"], CURSOR_VERSION)
 
     def test_claude_and_codex_incremental_cursor_and_legacy_txt_cursor_compat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_s:

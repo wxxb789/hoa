@@ -11,14 +11,12 @@ from pathlib import Path
 
 from ..history import agy_log, codex_log
 from ..history.redact import (
-    EXIT_ERR_RE,
     redact_text,
     strip_codex_frames,
     strip_omp_reminders,
-    text_blocks,
 )
 from ..history import claude_log, omp_log
-from ..history.session_events import Branches, ToolPairs
+from ..history.session_events import Branches, ToolPairs, native_id, session_key
 from ..history.usage import codex_meta, session_meta
 
 _CORRECTION = re.compile(
@@ -186,10 +184,6 @@ def _error(value: object) -> str:
     )
 
 
-def _failed_output(output: object) -> bool:
-    return bool(EXIT_ERR_RE.search(text_blocks(output)))
-
-
 def _claude_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     for row, locator in rows:
         if not row:
@@ -299,6 +293,15 @@ def _agy_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
                 transcript.assistant(locator, error, locator)
 
 
+def _host_key(native: str, usage_sessions: Mapping[str, dict]) -> str:
+    """The usage key for a native id read from OMP/Pi transcript metadata. Mirror profile
+    parses an OMP/Pi file as ``omp`` usage, so a session without usage is ``omp`` too."""
+    return next(
+        (key for key in usage_sessions if native_id(key) == native),
+        session_key("omp", native),
+    )
+
+
 def observe_transcript(
     kind: str,
     rows: list[tuple[dict, str]],
@@ -326,18 +329,20 @@ def observe_transcript(
                 continue  # a later session_meta is the parent prefix a subagent inherits
             metadata.extend((row, _mapping(row.get("payload"))))
             if sid := codex_meta(row)["session_id"]:
-                ids.add(sid)
+                ids.add(session_key("codex", sid))
         elif kind == "claude":
             if row.get("type") == "mirror_meta":
                 metadata.append(row)
             if not usage_sessions and (
                 sid := _string(row.get("session_id") or row.get("sessionId"))
             ):
-                ids.add(sid)
+                ids.add(session_key("claude", sid))
     if kind != "codex":
         for row in metadata:
             if sid := session_meta(row)["session_id"]:
-                ids.add(sid)
+                ids.add(
+                    sid if sid in usage_sessions else _host_key(sid, usage_sessions)
+                )
     if len(ids) > 1:
         return None  # No single session can own this file's observations safely.
     coverage = [row["complete"] for row in metadata if "complete" in row]

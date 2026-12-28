@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .codex_log import open_binary
+from .session_events import session_key
 
 ROLES = ("parent", "worker", "stages", "retries", "review", "rework")
 SNAPSHOT_MODES = ("delta", "cumulative_deduped")
@@ -205,6 +206,15 @@ def _normalize_tokens(
         "reasoning_tokens": reasoning,
         "total_tokens": total,
     }, total is not None
+
+
+def keyed(records: list[dict], host: str) -> list[dict]:
+    """Give each record the shared **Session** identity (``session_events.session_key``)."""
+    for record in records:
+        record["session_id"] = session_key(host, record["session_id"])
+        if record["parent_session"]:
+            record["parent_session"] = session_key(host, record["parent_session"])
+    return records
 
 
 def session_meta(record: dict) -> dict:

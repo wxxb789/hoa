@@ -242,6 +242,12 @@ def entry_key(record: dict) -> tuple[str, str] | None:
     return entry_id, str(record.get("timestamp") or "")
 
 
+def header_id(path: Path) -> str | None:
+    """The native session id in a session file's header."""
+    native = _header(path).get("id")
+    return native if isinstance(native, str) and native else None
+
+
 def parent_file(path: Path, parent: str) -> Path | None:
     """Resolve a ``parentSession`` lineage marker (a path or a session id) to a file."""
     if parent.endswith(".jsonl") or "/" in parent or "\\" in parent:

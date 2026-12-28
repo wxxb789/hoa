@@ -58,10 +58,8 @@ def test_mining_usage_and_profile_agree_on_omp_and_pi_sessions(
         .read_text(encoding="utf-8")
         .splitlines()
     ]
-    mined = {
-        sk["id"].removeprefix(f"{fmt}:project:").replace(":", "/"): sk
-        for sk in skeletons
-    }
+    names = {f"{fmt}:{fmt}-{name.rpartition('/')[2]}": name for name in expected}
+    mined = {names[sk["id"]]: sk for sk in skeletons}
     assert {
         name: {k: sk[k] for k in FACT_KEYS} for name, sk in mined.items()
     } == expected

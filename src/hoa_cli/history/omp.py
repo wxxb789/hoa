@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import omp_log
 from .redact import RegexPatterns, _summarize_tool
-from .session_events import ToolPairs
+from .session_events import ToolPairs, session_key
 from .sources import EmitSession, Scope, numbered_records, project_dirs, project_logs
 from .steps import (
     assistant_step,
@@ -429,6 +429,7 @@ def parse_omp_steps(
     stdout_lines = 0
     eval_counts = empty_omp_eval_counts() if collect_eval_telemetry else None
     parent_session = None
+    session_native = ""
     models: set[str] = set()
     providers: set[str] = set()
     thinking_levels: set[str] = set()
@@ -454,6 +455,8 @@ def parse_omp_steps(
         if record_type == "session":
             if parent := record.get("parentSession"):
                 parent_session = str(parent)
+            if isinstance(native := record.get("id"), str) and native:
+                session_native = native
             continue
         if omp_log.entry_key(record) in copied:
             continue  # a fork's copy of its parent's entry belongs to the parent
@@ -583,7 +586,6 @@ def parse_omp_steps(
                     extra_redact,
                     extra_high_signal,
                     read_only=read_only,
-                    text_errors=False,
                 )
                 tool_errors += int(step["pivot"])
                 steps.append(step)
@@ -609,6 +611,7 @@ def parse_omp_steps(
         "tool_errors": tool_errors,
         "hook_errors": 0,
         "parent_session": parent_session,
+        "session_native": session_native,
         **(
             {"unsupported": [omp_log.UNSUPPORTED_STDOUT.format(fmt="omp/pi")]}
             if stdout_lines
@@ -661,12 +664,25 @@ def _extract_agent_root(
         ):
             relative = path.relative_to(project).with_suffix("")
             meta["is_subagent"] = len(relative.parts) > 1
-            if meta["is_subagent"] and not meta.get("parent_session"):
-                candidate_parent = path.parent.with_name(f"{path.parent.name}.jsonl")
-                if candidate_parent.is_file():
-                    meta["parent_session"] = str(candidate_parent)
-            session_id = ":".join((prefix, project.name, *relative.parts))
-            emit(session_id, runtime, project.name, str(path), meta, steps)
+            parent = None
+            if meta["is_subagent"]:
+                parent_file = path.parent.with_name(f"{path.parent.name}.jsonl")
+                if parent_file.is_file():
+                    parent = omp_log.header_id(parent_file)
+            elif lineage := meta.get("parent_session"):
+                # A fork names its parent by path or by id; the key uses the parent's id.
+                found = omp_log.parent_file(path, lineage)
+                parent = omp_log.header_id(found) if found else lineage
+            meta["parent_session"] = session_key(prefix, parent) if parent else None
+            native = meta.get("session_native") or ":".join(relative.parts)
+            emit(
+                session_key(prefix, native),
+                runtime,
+                project.name,
+                str(path),
+                meta,
+                steps,
+            )
     return coverage
 
 

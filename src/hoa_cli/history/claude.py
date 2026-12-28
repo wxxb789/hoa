@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+from .session_events import session_key
 from . import claude_log
 from .redact import RegexPatterns, _summarize_tool, redact_text
 from .sources import (
@@ -181,7 +182,6 @@ def parse_claude_steps(
                     extra_redact,
                     extra_high_signal,
                     read_only=read_only,
-                    text_errors=False,
                 )
                 tool_errors += int(step["pivot"])
                 steps.append(step)
@@ -222,7 +222,7 @@ def extract_claude_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
     for project in projects:
         for path, meta, steps in project_logs(project, scope, parse_claude_steps):
             emit(
-                f"claude:{project.name}:{path.stem}",
+                session_key("claude", path.stem),
                 "claude-code",
                 project.name,
                 str(path),
@@ -241,13 +241,10 @@ def extract_claude_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                     continue
                 meta, steps = parsed
                 session, agent_id, parent_agent = link
-                main = f"claude:{project.name}:{session}"
                 meta["is_subagent"] = True
-                meta["parent_session"] = (
-                    f"{main}:agent:{parent_agent}" if parent_agent else main
-                )
+                meta["parent_session"] = session_key("claude", session, parent_agent)
                 emit(
-                    f"{main}:agent:{agent_id}",
+                    session_key("claude", session, agent_id),
                     "claude-subagent",
                     project.name,
                     str(path),

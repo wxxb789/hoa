@@ -1,6 +1,6 @@
 # Goal 0021 — Unified Session identity and schema-only error detection
 
-Status: provisional — revalidate before activation
+Status: ready — revalidated 2026-12-29 after Goals 0016–0019 (every format has a native session id)
 Cycle Budget: 4-8h (justified: both changes invalidate existing span ids and cursors, so landing them together means users rescan once; max 24h full cycle)
 Prerequisite: 0016, 0018, 0019
 Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md)
