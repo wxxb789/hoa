@@ -6,7 +6,7 @@
 environment or [configuration](configuration.md), then `scripts/agent_run.py`.
 Set it to `scripts/adapters/orca-run.py` or `scripts/adapters/paseo-run.py` to
 opt into that orchestrator. Paths here are relative to the installed gdd
-skill. Every launcher uses uv and stdlib Python 3.13 or newer. A reachable
+skill. Every launcher uses uv and stdlib Python 3.14 or newer. A reachable
 orchestrator does not opt in; an unreachable one does not fall back to a
 headless CLI.
 

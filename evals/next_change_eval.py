@@ -140,7 +140,7 @@ def _equivalent_spec(content, variants, spec):
     try:
         # A permissive reader can recover the spec even from duplicate-key JSON.
         return json.loads(content) == spec
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except json.JSONDecodeError, UnicodeDecodeError:
         return False
 
 

@@ -100,7 +100,7 @@ Model results can vary even at temperature zero.
 
 ## Run a necessity comparison
 
-Use uv with Python 3.13 or newer and a native executable, not a batch shim.
+Use uv with Python 3.14 or newer and a native executable, not a batch shim.
 Screening defaults to Pi (tested with 1.5.2) and `--thinking max`.
 A Pi run needs its provider and model: pass `--pi-provider <provider>` and
 `--model <model>`, set `HOA_EVALS_PI_PROVIDER` and `HOA_EVALS_PI_MODEL` (legacy

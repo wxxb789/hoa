@@ -125,7 +125,7 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
 
     try:
         loaded = yaml.safe_load(fm_text)
-    except (yaml.YAMLError, ValueError):
+    except yaml.YAMLError, ValueError:
         return {}, body, body_start_line
     if not isinstance(loaded, dict):
         return {}, body, body_start_line
@@ -219,7 +219,7 @@ def _list_repo_files(root: Path) -> list[str]:
                 entry.replace("\\", "/") for entry in proc.stdout.split("\0") if entry
             ]
             return sorted(set(files))
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         pass
     discovered: list[str] = []
     for path in root.rglob("*"):

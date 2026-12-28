@@ -4,6 +4,17 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-29
+
+- **Python 3.14 floor:** `requires-python`, every PEP 723 header, Ruff's `target-version`, and every
+  CI job move from 3.13 to 3.14, so Codex's compressed `.jsonl.zst` rollouts can be read with stdlib
+  `compression.zstd`. `check_pep723_imports` now fails a PEP 723 header whose `requires-python`
+  floor is below the project's. Ruff's 3.14 target rewrites `except (A, B):` as `except A, B:`.
+  Revisions: `accept-handoff` 3 -> 4, `inference-latency` 5 -> 6, `secret-leak-audit` 3 -> 4,
+  `upstream-tree-carry` 4 -> 5, `verification-probes` 4 -> 5, `gdd` 77 -> 78, `gdd-consolidate`
+  5 -> 6, `agent-contract` 3 -> 4, `spin-breaker` 12 -> 13, `ghc-search` 12 -> 13, `writing`
+  12 -> 13, `hoa-retro` 2 -> 3, `hoa-skill-audit` 2 -> 3, `hoa-skill-curate` 13 -> 14.
+
 ## 2026-12-28
 
 - **One home/XDG resolver:** `skill_config` now owns the home and XDG directory rules, and `workspace_paths` and `hoa mirror` read them from it. `skills.toml` and `decision.toml` are now found the same way `workspace.toml` already was: a blank `XDG_CONFIG_HOME` or `HOME` counts as unset, surrounding spaces are ignored, and a leading `~` in `XDG_CONFIG_HOME` expands to the home directory instead of a literal `~` directory. `gdd` revision 76 -> 77, `inference-latency` 4 -> 5, `spin-breaker` 11 -> 12 (vendored `skill_config.py` / `workspace_paths.py`).

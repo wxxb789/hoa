@@ -276,7 +276,7 @@ def _parse_retry_after(
     except ValueError:
         try:
             parsed = parsedate_to_datetime(stripped)
-        except (TypeError, ValueError, IndexError, OverflowError):
+        except TypeError, ValueError, IndexError, OverflowError:
             return None
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
@@ -348,7 +348,7 @@ def post_json(request: Request, timeout: float) -> dict:
         with exc:
             try:
                 error = json.loads(exc.read().decode("utf-8"))
-            except (UnicodeError, ValueError):
+            except UnicodeError, ValueError:
                 error = None
         if (
             is_refusal(error)
@@ -601,7 +601,7 @@ class JsonCache:
             )
         try:
             return (self.path / f"{key}.json").read_text(encoding="utf-8")
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return None
 
     def write(self, key: str, result: str) -> str | None:

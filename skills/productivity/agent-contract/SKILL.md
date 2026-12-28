@@ -7,7 +7,7 @@ description: >-
   across handoffs with behavioral evals. Not for prose-only AGENTS.md tightening
   (writing-for-agents).
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "evolve an agent's identity file and operating protocol by layer, with coverage markers, behavioral evals, and load-scope probes"

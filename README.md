@@ -137,7 +137,7 @@ HOA pairs its own skills with curated external packs declared in [`catalog/exter
 - **Poteto (`backnotprop/pstack`)**: `architect`, `arena`, `tdd`, `interrogate`, `correct`, `sharpen`, `reframe`, `benchmark-checklist`, `blast-radius`, and verification-skill builders
 
 ```sh
-# Install the hoa CLI (Python 3.13+, uv)
+# Install the hoa CLI (Python 3.14+, uv)
 uv tool install git+https://github.com/wxxb789/hoa
 
 # Install all curated external skill dependencies in one command

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.13"
+# requires-python = ">=3.14"
 # dependencies = []
 # ///
 """Diff-triggered Probe Mandate selector & structured JSON report helper (Pilot Classes 1, 2, 6).

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.13"
+# requires-python = ">=3.14"
 # dependencies = []
 # ///
 """Resolve HOA's configurable 4-way non-tracked workspace paths (temp, scratch, artifacts, worktree, state).

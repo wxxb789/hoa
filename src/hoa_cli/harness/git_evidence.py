@@ -80,7 +80,7 @@ def _run(
         )
     except subprocess.TimeoutExpired:
         raise GitEvidenceError(f"git {command} timed out") from None
-    except (OSError, ValueError):
+    except OSError, ValueError:
         message = f"git {command} could not start"
         raise GitEvidenceError(message, setup_error=True) from None
     if proc.returncode != 0 and not (allow_no_match and proc.returncode == 1):

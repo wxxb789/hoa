@@ -191,7 +191,7 @@ def _reject_indexed_link(link: Path, parent: Path, identity: os.stat_result) -> 
         try:
             # Compare the link itself, not the directory it points to.
             indexed = (root / native).lstat()
-        except (FileNotFoundError, NotADirectoryError):
+        except FileNotFoundError, NotADirectoryError:
             continue
         if os.path.samestat(identity, indexed):
             raise LocScanError(

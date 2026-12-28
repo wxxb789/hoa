@@ -230,3 +230,62 @@ def test_native_results_stay_with_their_own_scripts(tmp_path):
     assert result.lines[1] == (
         f"{missing_dep}: imports yaml not declared in PEP 723 dependencies"
     )
+
+
+def test_header_below_the_project_floor_fails(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
+    low = (
+        START + '# requires-python = ">=3.13"\n# dependencies = []\n' + END + ENTRYPOINT
+    )
+    result = _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: low})
+    assert result.status == "FAIL"
+    assert any("below the project floor >=3.14" in line for line in result.lines)
+
+
+def test_header_at_the_project_floor_passes(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
+    ok = (
+        START + '# requires-python = ">=3.14"\n# dependencies = []\n' + END + ENTRYPOINT
+    )
+    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: ok}).status == "PASS"
+
+
+def test_floor_is_parsed_from_toml_not_from_its_spelling(tmp_path):
+    floor = "[project]\nname = 'x'\nrequires-python = '>= 3.14'\n"
+    single = (
+        START
+        + "# requires-python = '>=3.14,<4'\n# dependencies = []\n"
+        + END
+        + ENTRYPOINT
+    )
+    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: single}).status == "PASS"
+
+
+def test_single_quoted_project_floor_still_enforces(tmp_path):
+    floor = "[project]\nname = 'x'\nrequires-python = '>=3.14'\n"
+    low = (
+        START + "# requires-python = '>=3.13'\n# dependencies = []\n" + END + ENTRYPOINT
+    )
+    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: low}).status == "FAIL"
+
+
+def test_floor_reads_past_a_delimiter_inside_a_toml_string(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
+    header = (
+        START
+        + '# requires-python = ">=3.14"\n# dependencies = []\n'
+        + '# [tool.example]\n# notes = """\n# ///\n# """\n'
+        + END
+    )
+    assert (
+        _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: header + ENTRYPOINT}).status
+        == "PASS"
+    )
+
+
+def test_floor_ignores_trailing_zero_parts(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14.0"\n'
+    ok = (
+        START + '# requires-python = ">=3.14"\n# dependencies = []\n' + END + ENTRYPOINT
+    )
+    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: ok}).status == "PASS"

@@ -5,7 +5,7 @@ description: >-
   only.
 disable-model-invocation: true
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "self-management,work-management"
   targets: "runtime-agnostic"
   summary: "periodic retro on the owner's own engineering practice across repos, sessions and memory: habits to stop, decisions never executed, unknown unknowns, each with two independent origins"

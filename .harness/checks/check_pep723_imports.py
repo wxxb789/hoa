@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import tokenize
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
@@ -50,6 +51,63 @@ DIST_TO_MODULES: dict[str, set[str]] = {
 }
 
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
+
+
+def _floor(spec: str, where: str) -> tuple[int, ...] | None:
+    """The lowest version a PEP 440 specifier set admits, from its `>=` / `==` / `~=` clauses."""
+    floors = []
+    for clause in spec.split(","):
+        clause = clause.strip()
+        for operator in (">=", "~=", "=="):
+            if clause.startswith(operator):
+                version = clause[len(operator) :].strip().removesuffix(".*")
+                try:
+                    floors.append(tuple(int(part) for part in version.split(".")))
+                except ValueError:
+                    raise ValueError(f"{where}: unparsable requires-python {spec!r}")
+                break
+    # Pad to three parts so 3.14 and 3.14.0 compare equal.
+    return max(floor + (0,) * (3 - len(floor)) for floor in floors) if floors else None
+
+
+def _project_floor(root: Path) -> tuple[int, ...] | None:
+    """The `requires-python` floor in the repo's pyproject.toml, if it declares one."""
+    try:
+        with (root / "pyproject.toml").open("rb") as handle:
+            project = tomllib.load(handle).get("project", {})
+    except FileNotFoundError:
+        return None
+    spec = project.get("requires-python")
+    return _floor(spec, "pyproject.toml") if isinstance(spec, str) else None
+
+
+def _header_metadata(text: str, start: int) -> dict:
+    """TOML inside the PEP 723 block that begins at byte offset ``start``.
+
+    Per PEP 723, the block runs over consecutive comment lines and closes at the last
+    ``# ///`` among them, so a ``# ///`` inside a TOML multiline string does not close it.
+    """
+    lines = text.encode("utf-8")[start:].decode("utf-8").splitlines()[1:]
+    comments = []
+    for line in lines:
+        if not line.startswith("#"):
+            break
+        comments.append(line)
+    closing = max(i for i, line in enumerate(comments) if line.rstrip() == "# ///")
+    body = [
+        line[2:] if line.startswith("# ") else line[1:] for line in comments[:closing]
+    ]
+    return tomllib.loads("\n".join(body))
+
+
+def _floor_error(text: str, start: int, floor: tuple[int, ...]) -> str | None:
+    spec = _header_metadata(text, start).get("requires-python")
+    found = _floor(spec, "PEP 723 header") if isinstance(spec, str) else None
+    if found is None or found < floor:
+        shown = repr(spec) if isinstance(spec, str) else "no requires-python"
+        wanted = ".".join(map(str, floor)).removesuffix(".0")
+        return f"PEP 723 requires-python {shown} is below the project floor >={wanted}"
+    return None
 
 
 def _python_files(ctx: CheckContext) -> Iterator[PurePosixPath]:
@@ -305,8 +363,14 @@ def run(ctx: CheckContext) -> CheckResult:
             "FAIL", f"check_pep723_imports: {error}", tuple(errors), setup_error=True
         )
 
+    try:
+        floor = _project_floor(ctx.root)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        return CheckResult("FAIL", f"check_pep723_imports: pyproject.toml: {error}")
     checked = len(errors)
-    for (rel, tree), (start, _), names in zip(parsed, requests, results, strict=True):
+    for (rel, tree), (start, text), names in zip(
+        parsed, requests, results, strict=True
+    ):
         path = ctx.root.joinpath(*rel.parts)
         try:
             if names is None:
@@ -315,11 +379,15 @@ def run(ctx: CheckContext) -> CheckResult:
                 if rel.parts[0] == "skills" and _main_guard(tree):
                     raise ValueError("missing required PEP 723 script block")
                 continue
+            if floor is not None and start is not None:
+                below = _floor_error(text, start, floor)
+                if below:
+                    raise ValueError(below)
             declared = _declared_modules(names)
             needed = _third_party_imports(
                 path, tree, root=ctx.root, eval_script=rel.parts[0] == "evals"
             )
-        except (OSError, ValueError, SyntaxError) as error:
+        except (OSError, ValueError, SyntaxError, tomllib.TOMLDecodeError) as error:
             checked += 1
             errors.append(f"{rel}: {error}")
             continue
