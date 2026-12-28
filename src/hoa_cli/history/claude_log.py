@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from .session_events import SessionEvent
 
@@ -40,8 +41,10 @@ def tokens(raw: object) -> dict | None:
     if not isinstance(raw, dict):
         return None
 
+    data: dict = raw
+
     def first(*keys: str) -> int | None:
-        return next((v for key in keys if (v := _int(raw.get(key))) is not None), None)
+        return next((v for key in keys if (v := _int(data.get(key))) is not None), None)
 
     fresh, output = first("input_tokens"), first("output_tokens")
     if fresh is None and output is None:
@@ -85,7 +88,7 @@ def is_stdout_capture(record: dict) -> bool:
 def decode(record: dict, locator: str, line: int) -> list[SessionEvent]:
     """Decode one session record into Session Events."""
     kind = record.get("type")
-    base = {
+    base: dict[str, Any] = {
         "entry_id": _text(record.get("uuid")),
         "parent_id": _text(record.get("parentUuid")),
         "timestamp": _text(record.get("timestamp")),
@@ -120,7 +123,7 @@ def decode(record: dict, locator: str, line: int) -> list[SessionEvent]:
         return []
     if kind not in ("user", "assistant"):
         return []
-    message = record.get("message") if isinstance(record.get("message"), dict) else {}
+    message = raw if isinstance(raw := record.get("message"), dict) else {}
     content = message.get("content")
     blocks = (
         [{"type": "text", "text": content}]

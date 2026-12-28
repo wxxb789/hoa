@@ -236,8 +236,11 @@ def extract_claude_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                 )
                 if parsed is None:
                     continue
+                link = claude_log.subagent_link(path)
+                if link is None:
+                    continue
                 meta, steps = parsed
-                session, agent_id, parent_agent = claude_log.subagent_link(path)
+                session, agent_id, parent_agent = link
                 main = f"claude:{project.name}:{session}"
                 meta["is_subagent"] = True
                 meta["parent_session"] = (
