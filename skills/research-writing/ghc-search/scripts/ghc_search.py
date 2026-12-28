@@ -19,6 +19,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 # Env overrides are read per-call, not at import, so tests and embedding
@@ -58,7 +59,7 @@ def strip_citations(text: str) -> tuple[str, list[str]]:
     return CITATION_RE.sub(take, text).strip(), urls
 
 
-def _dedup_key(url: str):
+def _dedup_key(url: str) -> tuple[str, str, str, str]:
     p = urlsplit(url)
     # Fragment dropped, trailing slash ignored: same page, one entry.
     return (p.scheme.lower(), p.netloc.lower(), p.path.rstrip("/"), p.query)
@@ -84,7 +85,7 @@ def parse(payload: dict) -> tuple[str, list[dict]]:
     sources: list[dict] = []
     seen: set = set()
 
-    def add(url, title=""):
+    def add(url: object, title: str | None = "") -> None:
         if not isinstance(url, str):
             return
         url = url.strip()
@@ -145,9 +146,11 @@ def parse(payload: dict) -> tuple[str, list[dict]]:
     return answer, sources
 
 
-def build_body(query, engine, *, model, effort, max_tokens,
-               handles=(), excluded_handles=(), from_date=None, to_date=None,
-               domains=(), blocked_domains=(), context_size=None, country=None):
+def build_body(query: str, engine: str, *, model: str, effort: str, max_tokens: int,
+               handles: Sequence[str] = (), excluded_handles: Sequence[str] = (),
+               from_date: str | None = None, to_date: str | None = None,
+               domains: Sequence[str] = (), blocked_domains: Sequence[str] = (),
+               context_size: str | None = None, country: str | None = None) -> dict:
     """Assemble the Responses request. `engine` is 'gpt' (web) or 'x'."""
     if engine == "x":
         tool = {"type": "x_search"}
@@ -216,7 +219,7 @@ def post(endpoint: str, body: dict, timeout: float) -> dict:
         raise SearchError(f"proxy returned non-JSON: {e}") from None
 
 
-def main(argv=None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("engine", choices=("gpt", "x"),
                     help="gpt = web search, x = X/Twitter search. No default: they search "

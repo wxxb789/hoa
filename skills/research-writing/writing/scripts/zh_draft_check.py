@@ -25,18 +25,18 @@ CJK_END = "\u3002\uff01\uff1f"  # 。！？
 STOCK_TERMS = r"(赋能|抓手|闭环|范式|一文读懂|深度解析|浅谈|你必须知道|降维打击)"
 
 
-def strip_frontmatter(text):
+def strip_frontmatter(text: str) -> str:
     m = re.match(r"^---\n.*?\n---\n", text, flags=re.S)
     return text[m.end():] if m else text
 
 
-def split_code(text):
+def split_code(text: str) -> tuple[str, list[str]]:
     blocks = re.findall(r"```.*?```", text, flags=re.S)
     prose = re.sub(r"```.*?```", "[[CODE]]", text, flags=re.S)
     return prose, blocks
 
 
-def is_enum(s):
+def is_enum(s: str) -> bool:
     """Label lists / field lists / ledger lines: exempt from the single-sentence limit."""
     if s.count("\u3001") >= 2:
         return True
@@ -45,7 +45,7 @@ def is_enum(s):
     return bool(re.match(r"^[\w\- ]{2,20}\s*\d+\s*(份|条|项|个|行)$", s.strip()))
 
 
-def sentences(prose):
+def sentences(prose: str) -> list[tuple[str, int]]:
     """[(sentence, counted_length)] -- inline code and quoted spans do not count."""
     out = []
     for line in prose.splitlines():
@@ -66,7 +66,7 @@ def sentences(prose):
     return out
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("draft")
     ap.add_argument("--old", help="previous version, to measure how much was actually rewritten")

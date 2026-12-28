@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Typed skill scripts, part 2 (annotation debt):** `spin_breaker`, `inventory`, `ghc_search`, and
+  gdd's `stage_result`, `repo_identity`, `pr_merge_report`, `gdd_wave2`, `machine_review` and
+  `watch-pr-checks`, plus `writing`'s `zh_draft_check`, are fully annotated and leave the
+  `ruff.toml` waivers (148 -> 138 files). `stage_result.record` returns a `Recorded` `TypedDict`
+  whose `result` is `Literal["valid", "invalid", "missing"]`; `repo_identity` takes
+  `str | os.PathLike[str]` paths; evidence and board validators take `object` and narrow it, with
+  `nonempty_text` a `TypeGuard[str]`. Behaviour is unchanged. Revisions: `spin-breaker` 13 -> 14,
+  `hoa-skill-audit` 3 -> 4, `ghc-search` 13 -> 14, `gdd` 82 -> 83, `writing` 14 -> 15.
+
 - **Codex decoders (Goal 0018):** `hoa_cli.history.codex_log` reads Codex rollouts into **Session
   Events**; `history extract`, `mirror analyze`, and `mirror profile --session` share it. Behaviour
   changes:

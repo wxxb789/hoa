@@ -50,6 +50,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Iterator
 from graphlib import CycleError, TopologicalSorter
 from itertools import chain, combinations
 from pathlib import Path
@@ -124,7 +125,7 @@ def host_presets(project: Path) -> dict[str, list[tuple[str, Path, int | None]]]
 
 # --- minimal YAML subset: top-level scalars, block scalars, one nested mapping --
 
-def _scalar(raw: str):
+def _scalar(raw: str) -> str | bool:
     raw = raw.strip()
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
         return raw[1:-1]
@@ -213,7 +214,7 @@ def read_frontmatter(skill_md: Path) -> tuple[dict, str | None, str]:
 
 # --- filesystem ------------------------------------------------------------
 
-def _files(directory: Path):
+def _files(directory: Path) -> Iterator[Path]:
     for path in sorted(directory.rglob("*")):
         if path.is_file() and not SKIP_DIRS.intersection(path.relative_to(directory).parts):
             yield path
@@ -240,11 +241,12 @@ def link_kind(path: Path) -> str | None:
     return "junction" if is_junction and is_junction() else None
 
 
-def discover(root: Path, max_depth: int, failures: list[tuple[Path, Path, OSError]]):
+def discover(root: Path, max_depth: int, failures: list[tuple[Path, Path, OSError]]
+             ) -> Iterator[tuple[Path, int]]:
     """Yield (skill_dir, depth); stop at a SKILL.md, follow links, avoid cycles."""
     seen: set[str] = set()
 
-    def walk(directory: Path, depth: int):
+    def walk(directory: Path, depth: int) -> Iterator[tuple[Path, int]]:
         real = os.path.realpath(directory)
         if real in seen:
             return
@@ -281,7 +283,7 @@ def sibling_links(skill_dir: Path, dependencies: tuple[Dependency, ...]) -> list
 
 
 def closure_status(lexical: Path, physical: Path, lexical_skill: Path, physical_skill: Path) -> str:
-    def valid(target, package):
+    def valid(target: Path, package: Path) -> bool:
         manifest = package / "SKILL.md"
         return is_dependency_file(manifest, package) and (
             target.parts == manifest.parts or is_dependency_file(target, package)
@@ -479,7 +481,7 @@ def skill_findings(record: dict, frontmatter: dict, skill_dir: Path, root: dict,
                    hosts: set[str | None]) -> list[dict]:
     out = []
 
-    def add(severity, kind, detail):
+    def add(severity: str, kind: str, detail: str) -> None:
         out.append({"severity": severity, "kind": kind, "skill": record["name"],
                     "dir": record["dir"], "detail": detail})
 
@@ -629,7 +631,7 @@ def offered_diff(entries: list[tuple[str, str]], skills: list[dict]) -> tuple[di
 
 # --- cli -------------------------------------------------------------------------
 
-def resolve_roots(args) -> list[dict]:
+def resolve_roots(args: argparse.Namespace) -> list[dict]:
     roots = []
     for path in args.root or []:
         roots.append({"label": "root", "path": Path(path).expanduser(), "host_depth": None, "host": None})

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from machine_review import DEFAULT_MARKER, make_evidence
 
 
-def pr_state_line(facts):
+def pr_state_line(facts: dict) -> str:
     state = facts.get("state") or "?"
     if state != "OPEN":
         return f"state: {state} (not open)"
@@ -16,7 +17,7 @@ def pr_state_line(facts):
     return "state: OPEN"
 
 
-def head_line(head):
+def head_line(head: dict) -> str:
     remote = str(head.get("remote") or "")[:7]
     mode = head.get("mode")
     if mode == "verified":
@@ -36,7 +37,7 @@ def head_line(head):
     )
 
 
-def print_human(facts, reasons):
+def print_human(facts: dict, reasons: list[str]) -> None:
     if facts.get("pr_state"):
         print(pr_state_line(facts["pr_state"]))
     head = facts.get("head")
@@ -125,7 +126,8 @@ def print_human(facts, reasons):
     print(f"verdict: {verdict}")
 
 
-def run_selftest(gate):
+def run_selftest(gate: SimpleNamespace) -> int:
+    """Run the offline cases against `gate`, pr-merge-check's evaluate_* and resolve_head functions."""
     head = "abc1234" + "0" * 33
     other = "5a6d4ea" + "0" * 33
     ref = "feat/x"

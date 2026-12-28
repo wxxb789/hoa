@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 import agent_run
@@ -36,7 +36,7 @@ FALSY = frozenset({"0", "false", "no", "off"})
 CLOSED_FINDING_STATUSES = frozenset({"fixed", "resolved", "dismissed", "closed", "wontfix", "skipped", "invalid"})
 
 
-def parse_bool_setting(raw, *, label: str) -> bool:
+def parse_bool_setting(raw: object, *, label: str) -> bool:
     if isinstance(raw, bool):
         return raw
     if raw is None:
@@ -129,7 +129,8 @@ def is_failover_eligible_state(state: dict, run_dir: str | None) -> tuple[bool, 
     return False, f"run state={obs!r} exit={state.get('exit')!r} is not failover-eligible"
 
 
-def _role_signature(agent, model, thinking, profile) -> tuple[str | None, str | None, str | None, str | None]:
+def _role_signature(agent: str | None, model: str | None, thinking: str | None, profile: str | None
+                    ) -> tuple[str | None, str | None, str | None, str | None]:
     return (
         agent or None,
         model or None,
@@ -445,8 +446,8 @@ def resolve_tier_plan(
     requested_tier: str | None,
     goal_sizing: str,
     operator_tiers: dict[str, dict],
-    plan_problem_fn,
-    merge_plans_fn,
+    plan_problem_fn: Callable[..., str | None],
+    merge_plans_fn: Callable[[dict, dict], dict],
 ) -> tuple[dict, str | None]:
     """Resolve named tier preset from operator [gdd].tiers + defaults['tiers'] + override['tiers'].
 

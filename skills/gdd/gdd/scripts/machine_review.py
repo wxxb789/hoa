@@ -7,6 +7,8 @@ an LLM ran. Operators must retain the actual invocation and its report artifact.
 import hashlib
 import json
 import re
+from pathlib import Path
+from typing import NoReturn, TypeGuard
 
 DEFAULT_MARKER = "machine-review-state:v1"
 FULL_SHA = re.compile(r"[0-9a-fA-F]{40}\Z")
@@ -18,11 +20,11 @@ class EvidenceError(ValueError):
     pass
 
 
-def full_sha(value):
+def full_sha(value: object) -> bool:
     return isinstance(value, str) and FULL_SHA.fullmatch(value) is not None
 
 
-def nonempty_text(value):
+def nonempty_text(value: object) -> TypeGuard[str]:
     if not isinstance(value, str) or not value.strip():
         return False
     try:
@@ -32,18 +34,18 @@ def nonempty_text(value):
     return True
 
 
-def report_digest(report):
+def report_digest(report: str) -> str:
     """Hash exact UTF-8 bytes: no newline or Unicode normalization."""
     return hashlib.sha256(report.encode("utf-8", errors="strict")).hexdigest()
 
 
-def validate_marker(marker):
+def validate_marker(marker: object) -> str:
     if not isinstance(marker, str) or re.fullmatch(r"[A-Za-z0-9_.:-]+", marker) is None:
         raise EvidenceError("marker must be a nonempty token (letters, digits, _, ., :, -)")
     return marker
 
 
-def _unique_object(pairs):
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     obj = {}
     for key, value in pairs:
         if key in obj:
@@ -52,11 +54,11 @@ def _unique_object(pairs):
     return obj
 
 
-def _reject_constant(value):
+def _reject_constant(value: str) -> NoReturn:
     raise EvidenceError(f"non-JSON constant: {value}")
 
 
-def parse_marker(body, marker=DEFAULT_MARKER):
+def parse_marker(body: object, marker: str = DEFAULT_MARKER) -> dict:
     """Parse only the first marker occurrence; never rescue malformed evidence.
 
     Accept a marker followed immediately by whitespace and JSON, optionally
@@ -86,7 +88,7 @@ def parse_marker(body, marker=DEFAULT_MARKER):
     return obj
 
 
-def review_facts(evidence, head_sha):
+def review_facts(evidence: object, head_sha: str) -> dict:
     """Fail closed on any missing/malformed field; current head must match exactly."""
     review = evidence.get("code_review") if isinstance(evidence, dict) else None
     if not isinstance(review, dict):
@@ -145,7 +147,8 @@ def review_facts(evidence, head_sha):
     }
 
 
-def make_evidence(report_bytes, head_sha, model, provider, findings, blocking_findings):
+def make_evidence(report_bytes: bytes, head_sha: str, model: str, provider: str, findings: bool,
+                  blocking_findings: bool) -> dict:
     """Create completed evidence without inferring the report's findings or severity."""
     if not isinstance(report_bytes, bytes):
         raise EvidenceError("report must be bytes")
@@ -174,7 +177,7 @@ def make_evidence(report_bytes, head_sha, model, provider, findings, blocking_fi
     return evidence
 
 
-def evidence_comment(evidence, marker=DEFAULT_MARKER):
+def evidence_comment(evidence: dict, marker: str = DEFAULT_MARKER) -> str:
     """JSON escaping preserves report bytes while keeping HTML delimiters inert."""
     validate_marker(marker)
     payload = json.dumps(evidence, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
@@ -184,7 +187,8 @@ def evidence_comment(evidence, marker=DEFAULT_MARKER):
     return f"{marker} {payload}\n"
 
 
-def validate_runtime_receipt(records, provider, model, transport, api_ids):
+def validate_runtime_receipt(records: object, provider: object, model: object, transport: object,
+                             api_ids: object) -> dict:
     """Verify actual pi identity and explicit lane transport; never infer from model spelling."""
     if not nonempty_text(provider) or not nonempty_text(model):
         raise EvidenceError("provider/model must be explicit nonempty IDs")
@@ -226,7 +230,8 @@ def validate_runtime_receipt(records, provider, model, transport, api_ids):
 RECEIPT_FORMATS = ("pi", "omp", "codex", "claude")
 
 
-def validate_route_receipt(records, route_format, provider, model, transport=None, api_ids=None):
+def validate_route_receipt(records: object, route_format: str, provider: object, model: object,
+                           transport: object = None, api_ids: object = None) -> dict:
     """Validate a headless review session receipt for pi, omp, codex, or claude."""
     fmt = str(route_format or "pi").strip().lower()
     if fmt not in RECEIPT_FORMATS:
@@ -306,7 +311,7 @@ def validate_route_receipt(records, route_format, provider, model, transport=Non
     return {"route": "claude", "provider": provider, "model": model, "turns": int(final.get("num_turns") or 1)}
 
 
-def load_receipt_records(session_dir):
+def load_receipt_records(session_dir: Path) -> tuple[Path, list]:
     """Load the single JSONL/NDJSON receipt file inside session_dir."""
     files = sorted(set(session_dir.rglob("*.jsonl")) | set(session_dir.rglob("*.ndjson")))
     if len(files) != 1:
