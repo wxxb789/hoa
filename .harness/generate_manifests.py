@@ -42,6 +42,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
+from lib import generated  # noqa: E402
 from lib import skill_metadata as sm  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
@@ -452,47 +453,13 @@ def render_all(root: Path = ROOT, *, ctx: CheckContext | None = None) -> dict[st
     }
 
 
+FIX = "uv run --locked python .harness/generate_manifests.py"
+
+
 def _diff_expected(root: Path, expected: dict[str, str]) -> list[str]:
-    stale: list[str] = []
-    for rel_path, content in expected.items():
-        target = root / rel_path
-        if not target.is_file():
-            stale.append(
-                f"generate_manifests: missing {rel_path}; run "
-                "uv run --locked python .harness/generate_manifests.py"
-            )
-            continue
-        try:
-            raw = target.read_bytes()
-        except OSError as exc:
-            stale.append(
-                f"generate_manifests: unreadable {rel_path} ({exc}); run "
-                "uv run --locked python .harness/generate_manifests.py"
-            )
-            continue
-        # Reject UTF-8 BOM and invalid UTF-8 explicitly, while normalizing CRLF/CR so
-        # Windows `core.autocrlf=true` working-tree checkouts match `.harness/generate_index.py`
-        # (Git index LF enforcement lives in `.harness/check.py`'s `_check_eol`).
-        if raw.startswith(b"\xef\xbb\xbf"):
-            stale.append(
-                f"generate_manifests: {rel_path} has UTF-8 BOM; run "
-                "uv run --locked python .harness/generate_manifests.py"
-            )
-            continue
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            stale.append(
-                f"generate_manifests: {rel_path} is not valid UTF-8; run "
-                "uv run --locked python .harness/generate_manifests.py"
-            )
-            continue
-        if text.replace("\r\n", "\n").replace("\r", "\n") != content:
-            stale.append(
-                f"generate_manifests: {rel_path} is stale; run "
-                "uv run --locked python .harness/generate_manifests.py"
-            )
-    return stale
+    # CRLF/CR compare equal to LF, so Windows `core.autocrlf=true` checkouts pass
+    # (Git index LF enforcement lives in `.harness/check.py`'s `_check_eol`).
+    return generated.check(root, expected, tool="generate_manifests", fix=FIX)
 
 
 def check_drift(root: Path = ROOT) -> list[str]:
@@ -547,12 +514,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"generate_manifests: {exc}", file=sys.stderr)
         return 1
 
-    for rel_path, content in expected.items():
-        target = ctx.root / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content.encode("utf-8"))
-        print(f"wrote {rel_path}")
-    return 0
+    refused, _ = generated.sync(ctx.root, expected, tool="generate_manifests", fix=FIX)
+    for rel_path in expected:
+        if rel_path in refused:
+            print(refused[rel_path], file=sys.stderr)
+        else:
+            print(f"wrote {rel_path}")
+    return 1 if refused else 0
 
 
 if __name__ == "__main__":

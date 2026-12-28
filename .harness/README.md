@@ -47,7 +47,7 @@ See [LOC scanner declarations](shared/loc-scan-inputs.md) for carried inputs, hi
 
 - `.harness/check.py` — data-driven Tier B runner (in-process static checks + shared `CheckContext`)
 - `.harness/checks/` — check modules (`check_*.py`, including `check_secrets.py` using `.gitleaks.toml`)
-- `.harness/lib/` — shared plumbing (`proc.py`, `result.py`, `worktree.py`, `shell_tokens.py`, `skill_paths.py`, `skill_metadata.py`)
+- `.harness/lib/` — shared plumbing (`proc.py`, `result.py`, `worktree.py`, `shell_tokens.py`, `skill_paths.py`, `skill_metadata.py`, and `generated.py`, the drift check and write mode shared by the three generators)
 - `.harness/shared/` — canonical vendored sources copied into skills by `.harness/vendor_shared.py`
 - `.harness/tests/` — harness self-tests (runner, real-YAML CI parity, wheel exclusion proof, lockfile hygiene)
 - `.harness/waivers/` — committed exceptions (empty by default)

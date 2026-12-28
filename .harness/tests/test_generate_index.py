@@ -275,6 +275,31 @@ class CheckDriftTests(unittest.TestCase):
         (self.tmp / "index.md").write_text("stale", encoding="utf-8")
         self.assertEqual(self._run(check=True), 1)
 
+    def test_bom_symlink_and_missing_index_fail_check_and_sync_refuses_symlink(self):
+        make_skill(self.tmp, "s1")
+        self.assertEqual(self._run(check=False), 0)
+        index = self.tmp / "index.md"
+        saved = index.read_bytes()
+        index.write_bytes(b"\xef\xbb\xbf" + saved)
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
+            result = gi.run(gi.CheckContext(self.tmp))
+        self.assertEqual(result.lines, (
+            "generate_index: index.md has UTF-8 BOM; run uv run python .harness/generate_index.py",))
+        index.write_bytes(saved.replace(b"\n", b"\r\n"))
+        self.assertEqual(self._run(check=True), 0)  # core.autocrlf checkouts pass
+        index.unlink()
+        self.assertEqual(self._run(check=True), 1)
+        real = self.tmp / "real-index.md"
+        real.write_bytes(saved)
+        try:
+            index.symlink_to(real)
+        except OSError as error:
+            self.skipTest(f"cannot create symlink: {error}")
+        self.assertEqual(self._run(check=True), 1)
+        self.assertEqual(self._run(check=False), 1)
+        self.assertTrue(index.is_symlink())
+        self.assertEqual(real.read_bytes(), saved)
+
     def test_install_commands_carry_declared_transitive_closure_and_go_stale(self):
         a, b, _, solo = (make_skill(self.tmp, name) for name in ("a", "b", "c", "solo"))
         for source, target in ((a, "b"), (b, "c")):
