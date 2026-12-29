@@ -1,0 +1,3 @@
+{
+ "s7.err": "hoa history enrich: {root}/missing_summary.jsonl:record 1: 'summary' must be a string\n"
+}

@@ -1,7 +1,0 @@
-{
- "about": "Overlapping usage roots count each file once[True-pi].",
- "files": ["rates.json"],
- "steps": [
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--pi-root", "{root}/pi/project", "--pi-root", "{root}/pi", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

@@ -1,6 +1,0 @@
-{
- "about": "An api error stub does not make session spend unknown.",
- "steps": [
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--claude-root", "{root}", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

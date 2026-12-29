@@ -1,4 +1,0 @@
-{"type": "session", "id": "first-session", "task_id": "first-task"}
-{"type": "message", "message": {"role": "assistant", "usage": {"input": 7, "output": 3}}, "id": "m1", "timestamp": "2026-12-01T10:00:00Z"}
-{"type": "session", "id": "second-session", "task_id": "second-task"}
-{"type": "message", "message": {"role": "assistant", "usage": {"input": 7, "output": 3}}, "id": "m1", "timestamp": "2026-12-01T10:00:00Z"}

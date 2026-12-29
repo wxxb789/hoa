@@ -1,0 +1,5 @@
+{
+ "s5.file:{root}/out5/extract-manifest.json.coverage.agy[root={root}/agy-sessions].immutable_fallback": true,
+ "s5.file:{root}/out5/extract-manifest.json.cursor_watermark_held": true,
+ "s6.out.coverage.agy[root={root}/agy-sessions].skipped_conversations": 1
+}

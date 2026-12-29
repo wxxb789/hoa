@@ -1,0 +1,6 @@
+{
+ "s1.file:{root}/spans-enriched.jsonl[id=omp:demo:s1@L1-15].text#L3": "outcome=ci_failed | polarity=negative | url=https://example.org/logs?token=<REDACTED_QUERY>",
+ "s1.out.sessions_enriched": 1,
+ "s1.out.skeletons_enriched": 2,
+ "s1.out.skeletons_out": 2
+}

@@ -1,0 +1,7 @@
+{
+ "s1.file:{root}/out/spans.jsonl[id=agy:conv-readable@L1-5].project": "repos-demo",
+ "s1.file:{root}/out/spans.jsonl[id=agy:conv-readable@L1-5].stop_anomalies": 2,
+ "s1.out.coverage.agy[root={root}/agy-store].jsonl_backed": 1,
+ "s2.out#L3": "L2\t[TOOL_CALL] run_command(command)",
+ "s2.out#lines": 8
+}

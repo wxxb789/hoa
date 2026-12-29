@@ -1,7 +1,0 @@
-{
- "about": "Codex checkpoint registers turn count without replaying its delta[info-True].",
- "files": ["rates.json"],
- "steps": [
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

@@ -11,13 +11,14 @@ GitHub-token-shaped secret.
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
 import re
 import shutil
 import sqlite3
+import tempfile
+import time
 from collections.abc import Generator
 from contextlib import (
     ExitStack,
@@ -62,11 +63,18 @@ class Step(TypedDict):
 
 class Case(TypedDict):
     steps: list[Step]
+    about: NotRequired[str]
+    # "runs": the case claims no output; it proves only that its input runs to the exit codes
+    # above without a crash (checked for every case), and a mutant it alone catches shows that.
+    proves: NotRequired[Literal["runs"]]
     # Directories under tests/hoa_cli/fixtures copied to {root}/<name>.
     shared: NotRequired[list[str]]
     # Files under tests/history/shared copied to {root}/<name>.
     files: NotRequired[list[str]]
     redact: NotRequired[list[str]]
+    # ``input/<path>`` (or ``before-<n>/<path>``) -> ``<group>/<case>/<path>`` of the case that
+    # stores the file: an input is committed once and borrowed everywhere else.
+    borrow: NotRequired[dict[str, str]]
 
 
 class Observed(TypedDict):
@@ -113,7 +121,9 @@ class Sandbox:
         """Copy a tree in. ``<name>.sql`` builds a database; ``<name>.append`` grows an
         existing file the way a live writer appends records."""
         written = []
-        for source in sorted(p for p in tree.rglob("*") if p.is_file()):
+        for source in sorted(
+            p for p in tree.rglob("*") if p.is_file() and not _tooling(p)
+        ):
             placement, *rest = source.relative_to(tree).parts
             target = getattr(self, placement).joinpath(*rest)
             append = target.suffix == ".append"
@@ -223,6 +233,8 @@ PARSER, GROUPS = _build_parser(DispatchParser)
 def run_step(box: Sandbox, step: Step) -> tuple[int, str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("HOA_")}
     env["XDG_CONFIG_HOME"] = str(box.xdg)
+    # Coverage data of any child process lands beside the sandbox, never inside a scanned root.
+    env["COVERAGE_FILE"] = str(box.base.parent / f".coverage.{box.base.name}")
     env.update({k: box.expand(v) for k, v in step.get("env", {}).items()})
     out, err = io.StringIO(), io.StringIO()
     argv = [box.expand(a) for a in step["argv"]]
@@ -309,12 +321,18 @@ def _decode(box: Sandbox, text: str, clock: Clock, *, rows: bool = False) -> obj
     return text
 
 
+def _tooling(path: Path) -> bool:
+    """A file the test tooling writes (coverage data), never the product: no observation or
+    input may include it, so a claim reads the same with coverage on or off."""
+    return path.name.startswith(".coverage")
+
+
 def snapshot(box: Sandbox) -> dict[str, tuple[bytes, int]]:
     """Every file's bytes and mtime: a step that rewrites a file with the same bytes wrote it."""
     return {
         p.relative_to(box.base).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
         for p in sorted(box.base.rglob("*"))
-        if p.is_file()
+        if p.is_file() and not _tooling(p)
     }
 
 
@@ -366,6 +384,59 @@ def seed(box: Sandbox, case: Case) -> None:
         shutil.copyfile(SHARED_FILES / name, box.root / name)
 
 
+def lay_out_step(box: Sandbox, case_dir: Path, case: Case, index: int) -> None:
+    """Lay out what step ``index`` adds: the files it borrows from other cases (``borrow`` maps a
+    path in this case to ``<group>/<case>/<path>`` in the case that stores it, so an input is
+    committed once), merged with the case's own tree, which wins on a clash. Both land in one
+    tree so a borrowed SQL seed and its own WAL seed still sit side by side."""
+    tree = "input" if index == 1 else f"before-{index}"
+    borrowed = {
+        target.split("/", 1)[1]: source
+        for target, source in case.get("borrow", {}).items()
+        if target.split("/", 1)[0] == tree
+    }
+    if not borrowed:
+        if (case_dir / tree).is_dir():
+            box.lay_out(case_dir / tree)
+        return
+    staged = Path(tempfile.mkdtemp(prefix="borrow-"))
+    try:
+        for target, source in borrowed.items():
+            dest = staged.joinpath(*target.split("/"))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(CORPUS.joinpath(*source.split("/")), dest)
+        if (case_dir / tree).is_dir():
+            shutil.copytree(case_dir / tree, staged, dirs_exist_ok=True)
+        box.lay_out(staged)
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+
+
+def input_files(case_dir: Path) -> list[Path]:
+    """Every input file a case replays, its own and borrowed."""
+    own = [
+        p
+        for p in case_dir.rglob("*")
+        if p.is_file() and p.name not in ("claims.json", "case.json")
+    ]
+    borrowed = [
+        CORPUS.joinpath(*s.split("/"))
+        for s in load(case_dir).get("borrow", {}).values()
+    ]
+    return sorted(own + borrowed)
+
+
+def _rename(source: Path, target: Path) -> None:
+    """Rename, retrying briefly: on Windows a scanner may still hold a file just written."""
+    for _ in range(50):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    source.rename(target)
+
+
 def replay(case_dir: Path, base: Path) -> list[Observed]:
     """Run every step of a case and return what each step observably did."""
     case = load(case_dir)
@@ -373,11 +444,9 @@ def replay(case_dir: Path, base: Path) -> list[Observed]:
     seed(box, case)
     observed: list[Observed] = []
     for index, step in enumerate(case["steps"], 1):
-        tree = case_dir / ("input" if index == 1 else f"before-{index}")
-        if tree.is_dir():
-            box.lay_out(tree)
+        lay_out_step(box, case_dir, case, index)
         for source, target in step.get("rename", {}).items():
-            box.path(source).rename(box.path(target))
+            _rename(box.path(source), box.path(target))
         for gone in step.get("delete", []):
             box.path(gone).unlink(missing_ok=True)
         for placeholder, ns in step.get("mtime_ns", {}).items():
@@ -390,98 +459,108 @@ def replay(case_dir: Path, base: Path) -> list[Observed]:
     return observed
 
 
-# Report prose and run metrics describe the tool, not the case; they stay out of goldens.
+# Report prose and run metrics describe the tool, not the case; claims never address them.
 PROSE_KEYS = frozenset(
     {"limitations", "note", "token_schema", "overhead", "schema_version"}
 )
-LONG_TEXT = 160
-MANY_ROWS = 4
-STEP_BUDGET = 4_000
+# A list of records is addressed by the first key whose values are unique scalars across it,
+# so a claim names ``spans[id=agy:conv-min@L0-1].project``, not a position that shifts.
+ID_KEYS = (
+    "id",
+    "session_id",
+    "task_id",
+    "signal_id",
+    "ref",
+    "code",
+    "category",
+    "outcome",
+    "source",
+    "root",
+    "path",
+    "name",
+)
+type Flat = dict[str, object]
 
 
-def _hash(value: object) -> str:
-    text = json.dumps(value, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-
-
-def _canonical(value: object) -> object:
-    """Drop prose keys; keep every other field, empty or null, since a field's presence is
-    part of the contract (an opt-in extension must leave no key behind when off)."""
-    if isinstance(value, dict):
-        return {k: _canonical(v) for k, v in value.items() if k not in PROSE_KEYS}
-    if isinstance(value, list):
-        return [_canonical(v) for v in value]
-    return value
-
-
-def _sample(value: object) -> object:
-    """Long text and long row lists keep their size, a hash of all of it, and an excerpt."""
-    if isinstance(value, str) and len(value) > LONG_TEXT:
-        return {
-            "chars": len(value),
-            "sha256": _hash(value),
-            "head": value[: LONG_TEXT // 2],
-        }
-    if isinstance(value, list) and len(value) > MANY_ROWS:
-        return {
-            "rows": len(value),
-            "sha256": _hash(value),
-            "first": _sample(value[0]),
-            "last": _sample(value[-1]),
-        }
-    if isinstance(value, dict):
-        return {k: _sample(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_sample(v) for v in value]
-    return value
-
-
-def _fold[T](value: T, budget: int) -> T:
-    """Replace the largest nested parts by their hash until the value fits ``budget``."""
-    while len(json.dumps(value)) > budget and isinstance(value, dict | list):
-        items = (
-            list(value.items()) if isinstance(value, dict) else list(enumerate(value))
+def _identity(rows: list[object]) -> str | None:
+    if not rows or not all(isinstance(r, dict) for r in rows):
+        return None
+    for key in ID_KEYS:
+        values = [r.get(key) for r in rows if isinstance(r, dict)]
+        scalar = all(
+            isinstance(v, str | int) and not isinstance(v, bool) for v in values
         )
-        key, part = max(items, key=lambda kv: len(json.dumps(kv[1])))
-        if not isinstance(part, dict | list) or len(json.dumps(part)) < 200:
-            break
-        folded = _fold(part, budget // 2)
-        if folded == part or len(json.dumps(folded)) >= len(json.dumps(part)):
-            folded = {"sha256": _hash(part), "bytes": len(json.dumps(part))}
-        value[key] = folded  # type: ignore[index]
-    return value
+        if scalar and len(set(values)) == len(values):
+            return key
+    return None
 
 
-def digest(observed: list[Observed]) -> list[dict[str, object]]:
-    """The golden form of a replay: exit code and stderr verbatim, every output canonical and
-    sampled, with a hash of the full canonical value so any change still shows."""
-    steps: list[dict[str, object]] = []
-    for step in observed:
-        stdout = _canonical(step["stdout"])
-        files: dict[str, object] = {}
+def _flat_into(path: str, value: object, out: Flat) -> None:
+    """One entry per scalar, plus each object's key set, each list's length and each
+    multi-line string's line count, so a claim can pin presence and shape as well as values."""
+    if isinstance(value, dict):
+        out[path + "#keys"] = sorted(k for k in value if k not in PROSE_KEYS)
+        for key, item in value.items():
+            if key not in PROSE_KEYS:
+                _flat_into(f"{path}.{key}", item, out)
+    elif isinstance(value, list):
+        out[path + "#len"] = len(value)
+        key = _identity(value)
+        for index, item in enumerate(value):
+            label = f"{key}={item[key]}" if key and isinstance(item, dict) else index
+            _flat_into(f"{path}[{label}]", item, out)
+    elif isinstance(value, str) and "\n" in value.strip():
+        lines = value.splitlines()
+        out[path + "#lines"] = len(lines)
+        for index, line in enumerate(lines):
+            out[f"{path}#L{index}"] = line
+    else:
+        out[path] = value
+
+
+def flatten(observed: list[Observed]) -> Flat:
+    """Every observable fact of a replay under a stable address: ``s<n>.out``, ``s<n>.err``
+    and ``s<n>.file:<name>`` for step n, then the path into the value."""
+    out: Flat = {}
+    for n, step in enumerate(observed, 1):
+        _flat_into(f"s{n}.out", step["stdout"], out)
+        _flat_into(f"s{n}.err", step["stderr"], out)
         for name, value in step["files"].items():
-            value = _canonical(value)
-            files[name] = "=stdout" if value == stdout and stdout else _sample(value)
-        out = {
-            "rc": step["rc"],
-            "stderr": step["stderr"],
-            "stdout": _sample(stdout),
-            "files": files,
-        }
-        steps.append(
-            _fold(out, STEP_BUDGET) | {"sha256": _hash([stdout, sorted(step["files"])])}
+            _flat_into(f"s{n}.file:{name}", value, out)
+    return out
+
+
+ABSENT = "<absent>"
+
+
+def claims(case_dir: Path) -> dict[str, object]:
+    """The facts this case exists to prove: address -> expected value (``<absent>`` pins that
+    nothing is there). Exit codes are claimed by ``case.json``, not here."""
+    path = case_dir / "claims.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def mismatches(case_dir: Path, observed: list[Observed]) -> dict[str, object]:
+    """Each claim the replay breaks, with what was observed instead."""
+    flat = flatten(observed)
+    return {
+        address: flat.get(address, ABSENT)
+        for address, want in claims(case_dir).items()
+        if flat.get(address, ABSENT) != want
+    }
+
+
+def write_claims(case_dir: Path, observed: list[Observed]) -> None:
+    """Re-record the values of the addresses a case already claims (never adds addresses)."""
+    flat = flatten(observed)
+    current = claims(case_dir)
+    if current:
+        text = json.dumps(
+            {k: flat.get(k, ABSENT) for k in current},
+            indent=1,
+            ensure_ascii=False,
+            sort_keys=True,
         )
-    return steps
-
-
-def golden(case_dir: Path) -> list[dict[str, object]] | None:
-    path = case_dir / "expected.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
-
-
-def write_golden(case_dir: Path, observed: list[Observed]) -> None:
-    text = (
-        json.dumps(digest(observed), indent=1, ensure_ascii=False, sort_keys=True)
-        + "\n"
-    )
-    (case_dir / "expected.json").write_text(text, encoding="utf-8", newline="\n")
+        (case_dir / "claims.json").write_text(
+            text + "\n", encoding="utf-8", newline="\n"
+        )

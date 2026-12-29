@@ -1,0 +1,8 @@
+{
+ "s1.file:{root}/skeletons.jsonl[id=omp:omp-main].text#L5": "[L5->6 TOOL_ERR bash(pytest -q)] 1 failed",
+ "s2.out.sources[source=omp].data_origins#len": "<absent>",
+ "s2.out.sources[source=omp].snapshot_modes.delta": 6,
+ "s2.out.summary.models.example-small.tokens.cache_read_tokens": 0,
+ "s3.out.triage.items[id=omp:omp-main].evidence_refs#len": 1,
+ "s4.out.proof.session_observations[session_id=omp:omp-fork].metrics.user_turns": 1
+}

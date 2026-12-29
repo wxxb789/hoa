@@ -1,0 +1,8 @@
+{
+ "s1.file:{root}/skeletons.jsonl[id=claude:example-session-0001:agent:flow1].models#len": 1,
+ "s1.file:{root}/skeletons.jsonl[id=claude:example-session-0001:agent:plain1].is_subagent": true,
+ "s1.file:{root}/skeletons.jsonl[id=claude:example-session-0001].user_turns": 2,
+ "s1.file:{root}/spans.jsonl[id=claude:example-session-0001:agent:deep2@L1-3].parent_session": "claude:example-session-0001:agent:plain1",
+ "s2.out.sources[source=claude].turns_total": 6,
+ "s2.out.sources[source=claude].turns_with_usage": 6
+}

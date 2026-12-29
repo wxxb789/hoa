@@ -1,7 +1,0 @@
-{
- "about": "Codex rollout fragments merge by response id[False-False].",
- "files": ["rates.json"],
- "steps": [
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

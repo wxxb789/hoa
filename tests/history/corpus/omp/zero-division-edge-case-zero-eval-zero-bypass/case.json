@@ -1,6 +1,0 @@
-{
- "about": "Zero division edge case zero eval zero bypass.",
- "steps": [
-  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--omp-eval-telemetry", "--out-dir", "{root}/out"], "rc": 0}
- ]
-}

@@ -1,3 +1,0 @@
-{"type": "user", "message": {"role": "user", "content": "Check output"}}
-{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "node -e 'console.log(1)'"}}]}}
-{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "1"}]}}

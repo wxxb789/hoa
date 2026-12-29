@@ -1,6 +1,8 @@
 {
  "about": "A WAL-mode store whose -wal file survives without its -shm index is read through an immutable view, with a warning, instead of being opened for writing.",
+ "proves": "runs",
  "steps": [
   {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--out-dir", "{root}/out"], "delete": ["{root}/agy-sessions/wal-store/conversation_summaries.db-shm"], "rc": 0}
- ]
+ ],
+ "borrow": {"input/root/agy-sessions/wal-store/conversation_summaries.db.sql": "agy/agy-immutable-fallback-holds-sqlite-watermark/input/root/agy-sessions/wal-store/conversation_summaries.db.sql", "input/root/agy-sessions/wal-store/conversation_summaries.db.wal.sql": "agy/agy-immutable-fallback-holds-sqlite-watermark/input/root/agy-sessions/wal-store/conversation_summaries.db.wal.sql"}
 }

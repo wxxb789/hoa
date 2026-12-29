@@ -1,0 +1,14 @@
+{
+ "s1.file:{root}/out1/spans.jsonl[id=claude:c1@L1-3].providers#len": 1,
+ "s1.file:{root}/shared-cursor.json.files.{root}/claude/proj/c1.jsonl.size": 417,
+ "s2.file:{root}/out2/spans.jsonl[id=claude:c1@L4-4].text#lines": 5,
+ "s2.file:{root}/out2/spans.jsonl[id=codex:ok1@L4-4].text#lines": 5,
+ "s2.file:{root}/shared-cursor.json.files.{root}/claude/proj/c1.jsonl#keys": [
+  "brief_excerpt",
+  "head_sha256",
+  "lines",
+  "mtime_ns",
+  "size"
+ ],
+ "s2.out.pivot_span_count": 2
+}

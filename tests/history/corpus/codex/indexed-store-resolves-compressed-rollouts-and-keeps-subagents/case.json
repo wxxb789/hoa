@@ -2,5 +2,6 @@
  "about": "With both Codex stores present, an index row naming a .jsonl that is now .jsonl.zst reads the compressed rollout, and a rollout whose own metadata says subagent stays a subagent when the index row says cli.",
  "steps": [
   {"argv": ["history", "extract", "--codex-root", "{root}/codex-home", "--include-codex-subagents", "--out-dir", "{root}/out"], "rc": 0}
- ]
+ ],
+ "borrow": {"input/root/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst": "codex/corrupt-zstd-rollout-edge-cases-keep-consumers/input/root/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst", "input/root/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-05-00-thread-child.jsonl": "codex/corrupt-zstd-rollout-edge-cases-keep-consumers/input/root/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-05-00-thread-child.jsonl"}
 }

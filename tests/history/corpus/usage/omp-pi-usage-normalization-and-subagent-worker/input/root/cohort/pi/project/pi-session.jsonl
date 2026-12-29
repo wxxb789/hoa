@@ -1,2 +1,0 @@
-{"type": "session", "id": "pi-1", "task_id": "task-pi"}
-{"type": "message", "message": {"role": "assistant", "usage": {"input": 40, "output": 15, "cacheRead": 10, "cacheWrite": 5}, "provider": "acme", "model": "fixture-model"}}

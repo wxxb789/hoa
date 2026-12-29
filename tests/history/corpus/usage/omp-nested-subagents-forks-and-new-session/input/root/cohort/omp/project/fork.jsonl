@@ -1,3 +1,0 @@
-{"type": "session", "id": "fork-id", "task_id": "fork-task", "parentSession": "{root}/cohort/omp/project/parent.session.jsonl"}
-{"type": "message", "message": {"role": "assistant", "usage": {"input": 7, "output": 3}}, "id": "a1", "timestamp": "2026-12-01T10:00:00Z"}
-{"type": "message", "message": {"role": "assistant", "usage": {"input": 7, "output": 3}}, "id": "a2", "timestamp": "2026-12-01T10:00:00Z"}

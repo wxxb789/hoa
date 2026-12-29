@@ -1,7 +1,0 @@
-{
- "about": "Cross source roots assign a shared message to one parser[equal-root].",
- "files": ["rates.json"],
- "steps": [
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--omp-root", "{root}/logs", "--pi-root", "{root}/logs", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

@@ -1,0 +1,6 @@
+{
+ "s1.err": "codex: skipped rollout-2026-12-01T12-00-00-thread-bad.jsonl.zst: unreadable zstd (Unable to decompress Zstandard data: Unsupported frame parameter)\n",
+ "s1.out.coverage.codex[root={root}/codex-home].skipped_threads": 1,
+ "s2.out.sources[source=codex].errors#len": 1,
+ "s2.out.sources[source=codex].skipped_lines": 1
+}

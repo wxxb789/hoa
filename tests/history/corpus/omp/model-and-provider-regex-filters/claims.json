@@ -1,0 +1,4 @@
+{
+ "s1.file:{root}/all/skeletons.jsonl[id=omp:mixed].text#L0": "SESSION omp:mixed | runtime=omp | project=proj | raw_lines=4 | user_turns=1 | tool_errors=0 | hook_errors=0 | models=other-model,small-model | providers=acme | stop_anomalies=0",
+ "s6.out.filtered_session_count": 1
+}

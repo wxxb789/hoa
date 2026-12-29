@@ -1,6 +1,0 @@
-{
- "about": "Non omp sessions excluded zero noise.",
- "steps": [
-  {"argv": ["history", "extract", "--pi-root", "{root}/pi", "--claude-root", "{root}/claude", "--omp-eval-telemetry", "--out-dir", "{root}/out"], "rc": 0}
- ]
-}

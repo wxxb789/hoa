@@ -1,5 +1,6 @@
 {
  "about": "Mixed omp and pi aggregate and contrast surface.",
+ "proves": "runs",
  "steps": [
   {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--pi-root", "{root}/pi", "--omp-eval-telemetry", "--out-dir", "{root}/focal_out"], "rc": 0},
   {"argv": ["history", "extract", "--pi-root", "{root}/pi", "--omp-eval-telemetry", "--out-dir", "{root}/control_out"], "rc": 0},

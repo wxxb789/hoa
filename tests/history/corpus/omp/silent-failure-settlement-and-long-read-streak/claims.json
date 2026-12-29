@@ -1,0 +1,4 @@
+{
+ "s1.file:{root}/out/spans.jsonl[id=omp:silent1@L11-67].pivot_kinds#len": 2,
+ "s2.file:{root}/out_tail_streak/skeletons.jsonl[id=omp:tail_streak].tool_errors": 0
+}

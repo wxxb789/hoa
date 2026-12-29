@@ -1,5 +1,6 @@
 {
  "about": "Codex unidentified rollout fragments invalidate complete coverage.",
+ "proves": "runs",
  "files": ["rates.json"],
  "steps": [
   {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
