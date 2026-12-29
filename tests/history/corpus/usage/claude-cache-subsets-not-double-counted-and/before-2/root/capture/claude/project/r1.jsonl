@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "session_id": "claude-r"}
+{"type": "result", "subtype": "success", "session_id": "claude-r", "total_cost_usd": 99.0, "usage": {"input_tokens": 4, "output_tokens": 2}}

@@ -1,0 +1,2 @@
+{"type": "session", "id": "parent-id", "task_id": "parent-task"}
+{"type": "message", "message": {"role": "assistant", "usage": {"input": 7, "output": 3}}, "id": "a1", "timestamp": "2026-12-01T10:00:00Z"}

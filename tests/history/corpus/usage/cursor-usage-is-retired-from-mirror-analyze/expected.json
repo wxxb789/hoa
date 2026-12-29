@@ -1,0 +1,108 @@
+[
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "usage: hoa [-h] [--version]\n           {decide,deps,harness,history,mirror,mine,hillclimb,personal,reflex,spec} ...\nhoa: error: unrecognized arguments: --cursor-root {root}/cohort/cursor\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "ae2914a99e25f899",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1658,
+   "sha256": "cf3bd7cd6b1e67bd"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "672a51d28e5f6e63",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1953,
+   "sha256": "5a1801a4fc06fc43"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "e99565886fcec1dc",
+  "stderr": "",
+  "stdout": {
+   "cohort": {
+    "data_origin": "synthetic",
+    "name": "only-cursor"
+   },
+   "data_origin": "synthetic",
+   "distributions": {
+    "task_cost_usd": {
+     "excluded_unknown": 0,
+     "n": 0,
+     "uncertainty_warning": "n=0: no samples"
+    },
+    "task_latency_ms": {
+     "excluded_unknown": 0,
+     "n": 0,
+     "uncertainty_warning": "n=0: no samples"
+    },
+    "task_total_tokens": {
+     "excluded_unknown": 0,
+     "n": 0,
+     "uncertainty_warning": "n=0: no samples"
+    }
+   },
+   "outcomes": {
+    "cost_per_accepted_result": {
+     "provenance": "unknown",
+     "reason": "no outcome records",
+     "status": "no_outcomes"
+    },
+    "first_pass": {
+     "known": 0,
+     "passed": 0
+    },
+    "present": false,
+    "tasks_with_outcomes": 0
+   },
+   "summary": {
+    "cost": {
+     "complete": false,
+     "estimated": {
+      "records": 0
+     },
+     "priced": {
+      "records": 0
+     },
+     "provenance": "unknown",
+     "records": 0,
+     "unknown": {
+      "records": 0
+     }
+    },
+    "latency_ms": {
+     "records_with_latency": 0
+    },
+    "sessions": 0,
+    "tasks": 0,
+    "turns_total": 0,
+    "turns_with_token_breakdown": 0,
+    "turns_with_usage": 0
+   },
+   "warnings": [
+    {
+     "code": "unsupported_source",
+     "path": "{root}/only-cursor/cursor",
+     "reason": "{root}/only-cursor/cursor was not analyzed: cursor usage logs have no supported on-disk format",
+     "source": "cursor"
+    },
+    {
+     "code": "synthetic_data",
+     "reason": "synthetic labeled scenario data; not personal measured evidence"
+    }
+   ]
+  }
+ }
+]

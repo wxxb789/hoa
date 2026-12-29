@@ -1,0 +1,64 @@
+[
+ {
+  "files": {
+   "{root}/enriched.jsonl": [
+    {
+     "branch": "feat/enrich",
+     "commit": "abcdef1234567890abcdef1234567890abcdef12",
+     "external_outcomes": [
+      {
+       "is_negative": true,
+       "outcome": "worker_rejected",
+       "summary": "Coordinator rejected delivery due to missing edge-case test."
+      }
+     ],
+     "has_pivot": true,
+     "id": "sA@L1-12",
+     "l_end": 12,
+     "l_start": 1,
+     "metadata": {
+      "task_id": "task_123"
+     },
+     "pivot_kinds": [
+      "external_outcome"
+     ],
+     "pr": "#108",
+     "project": "demo-repo",
+     "session_id": "sA",
+     "text": {
+      "chars": 173,
+      "head": "SPAN sA@L1-12\nworker finished\n[EXTERNAL_OUTCOME]\noutcome=worker_rejected | polar",
+      "sha256": "09c96978d4e9bd12"
+     }
+    },
+    {
+     "branch": "feat/other",
+     "commit": "abcdef1234567890abcdef1234567890abcdef12",
+     "has_pivot": false,
+     "id": "sB@L1-12",
+     "l_end": 12,
+     "l_start": 1,
+     "metadata": {
+      "task_id": "task_999"
+     },
+     "pr": "108",
+     "project": "demo-repo",
+     "session_id": "sB",
+     "text": "SPAN sB@L1-12\nother branch"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "80b84423a392573a",
+  "stderr": "",
+  "stdout": {
+   "outcomes_loaded": 2,
+   "outcomes_matched": 1,
+   "outcomes_unmatched": 1,
+   "pivots_promoted": 1,
+   "sessions_enriched": 1,
+   "spans_in": 2,
+   "spans_out": 2
+  }
+ }
+]

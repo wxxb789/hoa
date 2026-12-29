@@ -115,7 +115,7 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     "evals/ablation_eval.py",
     "evals/challenge_eval.py",
     "tests/hoa_cli/test_cli_dispatch_and_json.py",
-    "tests/hoa_cli/test_history_agy.py",
+    "tests/history",
     "tests/hoa_cli/test_learn_reflex_interop.py",
 )
 GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (

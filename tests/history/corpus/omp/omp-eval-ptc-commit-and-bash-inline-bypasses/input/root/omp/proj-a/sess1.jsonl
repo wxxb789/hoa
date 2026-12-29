@@ -1,0 +1,34 @@
+{"type": "session", "version": 3, "id": "omp-eval-1"}
+{"type": "message", "message": {"role": "user", "content": "Inspect and patch files"}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c1", "name": "eval", "arguments": {"language": "py", "code": "print(1 + 2)"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "3"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c1b", "name": "eval", "arguments": {"language": "py", "code": "with open('x.txt') as f:\n    print(f.read(), 'read(x) tool.grep commit.draft')"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c1b", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "contents"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c1c", "name": "eval", "arguments": {"language": "js", "code": "const s = 'read(x) tool.grep'; // sh('ls')\nconsole.log(stream.read());"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c1c", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c2", "name": "eval", "arguments": {"language": "py", "code": "res = await tool.grep({'pattern': 'foo'})"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c2", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "matches"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c3", "name": "eval", "arguments": {"language": "py", "code": "out = judge_batch(items)\nd = await commit.draft()\nawait d.commit('feat: test')"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c3", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "committed"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c4", "name": "eval", "arguments": {"language": "js", "code": "const txt = await read('a.txt'); await workpool(jobs);"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c4", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "done"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c4b", "name": "eval", "arguments": {"language": "js", "code": "const out = await sh`git status`;"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c4b", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "clean"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c5", "name": "bash", "arguments": {"command": "python -c \"import json; print(json.dumps({'a': 1}))\""}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c5", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "{\"a\": 1}"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c6", "name": "bash", "arguments": {"command": "python3 - <<'PY'\nprint('hi')\nPY"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c6", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "hi"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c7", "name": "bash", "arguments": {"command": "bun -e 'console.log(1)'"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c7", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "1"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c8", "name": "bash", "arguments": {"command": "cd src && node -e \"console.log('ok')\""}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c8", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c8b", "name": "bash", "arguments": {"command": ".venv\\Scripts\\python.exe -c 'print(2)'"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c8b", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "2"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c9", "name": "bash", "arguments": {"command": "python -m pytest -q && python scripts/check.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c9", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "10 passed"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c9b", "name": "bash", "arguments": {"command": "# use python -c for this task\nrg 'use python -c' README.md && git status"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c9b", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "clean"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c9c", "name": "bash", "arguments": {"command": "cat <<'EOF'\npython -c 'print(1)'\nnode -e 'console.log(2)'\nEOF"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c9c", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "printed"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c10", "name": "read", "arguments": {"path": "README.md"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c10", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "# readme"}]}}

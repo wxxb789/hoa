@@ -1,0 +1,6 @@
+{
+ "about": "Session id match attaches to settlement span and preserves order.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/enriched.jsonl"], "rc": 0}
+ ]
+}

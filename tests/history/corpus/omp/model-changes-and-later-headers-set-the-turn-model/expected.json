@@ -1,0 +1,369 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Count the files.",
+     "hook_errors": 0,
+     "id": "omp:omp-switch",
+     "is_subagent": false,
+     "models": [
+      "alpha-id",
+      "beta"
+     ],
+     "path": "{root}/omp/project/switch.jsonl",
+     "project": "project",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 9,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 298,
+      "head": "SESSION omp:omp-switch | runtime=omp | project=project | raw_lines=9 | user_turn",
+      "sha256": "62b4044881989d26"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 3
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:omp-switch@L2-9",
+     "is_subagent": false,
+     "l_end": 9,
+     "l_start": 2,
+     "models": [
+      "alpha-id",
+      "beta"
+     ],
+     "path": "{root}/omp/project/switch.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "project",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:omp-switch",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:omp-switch@L2-9\n[L2 USER] Count the files.\n[L3 ASST] Counting.\n[L5 USER] Again, faster.\n[L6 ASST] Done.\n[L8 USER] One more.\n[L9 ASST] Sure."
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "8d42d31f402719e8",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "728807b612e10981",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1672,
+   "sha256": "96ba971413da0906"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "0be39c12cc17a566",
+  "stderr": "",
+  "stdout": {
+   "data_origin": "synthetic",
+   "proof": {
+    "context_tax": {
+     "catalog": {
+      "eligible_sessions": 2,
+      "paired_sessions": 0
+     },
+     "injected": {
+      "eligible_sessions": 2,
+      "paired_sessions": 0
+     }
+    },
+    "pareto": {
+     "objectives": {
+      "quality": "maximize",
+      "spend_usd": "minimize",
+      "tokens": "minimize"
+     }
+    },
+    "recurrence": {
+     "unit": "session"
+    },
+    "review_rounds": {
+     "1": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "2": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "3+": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "unknown": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     }
+    },
+    "rework": {
+     "first_pass_accepted": {
+      "sessions": 0,
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "first_pass_reference": {
+      "total_tokens": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "not_first_pass_accepted": {
+      "sessions": 0,
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "unknown_first_pass": {
+      "sessions": 2,
+      "tokens": {
+       "eligible": 2,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 2,
+       "observed": 0
+      }
+     }
+    },
+    "session_observations": [
+     {
+      "complete": false,
+      "evidence_refs": [
+       {
+        "ref": "{root}/omp/project/switch.jsonl",
+        "source": "omp/pi",
+        "summary": "Usage for omp:omp-switch"
+       }
+      ],
+      "session_id": "omp:omp-switch"
+     },
+     {
+      "complete": false,
+      "evidence_refs": [
+       {
+        "ref": "{root}/omp/project/switch.jsonl",
+        "source": "omp/pi",
+        "summary": "Usage for omp:omp-switch-2"
+       }
+      ],
+      "metrics": {
+       "input_tokens": 10,
+       "output_tokens": 2,
+       "total_tokens": 12,
+       "turns": 1
+      },
+      "session_id": "omp:omp-switch-2"
+     }
+    ],
+    "spend": {
+     "eligible": 2,
+     "observed": 0,
+     "rate_table": {
+      "effective_date": "2026-12-21",
+      "path": "{package}/data/mirror_rates.json",
+      "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
+      "unit": "per_million_tokens"
+     },
+     "unit": "USD"
+    },
+    "time": {
+     "autonomous_seconds": {
+      "eligible": 2,
+      "observed": 0
+     },
+     "human_seconds": {
+      "eligible": 2,
+      "observed": 0
+     },
+     "wall_seconds": {
+      "eligible": 2,
+      "observed": 0
+     }
+    }
+   },
+   "sources": [
+    {
+     "data_origin": "synthetic",
+     "path": "{root}/omp/project/switch.jsonl",
+     "records": 3,
+     "source": "omp/pi",
+     "status": "read"
+    }
+   ],
+   "triage": {
+    "counts": {
+     "delegable": 0,
+     "missing-evidence": 2,
+     "needs-owner": 0,
+     "progressing": 0
+    },
+    "items": [
+     {
+      "can_proceed": false,
+      "evidence_refs": [
+       {
+        "ref": "{root}/omp/project/switch.jsonl",
+        "source": "omp/pi",
+        "summary": "Usage for omp:omp-switch"
+       }
+      ],
+      "id": "omp:omp-switch",
+      "rationale": "No recorded routing decision, owner handoff, or dispatched next action.",
+      "state": "missing-evidence"
+     },
+     {
+      "can_proceed": false,
+      "evidence_refs": [
+       {
+        "ref": "{root}/omp/project/switch.jsonl",
+        "source": "omp/pi",
+        "summary": "Usage for omp:omp-switch-2"
+       }
+      ],
+      "id": "omp:omp-switch-2",
+      "rationale": "No recorded routing decision, owner handoff, or dispatched next action.",
+      "state": "missing-evidence"
+     }
+    ]
+   }
+  }
+ }
+]

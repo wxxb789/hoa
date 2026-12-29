@@ -1,0 +1,2 @@
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "c2", "name": "eval", "arguments": {"language": "py", "code": "await tool.read({'path': 'a.py'})"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c2", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "ok"}]}}

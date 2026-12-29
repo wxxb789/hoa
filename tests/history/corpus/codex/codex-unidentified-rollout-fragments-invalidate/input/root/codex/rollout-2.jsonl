@@ -1,0 +1,2 @@
+{"type": "session_meta", "payload": {"id": "shared-thread"}}
+{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 200, "output_tokens": 20}}}}

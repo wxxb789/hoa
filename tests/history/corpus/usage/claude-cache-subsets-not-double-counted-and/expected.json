@@ -1,0 +1,117 @@
+[
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "8e050eeb5bee6f7c",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1517,
+   "sha256": "9d269e1c1328dbf3"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "606c7fb113415c86",
+  "stderr": "",
+  "stdout": {
+   "cohort": {
+    "data_origin": "synthetic",
+    "name": "capture"
+   },
+   "data_origin": "synthetic",
+   "distributions": {
+    "task_cost_usd": {
+     "excluded_unknown": 0,
+     "n": 0,
+     "uncertainty_warning": "n=0: no samples"
+    },
+    "task_latency_ms": {
+     "excluded_unknown": 0,
+     "n": 0,
+     "uncertainty_warning": "n=0: no samples"
+    },
+    "task_total_tokens": {
+     "excluded_unknown": 0,
+     "n": 0,
+     "uncertainty_warning": "n=0: no samples"
+    }
+   },
+   "outcomes": {
+    "cost_per_accepted_result": {
+     "provenance": "unknown",
+     "reason": "no outcome records",
+     "status": "no_outcomes"
+    },
+    "first_pass": {
+     "known": 0,
+     "passed": 0
+    },
+    "present": false,
+    "tasks_with_outcomes": 0
+   },
+   "sources": [
+    {
+     "errors": [
+      "r1.jsonl: unsupported: claude stream-json stdout capture is not a session log"
+     ],
+     "files": 1,
+     "root": "claude",
+     "session_facts": {
+      "tool_calls": 0,
+      "tool_errors": 0,
+      "user_turns": 0
+     },
+     "sessions": 1,
+     "sessions_with_usage": 0,
+     "skipped_lines": 0,
+     "snapshot_modes": {
+      "cumulative_deduped": 0,
+      "delta": 0
+     },
+     "source": "claude",
+     "status": "ok",
+     "turns_total": 0,
+     "turns_with_usage": 0,
+     "unsupported": [
+      "unsupported: claude stream-json stdout capture is not a session log"
+     ]
+    }
+   ],
+   "summary": {
+    "cost": {
+     "complete": false,
+     "estimated": {
+      "records": 0
+     },
+     "priced": {
+      "records": 0
+     },
+     "provenance": "unknown",
+     "records": 0,
+     "unknown": {
+      "records": 0
+     }
+    },
+    "latency_ms": {
+     "records_with_latency": 0
+    },
+    "sessions": 0,
+    "tasks": 0,
+    "turns_total": 0,
+    "turns_with_token_breakdown": 0,
+    "turns_with_usage": 0
+   },
+   "warnings": [
+    {
+     "code": "incomplete_source",
+     "reason": "claude source 'claude' could not be read completely"
+    },
+    {
+     "code": "synthetic_data",
+     "reason": "synthetic labeled scenario data; not personal measured evidence"
+    }
+   ]
+  }
+ }
+]

@@ -1,0 +1,11 @@
+{
+ "about": "Mining usage and profile agree on omp and pi sessions[omp].",
+ "shared": ["omp-pi-session"],
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp-pi-session/omp", "--out-dir", "{root}"], "rc": 0},
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--omp-root", "{root}/omp-pi-session/omp", "--format", "json"], "delete": ["{root}/extract-manifest.json", "{root}/skeletons.jsonl", "{root}/spans.jsonl"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/omp-pi-session/omp/project/main.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/omp-pi-session/omp/project/fork.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/omp-pi-session/omp/project/main/worker.jsonl", "--json"], "rc": 0}
+ ]
+}

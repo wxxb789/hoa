@@ -1,0 +1,100 @@
+[
+ {
+  "files": {
+   "{root}/extract/extract-manifest.json": "=stdout",
+   "{root}/extract/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Run the tests and list the files.",
+     "hook_errors": 0,
+     "id": "agy:example-conversation-0001",
+     "is_subagent": false,
+     "models": [
+      "example-model"
+     ],
+     "path": "{root}/agy-session/brain/example-conversation-0001/.system_generated/logs/transcript_full.jsonl",
+     "project": "agy-session",
+     "raw_lines": 10,
+     "runtime": "agy",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 541,
+      "head": "SESSION agy:example-conversation-0001 | runtime=agy | project=agy-session | raw_",
+      "sha256": "034232ea9d57a28b"
+     },
+     "tool_calls": 4,
+     "tool_errors": 2,
+     "unsupported": [
+      "unsupported: antigravity lacks subagent link"
+     ],
+     "user_turns": 2
+    }
+   ],
+   "{root}/extract/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:example-conversation-0001@L1-10",
+     "is_subagent": false,
+     "l_end": 10,
+     "l_start": 1,
+     "models": [
+      "example-model"
+     ],
+     "path": "{root}/agy-session/brain/example-conversation-0001/.system_generated/logs/transcript_full.jsonl",
+     "project": "agy-session",
+     "runtime": "agy",
+     "session_id": "agy:example-conversation-0001",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 390,
+      "head": "SPAN agy:example-conversation-0001@L1-10\n[L1 USER] Run the tests and list the fi",
+      "sha256": "d89f97c534d09f4b"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "ae6203d8a366b5d3",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 1,
+      "jsonl_backed": 1,
+      "root": "{root}/agy-session",
+      "skipped_conversations": 0,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "eebbc363a1bdc919",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1491,
+   "sha256": "e73031a05d1a67e2"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "6fdbd015aea361ce",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1924,
+   "sha256": "823260b19bb3f2ce"
+  }
+ }
+]

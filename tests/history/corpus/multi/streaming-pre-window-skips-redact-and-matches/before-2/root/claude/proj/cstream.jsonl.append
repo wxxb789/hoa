@@ -1,0 +1,6 @@
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "r21", "name": "read", "input": {"path": "src/c21.py"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r21", "is_error": false, "content": "IN_WIN_CLAUDE_21"}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "r22", "name": "read", "input": {"path": "src/c22.py"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r22", "is_error": false, "content": "IN_WIN_CLAUDE_22"}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "r23", "name": "read", "input": {"path": "src/c23.py"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r23", "is_error": false, "content": "IN_WIN_CLAUDE_23"}]}}

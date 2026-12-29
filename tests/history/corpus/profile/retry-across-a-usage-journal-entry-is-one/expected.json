@@ -1,0 +1,232 @@
+[
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "e2cfb34b09ec5075",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1510,
+   "sha256": "4ace5912188e189b"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "5012cfb0e5a1847d",
+  "stderr": "",
+  "stdout": {
+   "data_origin": "synthetic",
+   "proof": {
+    "context_tax": {
+     "catalog": {
+      "eligible_sessions": 0,
+      "paired_sessions": 0
+     },
+     "injected": {
+      "eligible_sessions": 0,
+      "paired_sessions": 0
+     }
+    },
+    "pareto": {
+     "objectives": {
+      "quality": "maximize",
+      "spend_usd": "minimize",
+      "tokens": "minimize"
+     }
+    },
+    "recurrence": {
+     "unit": "session"
+    },
+    "review_rounds": {
+     "1": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "2": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "3+": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "unknown": {
+      "findings_per_1000_tokens": {
+       "paired_rounds": 0
+      },
+      "findings_per_usd": {
+       "paired_rounds": 0
+      },
+      "independent_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "recorded_findings": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "rounds": 0,
+      "spend_usd": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      }
+     }
+    },
+    "rework": {
+     "first_pass_accepted": {
+      "sessions": 0,
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "first_pass_reference": {
+      "total_tokens": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "not_first_pass_accepted": {
+      "sessions": 0,
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 0,
+       "observed": 0
+      }
+     },
+     "unknown_first_pass": {
+      "sessions": 0,
+      "tokens": {
+       "eligible": 0,
+       "observed": 0
+      },
+      "turns": {
+       "eligible": 0,
+       "observed": 0
+      }
+     }
+    },
+    "spend": {
+     "eligible": 0,
+     "observed": 0,
+     "rate_table": {
+      "effective_date": "2026-12-21",
+      "path": "{package}/data/mirror_rates.json",
+      "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
+      "unit": "per_million_tokens"
+     },
+     "unit": "USD"
+    },
+    "time": {
+     "autonomous_seconds": {
+      "eligible": 0,
+      "observed": 0
+     },
+     "human_seconds": {
+      "eligible": 0,
+      "observed": 0
+     },
+     "wall_seconds": {
+      "eligible": 0,
+      "observed": 0
+     }
+    }
+   },
+   "sources": [
+    {
+     "data_origin": "synthetic",
+     "path": "{root}/omp/project/fork.jsonl",
+     "records": 0,
+     "source": "omp/pi",
+     "status": "read"
+    }
+   ],
+   "triage": {
+    "counts": {
+     "delegable": 0,
+     "missing-evidence": 0,
+     "needs-owner": 0,
+     "progressing": 0
+    }
+   }
+  }
+ }
+]

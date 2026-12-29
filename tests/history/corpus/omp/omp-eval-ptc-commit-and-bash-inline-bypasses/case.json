@@ -1,0 +1,6 @@
+{
+ "about": "Omp eval ptc commit and bash inline bypasses.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--omp-eval-telemetry", "--out-dir", "{root}/out"], "rc": 0}
+ ]
+}

@@ -1,0 +1,3 @@
+{"join_key": {"session_id": "s_clean"}, "outcome": "clean_merged", "summary": "Squash-merged cleanly with zero review comments."}
+{"join_key": {"session_id": "s_override"}, "outcome": "review_note", "is_negative": false, "summary": "Informational style praise."}
+{"join_key": {"session_id": "s_already_pivot"}, "outcome": "review_p2", "summary": "Minor nit escalated to P2."}

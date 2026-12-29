@@ -1,0 +1,7 @@
+{
+ "about": "Agy show status only schema emits status at ordinal zero.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "agy:conv-status-only@L0-0"], "rc": 0}
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "about": "Negative external outcome survives l0 filter spans even under strict.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/spans-enriched.jsonl"], "rc": 0}
+ ]
+}

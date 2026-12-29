@@ -1,0 +1,3 @@
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Implement this feature:"}, {"type": "text", "text": "Requirements: preserve deterministic output and run tests."}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Working on it."}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Initial draft done."}]}}

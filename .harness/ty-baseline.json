@@ -4129,74 +4129,6 @@
         "lineCount": 1
       }
     ],
-    "tests/hoa_cli/test_history.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 49,
-        "endColumn": 85,
-        "lineCount": 1
-      }
-    ],
-    "tests/hoa_cli/test_history_agy.py": [
-      {
-        "rule": "invalid-parameter-default",
-        "startColumn": 4,
-        "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-parameter-default",
-        "startColumn": 4,
-        "endColumn": 39,
-        "lineCount": 1
-      }
-    ],
-    "tests/hoa_cli/test_history_agy_boundaries.py": [
-      {
-        "rule": "invalid-parameter-default",
-        "startColumn": 4,
-        "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 45,
-        "endColumn": 53,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-iterable",
-        "startColumn": 28,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-iterable",
-        "startColumn": 28,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 45,
-        "endColumn": 53,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-iterable",
-        "startColumn": 28,
-        "endColumn": 34,
-        "lineCount": 1
-      }
-    ],
-    "tests/hoa_cli/test_history_round3_regressions.py": [
-      {
-        "rule": "invalid-parameter-default",
-        "startColumn": 4,
-        "endColumn": 60,
-        "lineCount": 1
-      }
-    ],
     "tests/hoa_cli/test_hoa_cli.py": [
       {
         "rule": "incompatible-method-override",
@@ -4308,14 +4240,6 @@
         "rule": "missing-attribute",
         "startColumn": 11,
         "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
-    "tests/hoa_cli/test_redact.py": [
-      {
-        "rule": "incompatible-method-override",
-        "startColumn": 20,
-        "endColumn": 87,
         "lineCount": 1
       }
     ],

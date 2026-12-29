@@ -1,0 +1,8 @@
+{
+ "about": "Since filters by activity and show prints raw evidence.",
+ "steps": [
+  {"argv": ["history", "extract", "--out-dir", "{root}/out", "--claude-root", "{root}/claude", "--codex-root", "{root}/codex", "--since", "2025-01-01T00:00:00+00:00"], "mtime_ns": {"{root}/claude/C--repos-demo/new.jsonl": 1800000000000000000, "{root}/claude/C--repos-demo/old.jsonl": 1700000000000000000}, "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "--max-line-chars", "80", "claude:new@L1-3", "codex:fresh@L0-2"], "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "nope@L1-2"], "rc": 1}
+ ]
+}

@@ -1,0 +1,6 @@
+{"type": "session", "version": 3, "id": "pi1"}
+{"type": "message", "message": {"role": "user", "content": "Run script"}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "p1", "name": "bash", "arguments": {"command": "python -c 'print(1)'"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "p1", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "1"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "p2", "name": "eval", "arguments": {"language": "py", "code": "read('a.txt')"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "p2", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "ok"}]}}

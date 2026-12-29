@@ -1,0 +1,4 @@
+{"type": "session", "id": "abc", "cwd": "/work/demo"}
+{"type": "model_change", "model": "acme/deep-model"}
+{"type": "message", "message": {"role": "user", "content": "Review it"}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "deep-model", "stopReason": "stop", "content": [{"type": "text", "text": "Reviewed"}]}}

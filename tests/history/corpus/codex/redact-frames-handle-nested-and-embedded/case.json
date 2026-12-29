@@ -1,0 +1,6 @@
+{
+ "about": "Redact frames handle nested and embedded closing tags.",
+ "steps": [
+  {"argv": ["history", "extract", "--out-dir", "{root}/out", "--codex-root", "{root}"], "rc": 0}
+ ]
+}

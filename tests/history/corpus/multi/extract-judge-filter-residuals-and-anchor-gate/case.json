@@ -1,0 +1,6 @@
+{
+ "about": "Extract judge filter residuals and anchor gate across claude and omp.",
+ "steps": [
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude_projects", "--omp-root", "{root}/omp_sessions", "--allow-regex", "(?i)repos-", "--deny-regex", "(?i)private", "--out-dir", "{root}/out"], "rc": 0}
+ ]
+}

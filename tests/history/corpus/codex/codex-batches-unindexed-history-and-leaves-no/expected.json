@@ -1,0 +1,107 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": {
+    "first": {
+     "hook_errors": 0,
+     "id": "codex:thread-000",
+     "is_subagent": false,
+     "path": "{root}/store/thread_history_1.sqlite#thread=thread-000",
+     "project": "repo",
+     "raw_lines": 1,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 181,
+      "head": "SESSION codex:thread-000 | runtime=codex | project=repo | raw_lines=1 | user_tur",
+      "sha256": "c124196d9628c59d"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 0
+    },
+    "last": {
+     "hook_errors": 0,
+     "id": "codex:thread-501",
+     "is_subagent": false,
+     "path": "{root}/store/thread_history_1.sqlite#thread=thread-501",
+     "project": "repo",
+     "raw_lines": 1,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 181,
+      "head": "SESSION codex:thread-501 | runtime=codex | project=repo | raw_lines=1 | user_tur",
+      "sha256": "32dfd6b36f2c87dc"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 0
+    },
+    "rows": 502,
+    "sha256": "6ef6b4d10b7ed1eb"
+   },
+   "{root}/out/spans.jsonl": {
+    "first": {
+     "has_pivot": true,
+     "id": "codex:thread-000@L7-7",
+     "is_subagent": false,
+     "l_end": 7,
+     "l_start": 7,
+     "path": "{root}/store/thread_history_1.sqlite#thread=thread-000",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repo",
+     "runtime": "codex",
+     "session_id": "codex:thread-000",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:thread-000@L7-7\n[L7 ASST] thread-000"
+    },
+    "last": {
+     "has_pivot": true,
+     "id": "codex:thread-501@L7-7",
+     "is_subagent": false,
+     "l_end": 7,
+     "l_start": 7,
+     "path": "{root}/store/thread_history_1.sqlite#thread=thread-501",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repo",
+     "runtime": "codex",
+     "session_id": "codex:thread-501",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:thread-501@L7-7\n[L7 ASST] thread-501"
+    },
+    "rows": 502,
+    "sha256": "66ee38ab8d3ffa10"
+   }
+  },
+  "rc": 0,
+  "sha256": "e17d8dc003f1a7b1",
+  "stderr": "codex: {root}/store/state_5.sqlite: using immutable read-only view; recent WAL changes may be unavailable\ncodex: {root}/store/thread_history_1.sqlite: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "codex": [
+     {
+      "immutable_fallback": true,
+      "included_threads": 502,
+      "jsonl_backed": 0,
+      "root": "{root}/store",
+      "skipped_threads": 1,
+      "sqlite_backed": 502,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 502,
+   "skeleton_count": 502,
+   "span_count": 502
+  }
+ }
+]

@@ -1,0 +1,1 @@
+{"schema_version": "hoa.mirror.rates.v1", "source": "fixture", "effective_date": "2026-12-01", "currency": "USD", "unit": "per_million_tokens", "models": {"acme/example-model": {"input": 1.0, "output": 1.0}}}

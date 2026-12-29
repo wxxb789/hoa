@@ -1,0 +1,7 @@
+{
+ "about": "Nested codex roots keep same named logs as distinct threads.",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--codex-root", "{root}/codex/project", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

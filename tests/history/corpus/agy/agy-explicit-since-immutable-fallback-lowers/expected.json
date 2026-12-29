@@ -1,0 +1,117 @@
+[
+ {
+  "files": {
+   "{root}/cursor.json": {
+    "last_run_at": "2026-12-01T00:00:00+00:00",
+    "version": 3
+   },
+   "{root}/out1/extract-manifest.json": "=stdout",
+   "{root}/out1/skeletons.jsonl": [],
+   "{root}/out1/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "80a0b76435231ac8",
+  "stderr": "agy: {root}/agy-sessions/backfill-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "immutable_fallback": true,
+      "included_conversations": 0,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ]
+   },
+   "cursor_last_run_at": "2026-12-01T00:00:00+00:00",
+   "cursor_version": 3,
+   "cursor_watermark_held": true,
+   "cursor_written": "2026-12-01T00:00:00+00:00",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": "2026-12-01T00:00:00+00:00",
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ },
+ {
+  "files": {
+   "{root}/cursor.json": {
+    "last_run_at": "<now>",
+    "version": 3
+   },
+   "{root}/out2/extract-manifest.json": "=stdout",
+   "{root}/out2/skeletons.jsonl": [
+    {
+     "brief_excerpt": "BACKFILL_WAL_PROMPT",
+     "hook_errors": 0,
+     "id": "agy:conv-wal-between",
+     "is_subagent": false,
+     "path": "{root}/agy-sessions/backfill-wal-store/conversation_summaries.db#conversation=conv-wal-between",
+     "project": "repos-backfill-app",
+     "raw_lines": 2,
+     "runtime": "agy",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 235,
+      "head": "SESSION agy:conv-wal-between | runtime=agy | project=repos-backfill-app | raw_li",
+      "sha256": "ec4610ac2f021e9e"
+     },
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out2/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-wal-between@L1-1",
+     "is_subagent": false,
+     "l_end": 1,
+     "l_start": 1,
+     "path": "{root}/agy-sessions/backfill-wal-store/conversation_summaries.db#conversation=conv-wal-between",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repos-backfill-app",
+     "runtime": "agy",
+     "session_id": "agy:conv-wal-between",
+     "stop_anomalies": 0,
+     "text": "SPAN agy:conv-wal-between@L1-1\n[L1 USER] BACKFILL_WAL_PROMPT\n[L1 ASST] BACKFILL_WAL_REPLY"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "c8557022e3f8093c",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 1,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 1,
+      "status": "available",
+      "stores": 1
+     }
+    ]
+   },
+   "cursor_last_run_at": "2026-12-01T00:00:00+00:00",
+   "cursor_version": 3,
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ }
+]

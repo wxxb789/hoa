@@ -1,0 +1,48 @@
+[
+ {
+  "files": {
+   "bytes": 195,
+   "sha256": "0f287ae4dc197609"
+  },
+  "rc": 0,
+  "sha256": "fe18d617ff5211c2",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/pi",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 4,
+   "skeleton_count": 4,
+   "span_count": 4
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "aa167a42e27e607a",
+  "stderr": "",
+  "stdout": {
+   "chars": 217,
+   "head": "== pi:pi1@L3-6 | {root}/pi/--C--repos-demo--/pi1.jsonl | L3-6\nL3\t[USER] Fix the ",
+   "sha256": "3b97e369b53991fb"
+  }
+ }
+]

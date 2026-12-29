@@ -1,0 +1,7 @@
+{
+ "about": "Retry across a usage journal entry is one signal and a fork does not repeat it.",
+ "steps": [
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/omp/project/main.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/omp/project/fork.jsonl", "--json"], "rc": 0}
+ ]
+}

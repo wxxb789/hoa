@@ -1,0 +1,6 @@
+{
+ "about": "Upstream step status: ERROR is a failure; INTERRUPTED and CANCELED abort the turn; FAILED is not an upstream status.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy", "--out-dir", "{root}/out"], "rc": 0}
+ ]
+}

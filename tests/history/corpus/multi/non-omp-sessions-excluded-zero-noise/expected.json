@@ -1,0 +1,116 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Check output",
+     "hook_errors": 0,
+     "id": "claude:cl1",
+     "is_subagent": false,
+     "path": "{root}/claude/proj-claude/cl1.jsonl",
+     "project": "proj-claude",
+     "raw_lines": 3,
+     "runtime": "claude-code",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 234,
+      "head": "SESSION claude:cl1 | runtime=claude-code | project=proj-claude | raw_lines=3 | u",
+      "sha256": "7950a169748b1c82"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Run script",
+     "hook_errors": 0,
+     "id": "pi:pi1",
+     "is_subagent": false,
+     "models": [
+      "fixture-model"
+     ],
+     "path": "{root}/pi/proj-pi/pi1.jsonl",
+     "project": "proj-pi",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 6,
+     "runtime": "pi",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 259,
+      "head": "SESSION pi:pi1 | runtime=pi | project=proj-pi | raw_lines=6 | user_turns=1 | too",
+      "sha256": "f750ff3c760f065b"
+     },
+     "tool_calls": 2,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "claude:cl1@L1-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 1,
+     "path": "{root}/claude/proj-claude/cl1.jsonl",
+     "project": "proj-claude",
+     "runtime": "claude-code",
+     "session_id": "claude:cl1",
+     "stop_anomalies": 0,
+     "text": "SPAN claude:cl1@L1-3\n[L1 USER] Check output\n[L2 TOOL_OK Bash(node -e 'console.log(1)')]"
+    },
+    {
+     "has_pivot": true,
+     "id": "pi:pi1@L2-6",
+     "is_subagent": false,
+     "l_end": 6,
+     "l_start": 2,
+     "models": [
+      "fixture-model"
+     ],
+     "path": "{root}/pi/proj-pi/pi1.jsonl",
+     "project": "proj-pi",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "pi",
+     "session_id": "pi:pi1",
+     "stop_anomalies": 0,
+     "text": "SPAN pi:pi1@L2-6\n[L2 USER] Run script\n[L3 TOOL_OK bash(python -c 'print(1)')]\n[L5 TOOL_OK eval(language,code)]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "14de4213b7afa6dd",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "claude": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/claude",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/pi",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ }
+]

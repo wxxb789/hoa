@@ -1,0 +1,8 @@
+{
+ "about": "Missing usage stays null and reports partial coverage.",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/missing", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0},
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/partial", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

@@ -1,0 +1,8 @@
+ts	repo	goal	stage	base_sha	head_sha	pr	gates	rounds_simplify	rounds_review	findings	next_action	note
+2026-12-21T01:00:00+00:00	acme-demo	0002	implement	aaa	bbb	-	-	0	0	0	verify	run=run-impl
+2026-12-21T01:05:00+00:00	acme-demo	0002	implement	aaa	bbb	-	-	0	0	0	verify	exit=0 dur=2.5 head=bbb
+2026-12-21T01:10:00+00:00	acme-demo	0002	verify	bbb	ccc	-	-	0	0	0	review	run=run-verify
+2026-12-21T01:15:00+00:00	acme-demo	0002	review	ccc	ddd	-	-	0	1	2	fix	run=run-review
+2026-12-21T01:20:00+00:00	acme-demo	0002	implement	ddd	eee	-	-	0	1	1	review	run=run-retry
+2026-12-21T01:25:00+00:00	acme-demo	0002	fix	eee	fff	-	-	1	1	0	review	run=run-fix
+2026-12-21T01:30:00+00:00	acme-demo	0002	review	fff	ggg	-	-	1	2	0	gates	run=run-missing

@@ -1,0 +1,11 @@
+{
+ "about": "Mining usage and profile agree on a codex home.",
+ "shared": ["codex-session"],
+ "steps": [
+  {"argv": ["history", "extract", "--codex-root", "{root}/codex-session", "--include-codex-subagents", "--out-dir", "{root}"], "rc": 0},
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex-session", "--format", "json"], "delete": ["{root}/extract-manifest.json", "{root}/skeletons.jsonl", "{root}/spans.jsonl"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/codex-session/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/codex-session/sessions/2026/12/01/rollout-2026-12-01T10-05-00-thread-child.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/codex-session/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst", "--json"], "rc": 0}
+ ]
+}

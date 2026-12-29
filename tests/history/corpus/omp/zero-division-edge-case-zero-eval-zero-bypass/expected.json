@@ -1,0 +1,135 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Read file",
+     "hook_errors": 0,
+     "id": "omp:z1",
+     "is_subagent": false,
+     "models": [
+      "fixture-model"
+     ],
+     "omp_eval_telemetry": {
+      "bash_inline_bypass_calls": 0,
+      "eval_calls": 0,
+      "eval_commit_calls": 0,
+      "eval_ptc_calls": 0,
+      "ptc_adoption": 0.0,
+      "total_tool_calls": 2
+     },
+     "path": "{root}/omp/proj-zero/s1.jsonl",
+     "project": "proj-zero",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 6,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 244,
+      "head": "SESSION omp:z1 | runtime=omp | project=proj-zero | raw_lines=6 | user_turns=1 | ",
+      "sha256": "2c53b6e87f0b61e1"
+     },
+     "tool_calls": 2,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Explain design",
+     "hook_errors": 0,
+     "id": "omp:z2",
+     "is_subagent": false,
+     "omp_eval_telemetry": {
+      "bash_inline_bypass_calls": 0,
+      "eval_calls": 0,
+      "eval_commit_calls": 0,
+      "eval_ptc_calls": 0,
+      "total_tool_calls": 0
+     },
+     "path": "{root}/omp/proj-zero/s2.jsonl",
+     "project": "proj-zero",
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 208,
+      "head": "SESSION omp:z2 | runtime=omp | project=proj-zero | raw_lines=3 | user_turns=1 | ",
+      "sha256": "a14d9faa9e901bb3"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:z1@L2-6",
+     "is_subagent": false,
+     "l_end": 6,
+     "l_start": 2,
+     "models": [
+      "fixture-model"
+     ],
+     "path": "{root}/omp/proj-zero/s1.jsonl",
+     "project": "proj-zero",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:z1",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:z1@L2-6\n[L2 USER] Read file\n[L3 TOOL_OK read(foo.py)]\n[L5 TOOL_OK bash(git status)]"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:z2@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "path": "{root}/omp/proj-zero/s2.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj-zero",
+     "runtime": "omp",
+     "session_id": "omp:z2",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:z2@L2-3\n[L2 USER] Explain design\n[L3 ASST] Here is the design."
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "78388bd2d0fe8b08",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "omp_eval_telemetry": {
+    "bash_inline_bypass_calls": 0,
+    "eval_calls": 0,
+    "eval_commit_calls": 0,
+    "eval_ptc_calls": 0,
+    "omp_sessions": 2,
+    "ptc_adoption": 0.0,
+    "total_tool_calls": 2
+   },
+   "pivot_span_count": 2,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ }
+]

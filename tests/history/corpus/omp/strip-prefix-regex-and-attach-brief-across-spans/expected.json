@@ -1,0 +1,283 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": {
+      "chars": 317,
+      "head": "# Goal\nRefactor parser without breaking token <REDACTED_GH_TOKEN>.\nDetail line e",
+      "sha256": "62dbf174570a2672"
+     },
+     "hook_errors": 0,
+     "id": "omp:brief1",
+     "is_subagent": false,
+     "path": "{root}/omp/proj/brief1.jsonl",
+     "project": "proj",
+     "raw_lines": 17,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 8212,
+      "head": "SESSION omp:brief1 | runtime=omp | project=proj | raw_lines=17 | user_turns=1 | ",
+      "sha256": "24955b2c35fd638a"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": {
+    "first": {
+     "has_pivot": true,
+     "id": "omp:brief1@L2-6",
+     "is_subagent": false,
+     "l_end": 6,
+     "l_start": 2,
+     "path": "{root}/omp/proj/brief1.jsonl",
+     "project": "proj",
+     "runtime": "omp",
+     "session_id": "omp:brief1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 3163,
+      "head": "SPAN omp:brief1@L2-6\n[TASK_BRIEF]\n# Goal\nRefactor parser without breaking token ",
+      "sha256": "f64d6b65ec785693"
+     }
+    },
+    "last": {
+     "has_pivot": true,
+     "id": "omp:brief1@L14-17",
+     "is_subagent": false,
+     "l_end": 17,
+     "l_start": 14,
+     "path": "{root}/omp/proj/brief1.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "runtime": "omp",
+     "session_id": "omp:brief1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 2283,
+      "head": "SPAN omp:brief1@L14-17\n[TASK_BRIEF]\n# Goal\nRefactor parser without breaking toke",
+      "sha256": "f5876c7cd82f4918"
+     }
+    },
+    "rows": 5,
+    "sha256": "a4c24f41e9bc6020"
+   }
+  },
+  "rc": 0,
+  "sha256": "0a9ff62656ef481b",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "skeleton_count": 1,
+   "span_count": 5
+  }
+ },
+ {
+  "files": {
+   "{root}/out_single/extract-manifest.json": "=stdout",
+   "{root}/out_single/skeletons.jsonl": [
+    {
+     "brief_excerpt": {
+      "chars": 220,
+      "head": "HEAD_MARKER word word word word word word word word word word word word word wor",
+      "sha256": "7fe143760e5bcbdf"
+     },
+     "hook_errors": 0,
+     "id": "omp:s1",
+     "is_subagent": false,
+     "path": "{root}/omp_single/proj/s1.jsonl",
+     "project": "proj",
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 795,
+      "head": "SESSION omp:s1 | runtime=omp | project=proj | raw_lines=3 | user_turns=1 | tool_",
+      "sha256": "830959b8f04f4ecd"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out_single/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:s1@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "path": "{root}/omp_single/proj/s1.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "runtime": "omp",
+     "session_id": "omp:s1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 663,
+      "head": "SPAN omp:s1@L2-3\n[L2 USER] HEAD_MARKER word word word word word word word word w",
+      "sha256": "0bae7b4b399d3f13"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "8ee0c984298ac97e",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp_single",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/out_zero/extract-manifest.json": "=stdout",
+   "{root}/out_zero/skeletons.jsonl": [
+    {
+     "hook_errors": 0,
+     "id": "omp:brief1",
+     "is_subagent": false,
+     "path": "{root}/omp/proj/brief1.jsonl",
+     "project": "proj",
+     "raw_lines": 17,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 8300,
+      "head": "SESSION omp:brief1 | runtime=omp | project=proj | raw_lines=17 | user_turns=1 | ",
+      "sha256": "0eeaf0b52e2c095f"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out_zero/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:brief1@L2-9",
+     "is_subagent": false,
+     "l_end": 9,
+     "l_start": 2,
+     "path": "{root}/omp/proj/brief1.jsonl",
+     "project": "proj",
+     "runtime": "omp",
+     "session_id": "omp:brief1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 4337,
+      "head": "SPAN omp:brief1@L2-9\n[L2 USER] You are a dispatched worker.\n=== TASK ===\n<!-- mo",
+      "sha256": "43c946a2b6a92ef0"
+     }
+    },
+    {
+     "has_pivot": false,
+     "id": "omp:brief1@L8-16",
+     "is_subagent": false,
+     "l_end": 16,
+     "l_start": 8,
+     "path": "{root}/omp/proj/brief1.jsonl",
+     "project": "proj",
+     "runtime": "omp",
+     "session_id": "omp:brief1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 4326,
+      "head": "SPAN omp:brief1@L8-16\n[L8 ASST] Progress step 6: narrative narrative narrative n",
+      "sha256": "41f5a630c373da9b"
+     }
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:brief1@L15-17",
+     "is_subagent": false,
+     "l_end": 17,
+     "l_start": 15,
+     "path": "{root}/omp/proj/brief1.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "runtime": "omp",
+     "session_id": "omp:brief1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 1459,
+      "head": "SPAN omp:brief1@L15-17\n[L15 ASST] Progress step 13: narrative narrative narrativ",
+      "sha256": "de56c5ad45f91fd3"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "fe3d81843cc8cc3c",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "skeleton_count": 1,
+   "span_count": 3
+  }
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history extract: invalid history regex: unterminated character set at position 0\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history extract: --brief-chars must be >= 0, got -1\n",
+  "stdout": []
+ }
+]

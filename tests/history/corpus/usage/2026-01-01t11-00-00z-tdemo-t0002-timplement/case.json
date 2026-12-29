@@ -1,0 +1,7 @@
+{
+ "about": "Corrupt gdd ledger invalidates cohort and breakdown costs[2026-01-01T11:00:00Z\\tdemo\\t0002\\timplement-expected 13 columns, got 4].",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/cohort", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

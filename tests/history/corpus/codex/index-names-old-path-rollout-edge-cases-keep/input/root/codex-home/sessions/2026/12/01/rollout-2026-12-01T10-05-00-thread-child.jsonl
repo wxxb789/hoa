@@ -1,0 +1,5 @@
+{"type": "session_meta", "payload": {"id": "thread-child", "session_id": "thread-child", "cwd": "/work/demo", "model_provider": "acme", "data_origin": "synthetic", "complete": true, "source": {"subagent": {"thread_spawn": {"parent_thread_id": "thread-main", "depth": 1}}}}}
+{"type": "session_meta", "payload": {"id": "thread-main", "session_id": "thread-main", "cwd": "/work/demo", "model_provider": "acme", "data_origin": "synthetic", "complete": true, "source": "cli"}}
+{"type": "event_msg", "payload": {"type": "task_started"}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution", "id": "k1", "command": ["ls"], "exit_code": 0, "status": "completed", "aggregated_output": "app.py"}}}
+{"type": "token_usage_record", "payload": {"thread_id": "thread-child", "response_id": "r1", "model": "fixture-model", "usage": {"input_tokens": 30, "output_tokens": 6, "total_tokens": 36}, "thread_token_usage": {"input_tokens": 30, "output_tokens": 6, "total_tokens": 36}}}

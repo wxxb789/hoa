@@ -1,0 +1,9 @@
+{
+ "about": "Cross cursor read streak and claude multiblock brief.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out1"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out2"], "rc": 0},
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude", "--cursor-file", "{root}/claude-cursor.json", "--attach-brief", "--out-dir", "{root}/out_c1"], "rc": 0},
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude", "--cursor-file", "{root}/claude-cursor.json", "--attach-brief", "--out-dir", "{root}/out_c2"], "rc": 0}
+ ]
+}

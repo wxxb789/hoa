@@ -1,0 +1,6 @@
+{
+ "about": "Multi field join key and matching pr and commit prefix.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/enriched.jsonl"], "rc": 0}
+ ]
+}

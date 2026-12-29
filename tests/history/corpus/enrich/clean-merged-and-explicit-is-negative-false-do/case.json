@@ -1,0 +1,6 @@
+{
+ "about": "Clean merged and explicit is negative false do not promote pivot.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/enriched.jsonl"], "rc": 0}
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "about": "An OMP log's model changes (one naming only modelId), a second session header, snake_case usage keys, modelId and duration fallbacks all reach each turn's model, tokens and latency.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--omp-root", "{root}/omp", "--format", "json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/omp/project/switch.jsonl", "--json"], "rc": 0}
+ ]
+}

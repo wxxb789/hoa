@@ -1,0 +1,10 @@
+ts	repo	goal	stage	base_sha	head_sha	pr	gates	rounds_simplify	rounds_review	findings	next_action	note
+2026-01-01T10:00:00Z	demo	0002	implement	aaa	bbb	-	-	0	0	0	implement	run=demo-0002-implement-a1
+2026-01-01T10:00:01Z	demo	0002	implement	aaa	bbb	-	-	0	0	0	verify	exit=0 dur=1 head=bbb
+2026-01-01T11:00:00Z	demo	0002	contract	aaa	bbb	-	-	0	0	0	-	completed
+2026-01-01T11:00:00Z	demo	0002	gates	aaa	bbb	-	-	0	0	0	-	completed
+2026-01-01T11:00:00Z	demo	0002	pr	aaa	bbb	-	-	0	0	0	-	completed
+2026-01-01T11:00:00Z	demo	0002	merge	aaa	bbb	-	-	0	0	0	-	completed
+2026-01-01T11:00:00Z	demo	0002	close	aaa	bbb	-	-	0	0	0	-	completed
+2026-01-01T11:00:00Z	demo	0002	reset	aaa	bbb	-	-	0	0	0	-	completed
+2026-01-01T11:00:00Z	demo	0002	verify	aaa	bbb	-	-	0	0	0	-	completed

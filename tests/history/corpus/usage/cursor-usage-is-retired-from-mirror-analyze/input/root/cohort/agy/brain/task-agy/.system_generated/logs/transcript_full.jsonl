@@ -1,0 +1,2 @@
+{"type": "USER_INPUT", "content": "review"}
+{"type": "PLANNER_RESPONSE", "model": "fixture-model", "input_tokens": 20, "output_tokens": 10}

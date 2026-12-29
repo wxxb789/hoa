@@ -1,0 +1,54 @@
+{"type": "session", "id": "tail_streak"}
+{"type": "message", "message": {"role": "user", "content": "Inspect all files"}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr1", "name": "read", "arguments": {"path": "src/m1.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr1", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr2", "name": "read", "arguments": {"path": "src/m2.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr2", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr3", "name": "read", "arguments": {"path": "src/m3.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr3", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr4", "name": "read", "arguments": {"path": "src/m4.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr4", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr5", "name": "read", "arguments": {"path": "AGENTS.md"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr5", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr6", "name": "read", "arguments": {"path": "src/m6.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr6", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr7", "name": "read", "arguments": {"path": "src/m7.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr7", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr8", "name": "read", "arguments": {"path": "src/m8.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr8", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr9", "name": "read", "arguments": {"path": "src/m9.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr9", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr10", "name": "read", "arguments": {"path": "src/m10.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr10", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr11", "name": "read", "arguments": {"path": "src/m11.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr11", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr12", "name": "read", "arguments": {"path": "src/m12.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr12", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr13", "name": "read", "arguments": {"path": "src/m13.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr13", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr14", "name": "read", "arguments": {"path": "src/m14.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr14", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr15", "name": "read", "arguments": {"path": "src/m15.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr15", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr16", "name": "read", "arguments": {"path": "src/m16.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr16", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr17", "name": "read", "arguments": {"path": "src/m17.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr17", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr18", "name": "read", "arguments": {"path": "src/m18.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr18", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr19", "name": "read", "arguments": {"path": "src/m19.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr19", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr20", "name": "read", "arguments": {"path": "src/m20.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr20", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr21", "name": "read", "arguments": {"path": "src/m21.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr21", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr22", "name": "read", "arguments": {"path": "src/m22.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr22", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr23", "name": "read", "arguments": {"path": "src/m23.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr23", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr24", "name": "read", "arguments": {"path": "src/m24.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr24", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr25", "name": "read", "arguments": {"path": "src/m25.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr25", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "tr26", "name": "read", "arguments": {"path": "src/m26.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "tr26", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}

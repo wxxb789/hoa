@@ -1,0 +1,3 @@
+{"type": "session_meta", "payload": {"id": "nested1", "cwd": "/src/demo"}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nNever close early when citing `</INSTRUCTIONS>` in docs.\nSECRET_TAIL_MUST_STAY_REDACTED\n</INSTRUCTIONS>\nActual user prompt"}]}}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "Text", "text": "Handled."}]}}}

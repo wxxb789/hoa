@@ -1,0 +1,6 @@
+{"type": "session_meta", "payload": {"id": "denied", "cwd": "\\\\?\\C:\\src\\Demo\\Excluded"}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "duplicate raw user message"}]}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "Run checks"}]}}}
+null
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution", "command": ["check", "--fast"], "exit_code": 17, "aggregated_output": "assertion mismatch"}}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "Text", "text": "Fixed the assertion."}]}}}

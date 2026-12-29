@@ -1,0 +1,2 @@
+{"type": "session", "id": "miss-1", "task_id": "task-missing"}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model"}}

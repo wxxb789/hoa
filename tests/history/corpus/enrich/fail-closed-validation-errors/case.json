@@ -1,0 +1,14 @@
+{
+ "about": "Fail closed validation errors.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/malformed_json.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/missing_join_key.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/empty_join_key.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/unknown_join_key_field.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/empty_join_key_value.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/missing_outcome.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/missing_summary.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/bad_is_negative_type.jsonl", "--out", "{root}/out.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/valid.jsonl", "--out", "{root}/out.jsonl", "--skeletons", "{root}/skel.jsonl"], "rc": 2}
+ ]
+}

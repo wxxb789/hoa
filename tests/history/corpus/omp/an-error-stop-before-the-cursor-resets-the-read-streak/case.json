@@ -1,0 +1,7 @@
+{
+ "about": "A resume counts read-only calls before the cursor toward a long read streak, but an error stop before the cursor resets the count: two reads after it stay below a streak of three.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--min-lines", "1", "--long-read-streak", "3", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out1"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--min-lines", "1", "--long-read-streak", "3", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out2"], "rc": 0}
+ ]
+}

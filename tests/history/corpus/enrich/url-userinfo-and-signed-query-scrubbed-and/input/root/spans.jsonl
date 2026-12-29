@@ -1,0 +1,2 @@
+{"id": "s1@L1-10", "session_id": "s1", "repo": "demo-repo", "l_start": 1, "l_end": 10, "has_pivot": false, "text": "SPAN s1@L1-10\nok"}
+{"id": "s_conflict@L1-10", "session_id": "s_conflict", "branch": "feat/other", "l_start": 1, "l_end": 10, "has_pivot": false, "text": "SPAN s_conflict@L1-10\nok"}

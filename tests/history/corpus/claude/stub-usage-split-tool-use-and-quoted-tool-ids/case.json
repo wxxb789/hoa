@@ -1,0 +1,8 @@
+{
+ "about": "A <synthetic> API-error stub carries no usage, a final assistant text whose stop is tool_use is not a settlement, and a subagent's parent is the transcript whose assistant issued its tool call, not one that merely quotes the id.",
+ "steps": [
+  {"argv": ["history", "extract", "--claude-root", "{root}", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/project/s2.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/project/s2/subagents/agent-a.jsonl", "--json"], "rc": 0}
+ ]
+}

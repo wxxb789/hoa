@@ -1,0 +1,46 @@
+[
+ {
+  "files": {
+   "{root}/out.jsonl": [
+    {
+     "has_pivot": false,
+     "id": "s1@first",
+     "l_end": 9,
+     "l_start": 5,
+     "session_id": "s1",
+     "text": "first"
+    },
+    {
+     "external_outcomes": [
+      {
+       "is_negative": true,
+       "outcome": "ci_failed",
+       "summary": "CI failed."
+      }
+     ],
+     "has_pivot": true,
+     "id": "s1@second",
+     "l_end": 9,
+     "l_start": 5,
+     "pivot_kinds": [
+      "external_outcome"
+     ],
+     "session_id": "s1",
+     "text": "second\n[EXTERNAL_OUTCOME]\noutcome=ci_failed | polarity=negative\nCI failed.\n[/EXTERNAL_OUTCOME]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "a10bba4e02473a8f",
+  "stderr": "",
+  "stdout": {
+   "outcomes_loaded": 1,
+   "outcomes_matched": 1,
+   "outcomes_unmatched": 0,
+   "pivots_promoted": 1,
+   "sessions_enriched": 1,
+   "spans_in": 2,
+   "spans_out": 2
+  }
+ }
+]

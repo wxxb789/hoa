@@ -1,0 +1,2 @@
+{"type": "session", "id": "omp-worker", "parentSession": "omp-parent", "role": "worker"}
+{"type": "message", "message": {"role": "assistant", "usage": {"input": 20, "output": 10, "cacheRead": 5}, "provider": "acme", "model": "fixture-model"}}

@@ -1,0 +1,6 @@
+{"type": "session", "id": "pi1", "cwd": "/work/demo"}
+{"type": "model_change", "provider": "local", "modelId": "small-model"}
+{"type": "message", "message": {"role": "user", "content": "Fix the build"}}
+{"type": "message", "message": {"role": "assistant", "provider": "local", "model": "small-model", "stopReason": "length", "thinkingLevel": "high", "content": [{"type": "text", "text": "Partial plan"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "hosted", "model": "big-model", "stopReason": "stop", "content": [{"type": "text", "text": "Finished"}]}}
+{"type": "message", "message": {"role": "assistant", "provider": "hosted", "model": "/models/big-model", "stopReason": "aborted", "errorMessage": "interrupted by caller", "content": [{"type": "toolCall", "id": "tc1", "name": "bash", "arguments": {"command": "echo hi"}}]}}

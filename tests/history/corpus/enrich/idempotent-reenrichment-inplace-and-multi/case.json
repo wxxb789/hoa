@@ -1,0 +1,7 @@
+{
+ "about": "Idempotent reenrichment inplace and multi outcome header redaction.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/spans.jsonl"], "rc": 0},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/spans.jsonl"], "rc": 0}
+ ]
+}

@@ -1,0 +1,42 @@
+{"type": "session", "id": "stream1"}
+{"type": "message", "message": {"role": "user", "content": "Investigate streaming cursor"}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r1", "name": "read", "arguments": {"path": "src/f1.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r1", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_1 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r2", "name": "read", "arguments": {"path": "src/f2.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r2", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_2 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r3", "name": "read", "arguments": {"path": "src/f3.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r3", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_3 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r4", "name": "read", "arguments": {"path": "src/f4.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r4", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_4 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r5", "name": "read", "arguments": {"path": "src/f5.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r5", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_5 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r6", "name": "read", "arguments": {"path": "src/f6.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r6", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_6 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r7", "name": "read", "arguments": {"path": "src/f7.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r7", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_7 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r8", "name": "read", "arguments": {"path": "src/f8.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r8", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_8 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r9", "name": "read", "arguments": {"path": "src/f9.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r9", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_9 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r10", "name": "read", "arguments": {"path": "src/f10.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r10", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_10 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r11", "name": "read", "arguments": {"path": "src/f11.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r11", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_11 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r12", "name": "read", "arguments": {"path": "src/f12.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r12", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_12 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r13", "name": "read", "arguments": {"path": "src/f13.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r13", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_13 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r14", "name": "read", "arguments": {"path": "src/f14.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r14", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_14 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r15", "name": "read", "arguments": {"path": "src/f15.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r15", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_15 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r16", "name": "read", "arguments": {"path": "src/f16.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r16", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_16 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r17", "name": "read", "arguments": {"path": "src/f17.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r17", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_17 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r18", "name": "read", "arguments": {"path": "src/f18.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r18", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_18 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r19", "name": "read", "arguments": {"path": "src/f19.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r19", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_19 {gh-token-c}"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r20", "name": "read", "arguments": {"path": "src/f20.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r20", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "PRE_WINDOW_OMP_BODY_20 {gh-token-c}"}]}}

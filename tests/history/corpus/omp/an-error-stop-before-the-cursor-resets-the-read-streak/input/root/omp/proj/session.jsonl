@@ -1,0 +1,7 @@
+{"type": "session", "id": "err-reset"}
+{"type": "message", "message": {"role": "user", "content": "Read the files."}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "a1", "name": "read", "arguments": {"path": "a1.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "a1", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "a2", "name": "read", "arguments": {"path": "a2.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "a2", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
+{"type": "message", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "PRE_STOP_ERR"}}

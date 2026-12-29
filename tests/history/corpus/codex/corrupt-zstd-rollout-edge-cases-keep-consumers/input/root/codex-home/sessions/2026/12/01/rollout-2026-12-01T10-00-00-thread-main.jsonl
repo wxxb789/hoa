@@ -1,0 +1,15 @@
+{"type": "session_meta", "payload": {"id": "thread-main", "session_id": "thread-main", "cwd": "/work/demo", "model_provider": "acme", "data_origin": "synthetic", "complete": true, "source": "cli"}}
+{"type": "event_msg", "payload": {"type": "task_started"}}
+{"type": "event_msg", "payload": {"type": "user_message", "message": "Fix the failing build"}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the failing build"}]}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "id": "u1", "content": [{"type": "text", "text": "Fix the failing build"}]}}}
+{"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "c1", "arguments": "{\"cmd\": \"make test\"}"}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution", "id": "c1", "command": ["make", "test"], "exit_code": 2, "status": "failed", "aggregated_output": "1 failed"}}}
+{"type": "token_usage_record", "payload": {"thread_id": "thread-main", "response_id": "r1", "model": "fixture-model", "usage": {"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 20, "reasoning_output_tokens": 5, "total_tokens": 120}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 20, "reasoning_output_tokens": 5, "total_tokens": 120}}}
+{"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 20, "reasoning_output_tokens": 5, "total_tokens": 120}}}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "McpToolCall", "id": "c2", "server": "docs", "tool": "search", "arguments": {"q": "build"}, "status": "completed", "result": {"content": []}}}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "FileChange", "id": "c3", "changes": {"src/app.py": {}}, "status": "completed"}}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "id": "a1", "content": [{"type": "Text", "text": "Fixed the build."}]}}}
+{"type": "token_usage_record", "payload": {"thread_id": "thread-main", "response_id": "r2", "model": "fixture-model", "usage": {"input_tokens": 50, "output_tokens": 10, "total_tokens": 60}, "thread_token_usage": {"input_tokens": 150, "cached_input_tokens": 40, "output_tokens": 30, "reasoning_output_tokens": 5, "total_tokens": 180}}}
+{"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 150, "cached_input_tokens": 40, "output_tokens": 30, "reasoning_output_tokens": 5, "total_tokens": 180}}}}
+{"type": "event_msg", "payload": {"type": "task_complete", "error": null}}

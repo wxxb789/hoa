@@ -1,0 +1,24 @@
+{
+  "since": null,
+  "cursor_written": null,
+  "skeleton_count": 1,
+  "span_count": 1,
+  "pivot_span_count": 1,
+  "deduped_span_count": 0,
+  "filtered_session_count": 0,
+  "memory_count": 0,
+  "coverage": {
+    "claude": [],
+    "omp": [
+      {
+        "root": "{root}/omp",
+        "status": "available",
+        "included_dirs": 1,
+        "skipped_dirs": 0
+      }
+    ],
+    "pi": [],
+    "codex": [],
+    "agy": []
+  }
+}

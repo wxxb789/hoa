@@ -1,0 +1,6 @@
+{
+ "about": "Stdout capture is reported unsupported.",
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--omp-root", "{root}/omp", "--format", "json"], "rc": 0}
+ ]
+}

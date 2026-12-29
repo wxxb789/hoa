@@ -1,0 +1,6 @@
+{
+ "about": "Exec stdout capture is reported unsupported.",
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--format", "json"], "rc": 0}
+ ]
+}

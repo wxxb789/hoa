@@ -1,0 +1,4 @@
+{"type": "session"}
+{"type": "model_change", "model": "acme/judge-model"}
+{"type": "message", "message": {"role": "user", "content": "Deep subtask"}}
+{"type": "message", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "Judged"}]}}

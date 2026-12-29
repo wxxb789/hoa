@@ -1,0 +1,72 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "hook_errors": 0,
+     "id": "agy:conv-status-only",
+     "is_subagent": false,
+     "path": "{root}/agy-sessions/status-only-store/conversation_summaries.db#conversation=conv-status-only",
+     "project": "repos-status-app",
+     "raw_lines": 1,
+     "runtime": "agy",
+     "stop_anomalies": 1,
+     "text": {
+      "chars": 203,
+      "head": "SESSION agy:conv-status-only | runtime=agy | project=repos-status-app | raw_line",
+      "sha256": "900250b13359c894"
+     },
+     "tool_errors": 0,
+     "user_turns": 0
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-status-only@L0-0",
+     "is_subagent": false,
+     "l_end": 0,
+     "l_start": 0,
+     "path": "{root}/agy-sessions/status-only-store/conversation_summaries.db#conversation=conv-status-only",
+     "project": "repos-status-app",
+     "runtime": "agy",
+     "session_id": "agy:conv-status-only",
+     "stop_anomalies": 1,
+     "text": "SPAN agy:conv-status-only@L0-0\n[L0 ASST_STOP stop=canceled]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "07ca7f7808df11f2",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 1,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 0,
+      "sqlite_backed": 1,
+      "status": "available",
+      "stores": 1
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "c9570786a2471a67",
+  "stderr": "",
+  "stdout": "== agy:conv-status-only@L0-0 | {root}/agy-sessions/status-only-store/conversation_summaries.db#conversation=conv-status-only | ordinal0-0\n0\tSTATUS\tCANCELED\n"
+ }
+]

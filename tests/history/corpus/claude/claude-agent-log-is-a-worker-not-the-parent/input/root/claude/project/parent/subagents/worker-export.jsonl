@@ -1,0 +1,1 @@
+{"type": "assistant", "message": {"id": "message-1", "usage": {"input_tokens": 7, "output_tokens": 3}}, "sessionId": "parent", "agentId": "worker"}

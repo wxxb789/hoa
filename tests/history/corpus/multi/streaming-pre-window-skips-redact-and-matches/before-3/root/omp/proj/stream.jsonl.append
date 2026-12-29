@@ -1,0 +1,4 @@
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r24", "name": "read", "arguments": {"path": "src/f24.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r24", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "IN_WIN_OMP_24"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r25", "name": "read", "arguments": {"path": "src/f25.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r25", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "IN_WIN_OMP_25"}]}}

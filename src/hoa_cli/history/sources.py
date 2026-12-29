@@ -378,10 +378,8 @@ def project_dirs(root: Path, scope: Scope) -> tuple[dict, list[Path]]:
 
 
 def compile_patterns(
-    patterns: str | Iterable[str] | None,
+    patterns: str | Iterable[str],
 ) -> tuple[re.Pattern[str], ...]:
-    if patterns is None:
-        return ()
     raw = (patterns,) if isinstance(patterns, str) else tuple(patterns)
     return tuple(re.compile(pattern) for pattern in raw if pattern)
 

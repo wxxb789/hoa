@@ -1,0 +1,7 @@
+{
+ "about": "Claude agent log is a worker not the parent session.",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--claude-root", "{root}/claude", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

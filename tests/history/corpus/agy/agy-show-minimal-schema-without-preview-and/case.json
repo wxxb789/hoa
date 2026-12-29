@@ -1,0 +1,7 @@
+{
+ "about": "Agy show minimal schema without preview and ordinal bounds.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "agy:conv-min@L0-1"], "rc": 0}
+ ]
+}

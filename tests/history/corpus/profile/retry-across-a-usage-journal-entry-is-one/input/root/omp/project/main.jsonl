@@ -1,0 +1,6 @@
+{"type": "session", "version": 3, "id": "main-id"}
+{"type": "message", "id": "a1", "parentId": null, "timestamp": "2026-12-01T11:00:02Z", "message": {"role": "assistant", "provider": "example", "model": "example-model", "content": [{"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "pytest"}}], "usage": {"input": 1, "output": 1}, "stopReason": "toolUse"}}
+{"type": "message", "id": "r1", "parentId": "a1", "timestamp": "2026-12-01T11:00:02Z", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "content": [], "isError": true}}
+{"type": "model_usage", "id": "u1", "parentId": "r1", "timestamp": "2026-12-01T11:01:00Z", "usage": {"input": 3, "output": 1}}
+{"type": "message", "id": "a2", "parentId": "r1", "timestamp": "2026-12-01T11:00:02Z", "message": {"role": "assistant", "provider": "example", "model": "example-model", "content": [{"type": "toolCall", "id": "c2", "name": "bash", "arguments": {"command": "pytest"}}], "usage": {"input": 1, "output": 1}, "stopReason": "toolUse"}}
+{"type": "message", "id": "r2x", "parentId": "a2", "timestamp": "2026-12-01T11:00:03Z", "message": {"role": "toolResult", "toolCallId": "c2", "toolName": "bash", "content": [], "isError": true}}

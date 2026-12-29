@@ -1,0 +1,7 @@
+{
+ "about": "Skeleton metadata propagates to spans and bad skeleton does not write spans.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/out-spans.jsonl", "--skeletons", "{root}/bad-skeletons.jsonl", "--skeletons-out", "{root}/out-skels.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/out-spans.jsonl", "--skeletons", "{root}/skeletons.jsonl", "--skeletons-out", "{root}/out-skels.jsonl"], "rc": 0}
+ ]
+}

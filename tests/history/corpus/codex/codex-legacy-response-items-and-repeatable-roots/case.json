@@ -1,0 +1,6 @@
+{
+ "about": "Codex legacy response items and repeatable roots.",
+ "steps": [
+  {"argv": ["history", "extract", "--out-dir", "{root}/out", "--codex-root", "{root}/first", "--codex-root", "{root}/second"], "rc": 0}
+ ]
+}

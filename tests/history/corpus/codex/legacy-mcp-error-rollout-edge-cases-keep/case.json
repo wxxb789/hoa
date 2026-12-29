@@ -1,0 +1,7 @@
+{
+ "about": "Rollout edge cases keep consumers in agreement[legacy-mcp-error].",
+ "steps": [
+  {"argv": ["history", "extract", "--codex-root", "{root}/codex-home", "--include-codex-subagents", "--out-dir", "{root}/out"], "mtime_ns": {"{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst": 1798508308740615300, "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl": 1798508308741610800, "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-05-00-thread-child.jsonl": 1798508308742605100, "{root}/codex-home/state_5.sqlite": 1798508308742605100}, "rc": 0},
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex-home", "--format", "json"], "rc": 0}
+ ]
+}

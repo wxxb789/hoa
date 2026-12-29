@@ -1,0 +1,69 @@
+[
+ {
+  "files": {
+   "{root}/enriched.jsonl": [
+    {
+     "external_outcomes": [
+      {
+       "is_negative": false,
+       "outcome": "clean_merged",
+       "summary": "Squash-merged cleanly with zero review comments."
+      }
+     ],
+     "has_pivot": false,
+     "id": "s_clean@L1-8",
+     "l_end": 8,
+     "l_start": 1,
+     "session_id": "s_clean",
+     "text": "SPAN s_clean@L1-8\nclean work\n[EXTERNAL_OUTCOME]\noutcome=clean_merged | polarity=clean\nSquash-merged cleanly with zero review comments.\n[/EXTERNAL_OUTCOME]"
+    },
+    {
+     "external_outcomes": [
+      {
+       "is_negative": false,
+       "outcome": "review_note",
+       "summary": "Informational style praise."
+      }
+     ],
+     "has_pivot": false,
+     "id": "s_override@L1-8",
+     "l_end": 8,
+     "l_start": 1,
+     "session_id": "s_override",
+     "text": "SPAN s_override@L1-8\nexplicit non-negative note\n[EXTERNAL_OUTCOME]\noutcome=review_note | polarity=clean\nInformational style praise.\n[/EXTERNAL_OUTCOME]"
+    },
+    {
+     "external_outcomes": [
+      {
+       "is_negative": true,
+       "outcome": "review_p2",
+       "summary": "Minor nit escalated to P2."
+      }
+     ],
+     "has_pivot": true,
+     "id": "s_already_pivot@L1-8",
+     "l_end": 8,
+     "l_start": 1,
+     "pivot_kinds": [
+      "external_outcome",
+      "settlement"
+     ],
+     "session_id": "s_already_pivot",
+     "text": "SPAN s_already_pivot@L1-8\nalready pivot\n[EXTERNAL_OUTCOME]\noutcome=review_p2 | polarity=negative\nMinor nit escalated to P2.\n[/EXTERNAL_OUTCOME]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "3edb5a1299e395e6",
+  "stderr": "",
+  "stdout": {
+   "outcomes_loaded": 3,
+   "outcomes_matched": 3,
+   "outcomes_unmatched": 0,
+   "pivots_promoted": 0,
+   "sessions_enriched": 3,
+   "spans_in": 3,
+   "spans_out": 3
+  }
+ }
+]

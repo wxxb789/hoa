@@ -1,0 +1,8 @@
+{
+ "about": "Default off omits telemetry and skips classifiers.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/out_cli"], "rc": 0},
+  {"argv": ["mine", "contrast", "--focal", "{root}/focal.jsonl", "--control", "{root}/control.jsonl", "--focal-manifest", "{root}/out_cli/extract-manifest.json", "--control-manifest", "{root}/out_api/extract-manifest.json"], "rc": 0},
+  {"argv": ["mine", "contrast", "--focal", "{root}/focal.jsonl", "--control", "{root}/control.jsonl", "--focal-manifest", "{root}/out_cli/extract-manifest.json", "--control-manifest", "{root}/out_api/extract-manifest.json", "--format", "markdown"], "rc": 0}
+ ]
+}

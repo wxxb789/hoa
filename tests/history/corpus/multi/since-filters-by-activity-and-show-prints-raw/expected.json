@@ -1,0 +1,129 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "RAW_ONE xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "hook_errors": 0,
+     "id": "claude:new",
+     "is_subagent": false,
+     "path": "{root}/claude/C--repos-demo/new.jsonl",
+     "project": "C--repos-demo",
+     "raw_lines": 3,
+     "runtime": "claude-code",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 378,
+      "head": "SESSION claude:new | runtime=claude-code | project=C--repos-demo | raw_lines=3 |",
+      "sha256": "aa19a76018844a27"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 3
+    },
+    {
+     "brief_excerpt": "RAW_ORDINAL_0",
+     "hook_errors": 0,
+     "id": "codex:fresh",
+     "is_subagent": false,
+     "path": "{root}/codex/thread_history_1.sqlite#thread=fresh",
+     "project": "C-repos-demo",
+     "raw_lines": 3,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 235,
+      "head": "SESSION codex:fresh | runtime=codex | project=C-repos-demo | raw_lines=3 | user_",
+      "sha256": "183d5badce7ec2ab"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 3
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "claude:new@L1-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 1,
+     "path": "{root}/claude/C--repos-demo/new.jsonl",
+     "project": "C--repos-demo",
+     "runtime": "claude-code",
+     "session_id": "claude:new",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 229,
+      "head": "SPAN claude:new@L1-3\n[L1 USER] RAW_ONE xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "sha256": "5bfbf01c4c52f1ef"
+     }
+    },
+    {
+     "has_pivot": true,
+     "id": "codex:fresh@L0-2",
+     "is_subagent": false,
+     "l_end": 2,
+     "l_start": 0,
+     "path": "{root}/codex/thread_history_1.sqlite#thread=fresh",
+     "project": "C-repos-demo",
+     "runtime": "codex",
+     "session_id": "codex:fresh",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:fresh@L0-2\n[L0 USER] RAW_ORDINAL_0\n[L1 USER] RAW_ORDINAL_1\n[L2 USER] RAW_ORDINAL_2"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "17e037f4b363b4a4",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "claude": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/claude",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "codex": [
+     {
+      "included_threads": 1,
+      "jsonl_backed": 0,
+      "root": "{root}/codex",
+      "skipped_threads": 0,
+      "sqlite_backed": 1,
+      "status": "available"
+     }
+    ]
+   },
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": "2025-01-01T00:00:00+00:00",
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "87b5f2845bbc30d7",
+  "stderr": "",
+  "stdout": {
+   "chars": 655,
+   "head": "== claude:new@L1-3 | {root}/claude/C--repos-demo/new.jsonl | L1-3\nL1\t{\"type\": \"u",
+   "sha256": "60d2147367051a1d"
+  }
+ },
+ {
+  "files": {},
+  "rc": 1,
+  "sha256": "a683096011db3975",
+  "stderr": "show: span id not found in {root}/out/spans.jsonl: nope@L1-2\n",
+  "stdout": []
+ }
+]

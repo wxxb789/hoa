@@ -1,0 +1,7 @@
+{
+ "about": "Pi adapter omp subagents and stop anomalies.",
+ "steps": [
+  {"argv": ["history", "extract", "--pi-root", "{root}/pi", "--omp-root", "{root}/omp", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "--format", "readable", "pi:pi1@L3-6"], "rc": 0}
+ ]
+}

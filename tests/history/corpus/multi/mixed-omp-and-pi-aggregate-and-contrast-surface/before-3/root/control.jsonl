@@ -1,0 +1,1 @@
+{"id": "pi:p1@L1-6", "session_id": "pi:p1", "judgment": {"ok": true, "answers": {"anomaly_probe": {"type": "predicate", "value": true, "probability": 0.9}, "failure_mechanism": {"type": "choice", "value": "patch_thrash"}}}}
