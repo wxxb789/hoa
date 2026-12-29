@@ -1,8 +1,9 @@
 """Verify portable script metadata and declared third-party imports.
 
-Python tokens locate the authored header; uv's native parser validates which
-header the launcher selects and returns its dependency names. AST import
-checking follows sibling local modules without importing or running them.
+Python tokens locate the authored header. `script_metadata` reads the header
+the way uv selects it (uv-scripts `ScriptTag::parse`, ported line for line), so a
+header uv would not run is reported, and returns its dependency names. AST
+import checking follows sibling local modules without importing or running them.
 
 Usage:
     uv run python .harness/checks/check_pep723_imports.py
@@ -15,9 +16,6 @@ from __future__ import annotations
 import ast
 import codecs
 import io
-import json
-import os
-import subprocess
 import sys
 import tokenize
 import tomllib
@@ -29,7 +27,6 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT = HARNESS_DIR.parent
@@ -38,7 +35,25 @@ TEST_FILES = ("test_*.py", "test-*.py")
 SCRIPT_START = "# /// script"
 OPEN_DELIMITERS = {tokenize.LPAR, tokenize.LSQB, tokenize.LBRACE}
 CLOSE_DELIMITERS = {tokenize.RPAR, tokenize.RSQB, tokenize.RBRACE}
-NATIVE_DIR = HARNESS_DIR / "pep723-native"
+# Keys uv accepts under [tool.uv] in a script (uv-settings 0.0.110 `ToolUv`, `GlobalOptions`,
+# `ResolverInstallerSchema`); uv rejects any other key, so the gate does too.
+TYPE_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
+)
+TOOL_UV_KEYS = frozenset(
+    """
+    required-version tls offline no-cache cache-dir preview python-preference python-downloads
+    concurrent-downloads concurrent-builds concurrent-installs http-proxy https-proxy no-proxy
+    allow-insecure-host index proxy-index index-url extra-index-url no-index find-links
+    index-strategy keyring-provider resolution prerelease prerelease-package fork-strategy
+    dependency-metadata config-settings config-settings-package no-build-isolation
+    require-build-hashes no-build-isolation-package extra-build-dependencies
+    extra-build-variables exclude-newer exclude-newer-package link-mode compile-bytecode
+    no-sources no-sources-package upgrade upgrade-package reinstall reinstall-package no-build
+    no-build-package no-binary no-binary-package torch-backend override-dependencies
+    exclude-dependencies constraint-dependencies build-constraint-dependencies sources
+    """.split()
+)
 
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
@@ -185,75 +200,167 @@ def _authored_start(text: str, tree: ast.Module) -> int | None:
     return len(text[: stream.tell()].encode("utf-8"))
 
 
-def _native_binary() -> Path:
+def _rust_lines(text: str) -> list[str]:
+    """Rust's `str::lines`: split after each LF and drop one CR right before it; other CRs stay."""
+    lines = text.split("\n")
+    last = lines.pop()
+    return [line.removesuffix("\r") for line in lines] + ([last] if last else [])
+
+
+def _block_end(lines: list[str], start: int) -> int | None:
+    """Index after the last `# ///` of the comment block opened at `lines[start]`, if it closes."""
+    body: list[str] = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("#"):
+            break
+        rest = line[1:]
+        if rest and not rest.startswith(" "):
+            break
+        body.append(rest[1:])
+    for index in range(len(body) - 1, -1, -1):
+        if body[index] == "///":
+            return index
+    return None
+
+
+def _closed_script_block_after(lines: list[str]) -> bool:
+    """uv's duplicate scan: a later typed block named `script` that closes.
+
+    Each `# /// TYPE` line opens a block whose comment lines are consumed (so an opener inside
+    another block's content is not a block); the block is closed by a `# ///` line that the comment
+    run ends right after.
+    """
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        at += 1
+        kind = line.removeprefix("# /// ") if line.startswith("# /// ") else ""
+        if not kind or not all(c in TYPE_CHARS for c in kind):
+            continue
+        closed = False
+        while at < len(lines):
+            line = lines[at]
+            at += 1
+            if not line.startswith("#") or not (line == "#" or line[1] == " "):
+                break
+            if line == "# ///":
+                after = lines[at] if at < len(lines) else None
+                if (
+                    after is None
+                    or not after.startswith("#")
+                    or not (after == "#" or after[1] == " ")
+                ):
+                    closed = True
+                    break
+        if kind == "script" and closed:
+            return True
+    return False
+
+
+class MetadataError(ValueError):
+    """uv would refuse to run the script with this header."""
+
+
+def script_metadata(source: bytes) -> list[str] | None:
+    """Dependency names from the PEP 723 `script` block uv selects; None when uv selects none.
+
+    A port of uv-scripts 0.0.110 `ScriptTag::parse` and `Pep723Metadata::from_str`: the first
+    `# /// script` at a line start opens the block; it closes at the last `# ///` among the
+    following comment lines; a second closed `script` block after it is an error; the body is TOML
+    whose `dependencies` are PEP 508 requirements, `requires-python` a PEP 440 specifier set and
+    `[tool.uv]` limited to uv's own keys.
+    """
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.specifiers import InvalidSpecifier, SpecifierSet
+    from packaging.utils import canonicalize_name
+
+    index = source.find(SCRIPT_START.encode())
+    if index < 0 or (index and source[index - 1] not in b"\r\n"):
+        return None
     try:
-        outcome = subprocess.run(
-            ["cargo", "metadata", "--format-version", "1", "--no-deps", "--frozen"],
-            cwd=NATIVE_DIR,
-            env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"},
-            capture_output=True,
-            creationflags=NO_WINDOW,
-            timeout=30,
+        source[:index].decode("utf-8")
+        text = source[index:].decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise MetadataError(f"not UTF-8: {error}") from error
+    lines = _rust_lines(text)
+    if not lines or lines[0] != SCRIPT_START:
+        return None
+    body: list[str] = []
+    for line in lines[1:]:
+        if not line.startswith("#"):
+            break
+        rest = line[1:]
+        if rest and not rest.startswith(" "):
+            break
+        body.append(rest[1:])
+    closing = _block_end(lines, 0)
+    if closing is None:
+        trailing = any(line.startswith("///") for line in body)
+        raise MetadataError(
+            "the closing `# ///` has trailing content"
+            if trailing
+            else "unclosed `# /// script` block"
         )
-    except FileNotFoundError as error:
-        raise ValueError(
-            f"cargo is required to locate the native parser in {NATIVE_DIR}"
-        ) from error
-    if outcome.returncode:
-        detail = outcome.stderr.decode("utf-8", errors="replace").strip()
-        raise ValueError(
-            f"cargo metadata for {NATIVE_DIR} exited {outcome.returncode}: {detail}"
-        )
-    metadata = json.loads(outcome.stdout)
-    target = metadata.get("target_directory") if isinstance(metadata, dict) else None
-    if not isinstance(target, str) or not Path(target).is_absolute():
-        raise ValueError(
-            f"cargo metadata for {NATIVE_DIR} returned no absolute target_directory"
-        )
-    name = "hoa-pep723-native.exe" if sys.platform == "win32" else "hoa-pep723-native"
-    binary = Path(target) / "debug" / name
-    if not binary.is_file():
-        raise ValueError(
-            f"missing native parser {binary}; run cargo build --frozen in {NATIVE_DIR}"
-        )
-    return binary
-
-
-def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
-    binary = _native_binary()
-    outcome = subprocess.run(
-        [binary],
-        cwd=NATIVE_DIR,
-        input=json.dumps(requests, ensure_ascii=False).encode("utf-8"),
-        capture_output=True,
-        creationflags=NO_WINDOW,
-        timeout=30,
-    )
-    if outcome.returncode:
-        detail = outcome.stderr.decode("utf-8", errors="replace").strip()
-        raise ValueError(
-            f"native PEP 723 parser {binary} exited {outcome.returncode}: {detail}"
-        )
-    response = json.loads(outcome.stdout)
-    if (
-        not isinstance(response, list)
-        or len(response) != 2
-        or response[0] != "hoa-pep723-native:v2"
+    if _closed_script_block_after(lines[closing + 2 :]):
+        raise MetadataError("the script contains multiple PEP 723 metadata blocks")
+    try:
+        data = tomllib.loads("\n".join(body[:closing]) + "\n")
+    except tomllib.TOMLDecodeError as error:
+        raise MetadataError(f"TOML: {error}") from error
+    dependencies = data.get("dependencies", [])
+    if not isinstance(dependencies, list) or not all(
+        isinstance(d, str) for d in dependencies
     ):
-        raise ValueError(
-            f"incompatible native parser {binary}; run cargo build --frozen in {NATIVE_DIR}"
+        raise MetadataError("`dependencies` must be an array of strings")
+    try:
+        names = [Requirement(item).name for item in dependencies]
+    except InvalidRequirement as error:
+        raise MetadataError(f"dependencies: {error}") from error
+    requires = data.get("requires-python")
+    if requires is not None:
+        if not isinstance(requires, str):
+            raise MetadataError("`requires-python` must be a string")
+        try:
+            SpecifierSet(requires)
+        except InvalidSpecifier as error:
+            raise MetadataError(f"requires-python: {error}") from error
+    tool = data.get("tool")
+    if tool is not None:
+        if not isinstance(tool, dict):
+            raise MetadataError("`tool` must be a table")
+        uv = tool.get("uv")
+        if uv is not None:
+            unknown = (
+                sorted(set(uv) - TOOL_UV_KEYS)
+                if isinstance(uv, dict)
+                else ["(not a table)"]
+            )
+            if unknown:
+                raise MetadataError(f"unknown field in [tool.uv]: {', '.join(unknown)}")
+    return [canonicalize_name(name) for name in names]
+
+
+def _selected(source: bytes, start: int | None) -> list[str] | None:
+    """The dependency names uv reads, checked against the header Python tokens found at `start`."""
+    names = script_metadata(source)
+    if names is None:
+        return None
+    if start is None:
+        raise MetadataError(
+            "uv selected metadata outside a top-level Python comment block"
         )
-    results = response[1]
-    if not isinstance(results, list) or len(results) != len(requests):
-        raise ValueError("native PEP 723 parser returned the wrong number of results")
-    return results
+    # uv reads the first opener in the file. Equal metadata would not prove equal selection, so the
+    # bytes before the authored opener must hold no block at all.
+    try:
+        earlier = script_metadata(source[:start])
+    except MetadataError:
+        earlier = []
+    if earlier is not None:
+        raise MetadataError("uv selected a different PEP 723 opener than Python tokens")
+    return names
 
 
-def _declared_modules(names: object) -> set[str]:
-    if isinstance(names, dict) and isinstance(names.get("error"), str):
-        raise ValueError(f"uv rejected PEP 723 metadata: {names['error']}")
-    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
-        raise ValueError("native PEP 723 parser returned invalid dependency names")
+def _declared_modules(names: list[str]) -> set[str]:
     modules: set[str] = set()
     for name in names:
         modules.add(name.replace("-", "_"))
@@ -337,8 +444,11 @@ def run(ctx: CheckContext) -> CheckResult:
         candidates = list(_python_files(ctx))
     except (RuntimeError, OSError) as exc:
         return CheckResult("FAIL", f"check_pep723_imports: {exc}")
-    requests: list[tuple[int | None, str]] = []
-    parsed: list[tuple[PurePosixPath, ast.Module]] = []
+    try:
+        floor = _project_floor(ctx.root)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        return CheckResult("FAIL", f"check_pep723_imports: pyproject.toml: {error}")
+    checked = 0
     for rel in candidates:
         path = ctx.root.joinpath(*rel.parts)
         try:
@@ -351,28 +461,10 @@ def run(ctx: CheckContext) -> CheckResult:
             start = _authored_start(text[1:] if bom else text, tree)
             if bom and start is not None:
                 start += len(codecs.BOM_UTF8)
-            requests.append((start, text))
-            parsed.append((rel, tree))
-        except (OSError, ValueError, SyntaxError, tokenize.TokenError) as error:
-            errors.append(f"{rel}: {error}")
-
-    try:
-        results = _native_metadata(requests) if requests else []
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        return CheckResult(
-            "FAIL", f"check_pep723_imports: {error}", tuple(errors), setup_error=True
-        )
-
-    try:
-        floor = _project_floor(ctx.root)
-    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
-        return CheckResult("FAIL", f"check_pep723_imports: pyproject.toml: {error}")
-    checked = len(errors)
-    for (rel, tree), (start, text), names in zip(
-        parsed, requests, results, strict=True
-    ):
-        path = ctx.root.joinpath(*rel.parts)
-        try:
+            try:
+                names = _selected(source, start)
+            except MetadataError as error:
+                raise ValueError(f"uv rejected PEP 723 metadata: {error}") from error
             if names is None:
                 if start is not None:
                     raise ValueError("uv did not select the authored PEP 723 header")
@@ -387,7 +479,13 @@ def run(ctx: CheckContext) -> CheckResult:
             needed = _third_party_imports(
                 path, tree, root=ctx.root, eval_script=rel.parts[0] == "evals"
             )
-        except (OSError, ValueError, SyntaxError, tomllib.TOMLDecodeError) as error:
+        except (
+            OSError,
+            ValueError,
+            SyntaxError,
+            tokenize.TokenError,
+            tomllib.TOMLDecodeError,
+        ) as error:
             checked += 1
             errors.append(f"{rel}: {error}")
             continue

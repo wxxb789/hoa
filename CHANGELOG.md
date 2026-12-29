@@ -6,6 +6,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **The PEP 723 gate reads headers in Python; the Rust parser is gone:** `check_pep723_imports.py`
+  ports uv-scripts 0.0.110 `ScriptTag::parse` line for line (block selection, closing line, duplicate
+  blocks, Rust `str::lines` semantics) and validates the body with `tomllib`, `packaging` and uv's
+  `[tool.uv]` key set. Against the native parser it agreed on every tracked Python file and 5000
+  generated headers. Deleting `.harness/pep723-native` removes the 541-crate build from CI and local
+  setup, and with it the `rsa 0.9.10` dependency behind Dependabot alert #10. A new fixture covers a
+  second script block that only uv sees.
 - **gdd CLI tests run `gdd.py` and `delivery-state.py` in-process:** `GddCase.run_tool`, the
   nonconvergence `gdd()` helper and the commit tests' CLI calls go through `run_python_cli`, which runs
   the script's real `__main__` path with the same argv, environment, working directory, exit code and

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -77,6 +75,8 @@ def test_header_after_a_long_docstring_uses_toml_and_pep508(tmp_path):
         (START + "# dependencies = []\n", "uv rejected PEP 723 metadata"),
         (START + "# dependencies = []\n# /// \n", "uv rejected PEP 723 metadata"),
         (EMPTY + "\n" + EMPTY, "duplicate PEP 723 script block"),
+        # A second closed block that only uv sees: Python tokens read it as a string.
+        (EMPTY + 'example = """\n' + EMPTY + '"""\n', "multiple PEP 723 metadata blocks"),
         (START + "# dependencies = [\n" + END, "uv rejected PEP 723 metadata"),
         (START + "# dependencies = 6\n" + END, "uv rejected PEP 723 metadata"),
         (
@@ -151,7 +151,7 @@ def test_bom_before_multiline_fstring_preserves_tokens_and_header_offset(tmp_pat
     assert _gate(tmp_path, {SCRIPT: source}).status == "PASS"
 
 
-def test_native_parser_only_reads_metadata_not_scripts_or_requirement_urls(tmp_path):
+def test_parser_only_reads_metadata_not_scripts_or_requirement_urls(tmp_path):
     source = (
         '"""prélude"""\n\n'
         + START
@@ -164,55 +164,7 @@ def test_native_parser_only_reads_metadata_not_scripts_or_requirement_urls(tmp_p
     assert _gate(tmp_path, {SCRIPT: source.encode("utf-8")}).status == "PASS"
 
 
-def test_missing_native_parser_fails_closed(tmp_path, monkeypatch):
-    target = tmp_path / "redirected-target"
-    monkeypatch.setenv("CARGO_TARGET_DIR", str(target))
-    result = _gate(tmp_path, {SCRIPT: EMPTY + ENTRYPOINT})
-    assert result.status == "FAIL" and result.setup_error
-    assert str(target / "debug") in result.detail
-
-
-def test_redirected_native_parser_rejects_stale_build(tmp_path, monkeypatch):
-    binary = check_pep723_imports._native_binary()
-    crate = tmp_path / "native"
-    shutil.copytree(
-        check_pep723_imports.NATIVE_DIR, crate, ignore=shutil.ignore_patterns("target")
-    )
-    monkeypatch.setenv("CARGO_TARGET_DIR", str(binary.parent.parent))
-    monkeypatch.setattr(check_pep723_imports, "NATIVE_DIR", crate)
-    root = tmp_path / "scripts-root"
-    source = {SCRIPT: EMPTY + ENTRYPOINT}
-    baseline = _gate(root, source)
-    assert baseline.status == "PASS", baseline.detail
-
-    for path, addition in (
-        ("src/main.rs", b"\n// Edited.\n"),
-        ("Cargo.lock", b"\n# Edited.\n"),
-        ("src/new_module.rs", b"pub const NEW: bool = true;\n"),
-    ):
-        build_input = crate / path
-        original = build_input.read_bytes() if build_input.exists() else None
-        build_input.write_bytes((original or b"") + addition)
-        result = _gate(root, source)
-        assert result.status == "FAIL" and result.setup_error, path
-        assert str(binary) in result.detail
-        if original is None:
-            build_input.unlink()
-        else:
-            build_input.write_bytes(original)
-
-    config = crate / ".cargo" / "config.toml"
-    config.parent.mkdir(exist_ok=True)
-    target = json.dumps(binary.parent.parent.as_posix())
-    config.write_text(f"[build]\ntarget-dir = {target}\n", encoding="utf-8")
-    monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
-    monkeypatch.delenv("CARGO_BUILD_TARGET_DIR", raising=False)
-    result = _gate(root, source)
-    assert result.status == "FAIL" and result.setup_error
-    assert str(binary) in result.detail
-
-
-def test_native_results_stay_with_their_own_scripts(tmp_path):
+def test_results_stay_with_their_own_scripts(tmp_path):
     good = "scripts/declared.py"
     wrong_tool = "scripts/invalid.py"
     missing_dep = "scripts/undeclared.py"

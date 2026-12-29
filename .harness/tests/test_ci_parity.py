@@ -6,7 +6,6 @@ import os
 import re
 import shlex
 import sys
-import tomllib
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
@@ -187,22 +186,6 @@ class CiParityTests(unittest.TestCase):
             check_runner._default_groups(checks),
         )
         self.assertEqual(problems, [])
-
-    def test_native_parser_pin_matches_the_ci_launcher(self) -> None:
-        real_wf = self._load_real_ci()
-        manifest_path = HARNESS_DIR / "pep723-native" / "Cargo.toml"
-        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        crate_pin = manifest["dependencies"]["uv-scripts"]
-        for job in ("test", "windows-cli"):
-            with self.subTest(job=job):
-                [setup] = [
-                    step
-                    for step in real_wf["jobs"][job]["steps"]
-                    if step.get("uses", "").startswith("astral-sh/setup-uv@")
-                ]
-                self.assertEqual(
-                    (setup["with"]["version"], crate_pin), ("0.14.0", "=0.0.110")
-                )
 
     def test_workflow_inventory_and_hygiene(self) -> None:
         workflows_dir = REPO_ROOT / ".github" / "workflows"
