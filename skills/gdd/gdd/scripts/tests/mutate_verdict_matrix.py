@@ -13,9 +13,11 @@ Run: uv run skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 import types
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -397,6 +399,41 @@ def load_mutated(source, bot_source=None):
             sys.modules.pop("bot_review", None)
 
 
+def judge(index):
+    """Run catalogue entry `index` against the matrix: (line, survived). Runs in a worker process."""
+    (mutation_id, old, new, note), source, in_bot = CATALOGUE[index]
+    count = source.count(old)
+    if count != 1:
+        return "  ANCHOR FAIL  %s: anchor matches %d times (need exactly 1)" % (mutation_id, count), True
+    try:
+        if in_bot:
+            mutant = load_mutated(SOURCE, BOT_SOURCE.replace(old, new))
+        else:
+            mutant = load_mutated(SOURCE.replace(old, new))
+    except Exception as exc:
+        return ("  SURVIVOR  %s: the mutant could not even load (%s: %s)"
+                % (mutation_id, type(exc).__name__, exc)), True
+    flipped = [cell_id for cell_id, problem
+               in matrix.evaluate_with_calls(mutant, first_only=True) if problem is not None]
+    if not flipped:
+        return "  SURVIVOR  %s (%s): no cell or golden call-log entry flipped" % (mutation_id, note), True
+    return "  caught    %s (%s): first %s" % (mutation_id, note, flipped[0]), False
+
+
+CATALOGUE = ([(m, SOURCE, False) for m in MUTATIONS]
+             + [(m, BOT_SOURCE, True) for m in BOT_MUTATIONS])
+
+
+# ProcessPoolExecutor refuses more than 61 workers on Windows (WaitForMultipleObjects' handle limit).
+WINDOWS_MAX_WORKERS = 61
+
+
+def worker_count(jobs, cpus, platform=sys.platform):
+    """One worker per CPU, at most one per job, within the platform's process-pool limit."""
+    limit = WINDOWS_MAX_WORKERS if platform == "win32" else jobs
+    return max(1, min(jobs, cpus or 1, limit))
+
+
 def main():
     start = time.monotonic()
     gate = matrix.load_gate()
@@ -407,38 +444,20 @@ def main():
         print("mutation-harness: the unmutated module already violates the matrix; stopping")
         return 1
 
-    survivors = []
-    catalogue = ([(m, SOURCE, False) for m in MUTATIONS]
-                 + [(m, BOT_SOURCE, True) for m in BOT_MUTATIONS])
-    for (mutation_id, old, new, note), source, in_bot in catalogue:
-        count = source.count(old)
-        if count != 1:
-            print("  ANCHOR FAIL  %s: anchor matches %d times (need exactly 1)" % (mutation_id, count))
-            survivors.append(mutation_id)
-            continue
-        try:
-            if in_bot:
-                mutant = load_mutated(SOURCE, BOT_SOURCE.replace(old, new))
-            else:
-                mutant = load_mutated(SOURCE.replace(old, new))
-        except Exception as exc:
-            print("  SURVIVOR  %s: the mutant could not even load (%s: %s)"
-                  % (mutation_id, type(exc).__name__, exc))
-            survivors.append(mutation_id)
-            continue
-        flipped = [cell_id for cell_id, problem in matrix.evaluate_with_calls(mutant) if problem is not None]
-        if not flipped:
-            print("  SURVIVOR  %s (%s): no cell or golden call-log entry flipped" % (mutation_id, note))
-            survivors.append(mutation_id)
-        else:
-            print("  caught    %s (%s): %d problem(s), first %s"
-                  % (mutation_id, note, len(flipped), flipped[0]))
+    # Mutants are independent, so they run in parallel; results print in catalogue order.
+    workers = worker_count(len(CATALOGUE), os.cpu_count())
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(judge, range(len(CATALOGUE))))
+    survivors = 0
+    for line, survived in results:
+        print(line)
+        survivors += survived
 
     elapsed = time.monotonic() - start
     cells = (len(matrix.CELLS) + len(matrix.STREAM_CELLS) + len(matrix.SH_TRIM_CELLS)
              + len(matrix.BOUNDARY_CELLS))
     print("mutation-harness: %d mutations over %d cells, %d survived, %.2fs"
-          % (len(catalogue), cells, len(survivors), elapsed))
+          % (len(CATALOGUE), cells, survivors, elapsed))
     return 1 if survivors else 0
 
 
