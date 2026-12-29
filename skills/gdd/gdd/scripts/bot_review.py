@@ -24,6 +24,9 @@ bot comment, a usage-limit notice for one, is not evidence. Verdicts:
 - stale: neither names the head (a review of an older head neither satisfies nor vetoes);
 - absent: no listed login left a state or a receipt.
 
+Each listed login is judged on its own state and receipt, never another bot's. With several
+listed, any block blocks; otherwise any pass passes, then stale, then absent.
+
 `decide()` combines this with the marker evidence: either valid source satisfies the review
 requirement, the newest non-stale source decides, a block wins a timestamp tie, a source without a
 timestamp counts as newest when it blocks and as oldest when it passes, and
@@ -105,10 +108,12 @@ class BotReview:
     at: datetime | None
     state: Artifact | None
     receipt: Artifact | None
+    login: str | None = None
 
     def facts(self, logins: frozenset[str]) -> dict[str, object]:
         return {
             "authors": sorted(logins),
+            "login": self.login,
             "verdict": self.verdict,
             "reason": self.reason,
             "at": self.at.isoformat() if self.at else None,
@@ -210,11 +215,33 @@ def _newest(items: list[Artifact]) -> Artifact | None:
     )
 
 
+# The order in which several bots' verdicts combine: the first kind present decides.
+COMBINE_ORDER: tuple[Verdict, ...] = ("block", "pass", "stale", "absent")
+
+
 def evaluate(
     comments: list[dict], reviews: list[dict], head: str, logins: frozenset[str]
 ) -> BotReview:
-    """The bot's verdict on `head` (a full SHA) from the listed logins' newest artifacts."""
-    states, receipts = collect(comments, reviews, logins)
+    """The verdict on `head` (a full SHA): each listed login judged on its own artifacts."""
+    verdicts = [
+        _evaluate_one(comments, reviews, head, frozenset({login}))
+        for login in sorted(logins)
+    ]
+    for kind in COMBINE_ORDER:
+        matching = [item for item in verdicts if item.verdict == kind]
+        if matching:
+            # Among blocks the newest dates the block; among passes the earliest dates the pass.
+            if kind == "pass":
+                return min(matching, key=lambda item: item.at or OLDEST)
+            return max(matching, key=lambda item: (item.at is None, item.at or OLDEST))
+    return BotReview("absent", "none", None, None, None)
+
+
+def _evaluate_one(
+    comments: list[dict], reviews: list[dict], head: str, login: frozenset[str]
+) -> BotReview:
+    """One bot's verdict from its own newest state and newest receipt."""
+    states, receipts = collect(comments, reviews, login)
     state, receipt = _newest(states), _newest(receipts)
     present = [item for item in (state, receipt) if item is not None]
     if not present:
@@ -230,7 +257,7 @@ def evaluate(
             if len(known) != len(times)
             else (min(known) if kind == "pass" else max(known))
         )
-        return BotReview(kind, reason, at, state, receipt)
+        return BotReview(kind, reason, at, state, receipt, ",".join(sorted(login)))
 
     if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
         return verdict("block", "head unknown")

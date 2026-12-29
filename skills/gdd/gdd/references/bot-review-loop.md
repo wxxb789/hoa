@@ -121,7 +121,8 @@ summary comment the bot edits in place (`codex-review-state:v1`, full `commit_sh
 findings. Only these structured fields decide; a receipt's prose never does. It passes only when
 the newest state and the newest receipt both name the head with no findings. Findings on the
 head, an unreadable artifact, or a state and a receipt that disagree block. A review of an older
-head is stale: it neither satisfies nor vetoes. A usage-limit notice is not a review. Another bot
+head is stale: it neither satisfies nor vetoes. A usage-limit notice is not a review. With several
+bots listed, each is judged on its own state and receipt, and any bot's block blocks. Another bot
 needs its own adapter with the same verdicts.
 
 With both sources present, either valid one satisfies the review clause and the newest live source

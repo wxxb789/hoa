@@ -245,6 +245,14 @@ MUTATIONS.extend(vocabulary_mutations())
 # Each mutant replaces the imported `bot_review` module while the gate loads, so the matrix drives
 # the real gate over a mutated adapter.
 BOT_MUTATIONS = [
+    ("bot-logins-pooled",
+     "        _evaluate_one(comments, reviews, head, frozenset({login}))",
+     "        _evaluate_one(comments, reviews, head, logins)",
+     "every listed bot's artifacts pool into one state/receipt pair"),
+    ("bot-combine-pass-first",
+     'COMBINE_ORDER: tuple[Verdict, ...] = ("block", "pass", "stale", "absent")',
+     'COMBINE_ORDER: tuple[Verdict, ...] = ("pass", "block", "stale", "absent")',
+     "one bot's pass outweighs another bot's block"),
     ("bot-findings-turn-ignored",
      "    clean = FINDINGS_TURN.search(body) is None",
      "    clean = True",

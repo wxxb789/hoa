@@ -522,6 +522,35 @@ def cells(cell: Callable[..., object], green: tuple, head: str) -> list:
             extra_argv=("--require-cross-model", "--author-model", "author-model"),
         ),
         bot(
+            "two-bots-never-mix-artifacts",
+            [state(head, 4), state(head, 3, status="failed", login=OTHER_BOT)]
+            + [clean_receipt(head[:10], 5, login=OTHER_BOT)],
+            [findings_review(head, 1)],
+            "BLOCKED",
+            "review",
+            "each listed bot is judged on its own state and receipt: one bot's clean state "
+            "cannot pair with another bot's clean receipt",
+            bot_authors=(BOT, OTHER_BOT),
+        ),
+        bot(
+            "two-bots-one-blocks-blocks",
+            clean + [state(head, 5, unresolved=True, login=OTHER_BOT)],
+            [findings_review(head, 4, login=OTHER_BOT)],
+            "BLOCKED",
+            "review",
+            "with two listed bots, one bot's findings block even when the other bot is clean",
+            bot_authors=(BOT, OTHER_BOT),
+        ),
+        bot(
+            "two-bots-one-clean-merges",
+            clean,
+            [],
+            "MERGE-OK",
+            None,
+            "a second listed bot that left nothing does not block a clean first bot",
+            bot_authors=(BOT, OTHER_BOT),
+        ),
+        bot(
             "unparsable-marker-then-clean-bot-merges",
             [unparsable_marker(1), state(head, 3), clean_receipt(head[:10], 4)],
             [],
