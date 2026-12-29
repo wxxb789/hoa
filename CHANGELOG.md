@@ -6,6 +6,14 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **The merge-gate mutation harness runs in about 27 s:** it timed out past its 300 s limit on a
+  loaded Windows box. The verdict matrix isolated each cell's environment with
+  `patch.dict(os.environ, ..., clear=True)`, which rewrote every variable through `putenv` twice per
+  cell; it now sets and restores only the keys the cell controls. Mutants run in a process pool, and
+  a mutant stops at its first violated cell (a clean module still runs every cell, so the call log
+  stays complete). Still 75 mutants, 0 survived; a no-op mutant still survives and fails the run.
+  gdd revision 85.
+
 - **Review-bot evidence in the gdd merge gate:** `pr-merge-check.py` accepts a listed review bot's
   exact-head review as machine review, beside the `machine-review-state:v1` marker. List the login
   with `--bot-review-author` (env `GDD_BOT_REVIEW_AUTHORS`, or `[gdd] bot_review_authors`; default

@@ -22,7 +22,7 @@ import sys
 import tempfile
 import time
 from collections import namedtuple
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -641,10 +641,29 @@ def isolated_config(cell_):
         os.makedirs(os.path.join(root, "hoa"))
         with open(os.path.join(root, "hoa", "skills.toml"), "w", encoding="utf-8") as handle:
             handle.write(cell_.config_text)
-    environ = {key: value for key, value in os.environ.items()
-               if key != "GDD_BOT_REVIEW_AUTHORS"}
-    environ.update(XDG_CONFIG_HOME=root, **(cell_.env or {}))
-    return root, patch.dict(os.environ, environ, clear=True)
+    # Only the keys the cell controls change. `patch.dict(..., clear=True)` rewrote every variable
+    # through putenv twice per cell, which dominated the mutation harness on Windows.
+    environ = {"XDG_CONFIG_HOME": root, **(cell_.env or {})}
+    return root, _scoped_environ(environ, drop=("GDD_BOT_REVIEW_AUTHORS",))
+
+
+@contextmanager
+def _scoped_environ(values, drop=()):
+    """Set `values` and remove `drop` for the block, then restore exactly the prior state."""
+    touched = set(values) | set(drop)
+    saved = {key: os.environ[key] for key in touched if key in os.environ}
+    try:
+        for key in drop:
+            if key not in values:
+                os.environ.pop(key, None)
+        os.environ.update(values)
+        yield
+    finally:
+        for key in touched:
+            if key in saved:
+                os.environ[key] = saved[key]
+            else:
+                os.environ.pop(key, None)
 
 
 def run_cell(module, cell_):
@@ -818,35 +837,41 @@ def check_boundary_cell(module, boundary_cell):
         shutil.rmtree(repo, ignore_errors=True)
 
 
-def evaluate(module):
+def _cell_checks(module):
+    """Each cell's check as a zero-argument call returning (id, problem-or-None), in matrix order."""
+    for cell_ in CELLS:
+        yield lambda c=cell_: (c.id, check_cell(module, c))
+    for stream_cell in STREAM_CELLS:
+        yield lambda c=stream_cell: (c.id, check_stream_cell(module, c))
+    for sh_cell in SH_TRIM_CELLS:
+        yield lambda c=sh_cell: (c.id, check_sh_cell(module, c))
+    for boundary_cell in BOUNDARY_CELLS:
+        yield lambda c=boundary_cell: (c.id, check_boundary_cell(module, c))
+
+
+def evaluate(module, *, first_only=False):
     """Every cell that the module under test violates, as (id, problem).
 
     When recording is on (see `evaluate_with_calls`) the golden call-log comparison is part of this,
-    so the invocations the module issued are judged alongside the cells.
+    so the invocations the module issued are judged alongside the cells. With `first_only`, return
+    as soon as one problem is found: a mutant is killed by any one, and a module with no problem
+    still runs every cell, so its call log is complete.
     """
     problems = declaration_problems(module)
-    for cell_ in CELLS:
-        problem = check_cell(module, cell_)
+    if first_only and problems:
+        return problems[:1]
+    for check in _cell_checks(module):
+        cell_id, problem = check()
         if problem is not None:
-            problems.append((cell_.id, problem))
-    for stream_cell in STREAM_CELLS:
-        problem = check_stream_cell(module, stream_cell)
-        if problem is not None:
-            problems.append((stream_cell.id, problem))
-    for sh_cell in SH_TRIM_CELLS:
-        problem = check_sh_cell(module, sh_cell)
-        if problem is not None:
-            problems.append((sh_cell.id, problem))
-    for boundary_cell in BOUNDARY_CELLS:
-        problem = check_boundary_cell(module, boundary_cell)
-        if problem is not None:
-            problems.append((boundary_cell.id, problem))
+            problems.append((cell_id, problem))
+            if first_only:
+                return problems
     if _calls_seen is not None:
         problems.extend(call_log_problems(set(_calls_seen)))
     return problems
 
 
-def evaluate_with_calls(module):
+def evaluate_with_calls(module, *, first_only=False):
     """`evaluate` over one instrumented run: every call the module issues is compared with the log.
 
     The mutation harness drives each mutant through this, so the snapshot is mutation-tested too: a
@@ -855,7 +880,7 @@ def evaluate_with_calls(module):
     global _calls_seen
     _calls_seen = set()
     try:
-        return evaluate(module)
+        return evaluate(module, first_only=first_only)
     finally:
         _calls_seen = None
 
