@@ -7,7 +7,7 @@
      "hook_errors": 0,
      "id": "codex:preferred",
      "is_subagent": true,
-     "path": "{root}/codex # history\\rollout-preferred.jsonl",
+     "path": "{root}/codex#history/rollout-preferred.jsonl",
      "project": "C-src-Demo",
      "raw_lines": 1,
      "runtime": "codex",
@@ -25,7 +25,7 @@
      "hook_errors": 0,
      "id": "codex:failed-explorer",
      "is_subagent": true,
-     "path": "{root}/codex # history\\thread_history_1.sqlite#thread=failed-explorer",
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=failed-explorer",
      "project": "C-src-Demo",
      "raw_lines": 1,
      "runtime": "codex",
@@ -44,7 +44,7 @@
      "hook_errors": 0,
      "id": "codex:pruned",
      "is_subagent": false,
-     "path": "{root}/codex # history\\thread_history_1.sqlite#thread=pruned",
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=pruned",
      "project": "C-src-Demo",
      "raw_lines": 2,
      "runtime": "codex",
@@ -66,7 +66,7 @@
      "is_subagent": true,
      "l_end": 1,
      "l_start": 1,
-     "path": "{root}/codex # history\\rollout-preferred.jsonl",
+     "path": "{root}/codex#history/rollout-preferred.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
@@ -82,7 +82,7 @@
      "is_subagent": true,
      "l_end": 0,
      "l_start": 0,
-     "path": "{root}/codex # history\\thread_history_1.sqlite#thread=failed-explorer",
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=failed-explorer",
      "project": "C-src-Demo",
      "runtime": "codex",
      "session_id": "codex:failed-explorer",
@@ -95,7 +95,7 @@
      "is_subagent": false,
      "l_end": 1,
      "l_start": 0,
-     "path": "{root}/codex # history\\thread_history_1.sqlite#thread=pruned",
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=pruned",
      "project": "C-src-Demo",
      "runtime": "codex",
      "session_id": "codex:pruned",
@@ -105,7 +105,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "3c4363a4cc3089f2",
+  "sha256": "7be737a128b9acfb",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -113,7 +113,7 @@
      {
       "included_threads": 3,
       "jsonl_backed": 1,
-      "root": "{root}/codex # history",
+      "root": "{root}/codex#history",
       "skipped_threads": 2,
       "sqlite_backed": 2,
       "status": "available"
