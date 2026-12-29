@@ -424,6 +424,16 @@ CATALOGUE = ([(m, SOURCE, False) for m in MUTATIONS]
              + [(m, BOT_SOURCE, True) for m in BOT_MUTATIONS])
 
 
+# ProcessPoolExecutor refuses more than 61 workers on Windows (WaitForMultipleObjects' handle limit).
+WINDOWS_MAX_WORKERS = 61
+
+
+def worker_count(jobs, cpus, platform=sys.platform):
+    """One worker per CPU, at most one per job, within the platform's process-pool limit."""
+    limit = WINDOWS_MAX_WORKERS if platform == "win32" else jobs
+    return max(1, min(jobs, cpus or 1, limit))
+
+
 def main():
     start = time.monotonic()
     gate = matrix.load_gate()
@@ -435,7 +445,7 @@ def main():
         return 1
 
     # Mutants are independent, so they run in parallel; results print in catalogue order.
-    workers = min(len(CATALOGUE), os.cpu_count() or 1)
+    workers = worker_count(len(CATALOGUE), os.cpu_count())
     with ProcessPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(judge, range(len(CATALOGUE))))
     survivors = 0
