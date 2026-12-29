@@ -225,17 +225,30 @@ class Graph:
 # (`sys.addaudithook` "open") found exactly these reads outside the graph. A new scanning test that
 # is missing here is still covered by CI, which always runs the whole suite.
 SCANS: dict[str, tuple[str, ...]] = {
-    ".harness/tests/test_check_file_size.py": ("**",),
-    ".harness/tests/test_check_runner.py": ("**",),
-    ".harness/tests/test_check_skill_hygiene.py": ("**",),
-    ".harness/tests/test_generate_manifests.py": ("**",),
-    "evals/test_judge_trigger_evals.py": ("**",),
-    "skills/gdd/gdd/scripts/tests/test_no_window.py": (
-        "skills/gdd/gdd-consolidate/**",
-        "skills/gdd/gdd/**",
+    ".harness/tests/test_check_file_size.py": (
+        ".harness/**",
+        "evals/**",
+        "paseo-plugins/**",
+        "skills/**",
+        "tests/**",
     ),
-    "tests/hoa_cli/test_personal.py": ("**",),
-    "tests/hoa_cli/test_personal_proposals.py": ("**",),
+    ".harness/tests/test_check_runner.py": ("skills/**",),
+    ".harness/tests/test_check_skill_hygiene.py": ("skills/**",),
+    ".harness/tests/test_generate_manifests.py": ("skills/**",),
+    "evals/test_judge_trigger_evals.py": (
+        "agents/**",
+        "orchestration/**",
+        "prompts/**",
+        "rules/**",
+        "skills/**",
+        "workflows/**",
+    ),
+    "skills/gdd/gdd/scripts/tests/test_no_window.py": (
+        "skills/gdd/gdd/**",
+        "skills/gdd/gdd-consolidate/**",
+    ),
+    "tests/hoa_cli/test_personal.py": ("skills/**",),
+    "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
     "tests/hoa_cli/test_personal_third_party.py": (
         "skills/gdd/core-design/**",
         "skills/gdd/define-goal/**",
