@@ -1,0 +1,7 @@
+{
+ "about": "A store a live writer holds locked is read through an immutable view, with a diagnostic; history show reads it the same way.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--out-dir", "{root}/out"], "lock": ["{root}/agy-sessions/minimal-store/conversation_summaries.db"], "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "agy:conv-min@L0-1"], "lock": ["{root}/agy-sessions/minimal-store/conversation_summaries.db"], "rc": 0}
+ ]
+}

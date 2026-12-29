@@ -1,0 +1,2 @@
+{"join_key": {"repo": "demo-repo", "branch": "feat/enrich", "pr": 108, "commit": "abcdef12", "task_id": "task_123"}, "outcome": "worker_rejected", "summary": "Coordinator rejected delivery due to missing edge-case test."}
+{"join_key": {"branch": "feat/enrich", "task_id": "task_wrong"}, "outcome": "reassigned", "summary": "Should not match any span."}

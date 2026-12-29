@@ -1,0 +1,9 @@
+{
+ "about": "Claude and codex incremental cursor and legacy txt cursor compat.",
+ "steps": [
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude", "--codex-root", "{root}/codex", "--deny-regex", "excluded", "--cursor-file", "{root}/shared-cursor.json", "--attach-brief", "--out-dir", "{root}/out1"], "rc": 0},
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude", "--codex-root", "{root}/codex", "--deny-regex", "excluded", "--cursor-file", "{root}/shared-cursor.json", "--attach-brief", "--out-dir", "{root}/out2"], "rc": 0},
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude", "--cursor-file", "{root}/legacy-cursor.txt", "--out-dir", "{root}/out_txt1"], "rc": 0},
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude", "--cursor-file", "{root}/legacy-cursor.txt", "--out-dir", "{root}/out_txt2"], "mtime_ns": {"{root}/claude/proj/c1.jsonl": 1700000000000000000}, "rc": 0}
+ ]
+}

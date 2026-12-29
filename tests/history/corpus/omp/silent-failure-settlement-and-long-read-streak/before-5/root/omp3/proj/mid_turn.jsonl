@@ -1,0 +1,4 @@
+{"type": "session", "id": "mid"}
+{"type": "message", "message": {"role": "user", "content": "Step 1"}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "Early reply"}]}}
+{"type": "message", "message": {"role": "user", "content": "Step 2 still running"}}

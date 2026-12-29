@@ -1,0 +1,2 @@
+{"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "OLD_2009_CONTENT"}
+{"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Reply OLD_2009_CONTENT"}

@@ -1,0 +1,4 @@
+{"id": "omp:proj:s1@L1-10", "session_id": "omp:proj:s1", "project": "proj", "l_start": 1, "l_end": 10, "has_pivot": false, "text": "SPAN omp:proj:s1@L1-10\n[L2 USER] Implement parser."}
+{"id": "omp:proj:s2@L1-8", "session_id": "omp:proj:s2", "project": "proj", "l_start": 1, "l_end": 8, "has_pivot": false, "text": "SPAN omp:proj:s2@L1-8\n[L8 ASST] Done."}
+{"id": "omp:proj:s1@L9-24", "session_id": "omp:proj:s1", "project": "proj", "l_start": 9, "l_end": 24, "has_pivot": false, "pivot_kinds": ["settlement"], "text": "SPAN omp:proj:s1@L9-24\n[L24 ASST] All checks pass."}
+{"id": "omp:proj:s1@L25-30", "session_id": "omp:proj:s1", "project": "proj", "l_start": 25, "l_end": 30, "has_pivot": false, "text": "SPAN omp:proj:s1@L25-30\n[L30 TOOL_OK] trailing status"}

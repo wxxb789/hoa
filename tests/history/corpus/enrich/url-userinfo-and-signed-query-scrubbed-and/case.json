@@ -1,0 +1,9 @@
+{
+ "about": "Url userinfo and signed query scrubbed and cross record join conflict.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/out-spans.jsonl", "--skeletons", "{root}/skeletons.jsonl", "--skeletons-out", "{root}/out-skels.jsonl"], "rc": 0},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/outcomes.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/out-spans.jsonl", "--skeletons", "{root}/skeletons.jsonl", "--skeletons-out", "{root}/out-spans.jsonl"], "rc": 2},
+  {"argv": ["history", "enrich", "--spans", "{root}/bad-span.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/unused.jsonl"], "rc": 2}
+ ]
+}

@@ -1,0 +1,82 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Base prompt",
+     "hook_errors": 0,
+     "id": "agy:conv-base",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/wal-store/conversation_summaries.db#conversation=conv-base",
+     "project": "repos-wal-app",
+     "providers": [],
+     "raw_lines": 2,
+     "runtime": "agy",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 207,
+      "head": "SESSION agy:conv-base | runtime=agy | project=repos-wal-app | raw_lines=2 | user",
+      "sha256": "5c4ec40f5eda5130"
+     },
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-base@L1-1",
+     "is_subagent": false,
+     "l_end": 1,
+     "l_start": 1,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/wal-store/conversation_summaries.db#conversation=conv-base",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repos-wal-app",
+     "providers": [],
+     "runtime": "agy",
+     "session_id": "agy:conv-base",
+     "stop_anomalies": 0,
+     "text": "SPAN agy:conv-base@L1-1\n[L1 USER] Base prompt\n[L1 ASST] Base reply"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "2d92965a73ce61b9",
+  "stderr": "agy: {root}/agy-sessions/wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "immutable_fallback": true,
+      "included_conversations": 1,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 0,
+      "sqlite_backed": 1,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ }
+]

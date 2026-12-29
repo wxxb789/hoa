@@ -19,6 +19,26 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   one. The verdict matrix gains 42 bot cells (313 cells). The mutation harness gains 27 fail-open
   mutants over the adapter and its wiring (75 total, 0 survived). gdd revision 84.
 
+- **History tests as a contract corpus:** the 16 test files for `src/hoa_cli/history` (history,
+  session events, mirror usage, redaction, OMP eval telemetry; 10,254 formatted lines) become
+  `tests/history/`: 770 lines of code that replay 123 case directories and 93 redaction frames.
+  - `corpus/<group>/<case>/` holds `case.json` (CLI steps, expected exit codes, optional `env`,
+    `lock`, `delete`, `rename`, `mtime_ns`), an `input/` tree and `expected.json`. SQLite stores
+    are SQL seeds built at test time (`<db>.wal.sql` adds uncheckpointed WAL frames); a busy store
+    is a real exclusive lock. A golden is a canonical digest: long text and row lists keep their
+    size, a hash and an excerpt, and each step carries a hash of the full output. Add a case by
+    adding a directory; regenerate goldens only on purpose with `HOA_UPDATE_GOLDEN=1`.
+  - `test_invariants.py` checks every case under generated variants: a cursor resumed at up to
+    six cut points reports the sessions of one full scan, a re-run rewrites the same files, and
+    damaged or empty logs (`.zst` included) end with the case's exit code and no traceback. The
+    golden replay also asserts that no secret planted in a case's input reaches any output; a
+    planted token is committed as `{gh-token-<c>}` and expanded at replay, so the public tree
+    holds no token-shaped string.
+  - Over 1,000 seeded mutants the new suite kills 818 (the old one 760, none lost); it catches
+    all ten review-fix regressions replayed from recent history (the old suite caught six).
+  - `compile_patterns` no longer accepts `None`: its only caller passes a tuple.
+||||||| ee2e3baa
+
 - **One Session identity; schema-only tool errors (Goal 0021):** mining span ids, usage records,
   `mirror analyze` task sessions, Mirror profile evidence, and the rubric bridge all name a
   **Session** `{host}:{native_session_id}` (`claude`, `codex`, `omp`, `pi`, `agy`). A **Subagent

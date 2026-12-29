@@ -1,0 +1,3 @@
+{"type": "session", "id": "sess-AAAA"}
+{"type": "message", "message": {"role": "user", "content": "ORIG_PROMPT_1111"}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "ORIG_REPLY_1111"}]}}

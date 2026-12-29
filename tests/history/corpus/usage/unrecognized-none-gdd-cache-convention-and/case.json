@@ -1,0 +1,7 @@
+{
+ "about": "Gdd cache convention and authoritative total[unrecognized-None].",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/cohort", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

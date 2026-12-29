@@ -1,0 +1,6 @@
+{
+ "about": "Codex rollout prefers completed items and keeps physical lines.",
+ "steps": [
+  {"argv": ["history", "extract", "--out-dir", "{root}/out", "--codex-root", "{root}", "--allow-regex", "^C:\\\\src\\\\Demo", "--deny-regex", "\\\\Excluded$"], "rc": 0}
+ ]
+}

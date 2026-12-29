@@ -1,0 +1,6 @@
+{
+ "about": "A store whose directory name needs URI escaping ('#') still opens read-only.",
+ "steps": [
+  {"argv": ["history", "extract", "--out-dir", "{root}/out", "--codex-root", "{root}/codex#history", "--allow-regex", "^C:\\\\src\\\\Demo", "--deny-regex", "\\\\Excluded$", "--redact-regex", "private\\.example"], "rc": 0, "rename": {"{root}/codex-history": "{root}/codex#history"}}
+ ]
+}

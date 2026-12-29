@@ -1,0 +1,22 @@
+[
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "b29f6436240b0630",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1532,
+   "sha256": "aab3b347a6c7cbb2"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "6ef0a36854fb6882",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1532,
+   "sha256": "96c5dcbe651f42b5"
+  }
+ }
+]

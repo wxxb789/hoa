@@ -1,0 +1,4 @@
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "r24", "name": "read", "input": {"path": "src/c24.py"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r24", "is_error": false, "content": "IN_WIN_CLAUDE_24"}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "r25", "name": "read", "input": {"path": "src/c25.py"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r25", "is_error": false, "content": "IN_WIN_CLAUDE_25"}]}}

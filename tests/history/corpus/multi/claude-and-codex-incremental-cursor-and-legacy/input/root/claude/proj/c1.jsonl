@@ -1,0 +1,3 @@
+{"type": "user", "message": {"role": "user", "content": "CLAUDE_CONTRACT: Fix parser."}}
+{"type": "assistant", "message": {"role": "assistant", "model": "vendor/claude-fast", "content": [{"type": "tool_use", "id": "tu1", "name": "bash", "input": {"command": "pytest -q"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "is_error": false, "content": "ok"}]}}

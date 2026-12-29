@@ -1,0 +1,9 @@
+{
+ "about": "Mining usage and profile agree on one antigravity session.",
+ "shared": ["agy-session"],
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-session", "--out-dir", "{root}/extract"], "rc": 0},
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--agy-root", "{root}/agy-session", "--format", "json"], "delete": ["{root}/extract/extract-manifest.json", "{root}/extract/skeletons.jsonl", "{root}/extract/spans.jsonl"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/agy-session/brain/example-conversation-0001/.system_generated/logs/transcript_full.jsonl", "--json"], "rc": 0}
+ ]
+}

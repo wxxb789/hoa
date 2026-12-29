@@ -1,0 +1,12 @@
+{
+ "about": "Model and provider regex filters.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/all"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/model", "--model-regex", "small"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/provider", "--provider-regex", "hosted"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/both", "--model-regex", "small", "--provider-regex", "hosted"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/no-stale-pair", "--model-regex", "other-model", "--provider-regex", "acme"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/repeat", "--model-regex", "small", "--model-regex", "big"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--out-dir", "{root}/require-present-provider", "--model-regex", "other-model", "--provider-regex", ".*"], "rc": 0}
+ ]
+}

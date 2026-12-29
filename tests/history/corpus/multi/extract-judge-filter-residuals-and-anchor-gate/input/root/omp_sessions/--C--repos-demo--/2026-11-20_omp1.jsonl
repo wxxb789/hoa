@@ -1,0 +1,4 @@
+{"type": "session", "version": 3, "id": "omp1", "cwd": "C:\\repos\\demo"}
+{"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "<system-reminder>Today</system-reminder>Run unit tests"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "pytest -q"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "5 passed"}]}}

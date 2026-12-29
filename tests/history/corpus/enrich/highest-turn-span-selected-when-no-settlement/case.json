@@ -1,0 +1,6 @@
+{
+ "about": "Highest turn span selected when no settlement marker.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/enriched.jsonl"], "rc": 0}
+ ]
+}

@@ -1,0 +1,47 @@
+[
+ {
+  "files": {
+   "bytes": 195,
+   "sha256": "316a5e7f966e04d9"
+  },
+  "rc": 0,
+  "sha256": "dab0ad76a954e6db",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [
+     {
+      "included_threads": 4,
+      "jsonl_backed": 4,
+      "root": "{root}/codex-home",
+      "skipped_threads": 0,
+      "sqlite_backed": 0,
+      "status": "available"
+     }
+    ],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 3,
+   "since": null,
+   "skeleton_count": 4,
+   "span_count": 4
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "a4aa4e1708270c72",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1618,
+   "sha256": "b269d8cb2e5791ce"
+  }
+ }
+]

@@ -1,0 +1,7 @@
+{
+ "about": "Incremental cursor counts only in window tool calls.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/cursor.json", "--omp-eval-telemetry", "--out-dir", "{root}/out1"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/cursor.json", "--omp-eval-telemetry", "--out-dir", "{root}/out2"], "rc": 0}
+ ]
+}

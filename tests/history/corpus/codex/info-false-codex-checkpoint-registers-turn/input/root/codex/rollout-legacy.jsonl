@@ -1,0 +1,5 @@
+{"type": "session_meta", "payload": {"id": "legacy-thread"}}
+{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 100, "output_tokens": 10}, "turn_count": 1}}}
+{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 50, "output_tokens": 10}, "total_token_usage": {"input_tokens": 150, "output_tokens": 20}, "turn_count": 2}}}
+{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 50, "output_tokens": 10}, "turn_count": 2}}}
+{"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 20, "output_tokens": 10}, "turn_count": 3}}}

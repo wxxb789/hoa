@@ -1,0 +1,1 @@
+{"join_key": {"session_id": "omp:proj:s1"}, "outcome": "review_p1", "severity": "p1", "summary": "Reviewer found skipped integration gate and weakened assertion.", "source": "pr-review", "url": "https://example.org/org/repo/pull/42", "timestamp": "2026-12-08T10:00:00Z"}

@@ -1,0 +1,12 @@
+{
+ "about": "Json line offset cursor incremental resume truncation and guards.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--min-lines", "3", "--cursor-file", "{root}/cursor.json", "--attach-brief", "--out-dir", "{root}/out1"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--min-lines", "3", "--cursor-file", "{root}/cursor.json", "--attach-brief", "--out-dir", "{root}/out2"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/cursor.json", "--model-regex", "fast-model", "--attach-brief", "--out-dir", "{root}/out3"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/cursor.json", "--model-regex", "fast-model", "--attach-brief", "--out-dir", "{root}/out3b"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/cursor.json", "--attach-brief", "--out-dir", "{root}/out4"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/bad.json", "--out-dir", "{root}/out_bad_cur"], "rc": 2},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--cursor-file", "{root}/legacy-ts.json", "--out-dir", "{root}/out_upgrade"], "rc": 0}
+ ]
+}

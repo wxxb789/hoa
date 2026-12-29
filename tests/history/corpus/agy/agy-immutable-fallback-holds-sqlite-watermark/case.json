@@ -1,0 +1,7 @@
+{
+ "about": "Agy immutable fallback holds sqlite watermark and recovers wal records.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out1"], "lock": ["{root}/agy-sessions/wal-store/conversation_summaries.db"], "rc": 0},
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out2"], "rc": 0}
+ ]
+}

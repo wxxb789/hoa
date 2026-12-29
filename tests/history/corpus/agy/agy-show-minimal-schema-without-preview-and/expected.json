@@ -1,0 +1,85 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Minimal title",
+     "hook_errors": 0,
+     "id": "agy:conv-min",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/minimal-store/conversation_summaries.db#conversation=conv-min",
+     "project": "repos-min-app",
+     "providers": [],
+     "raw_lines": 2,
+     "runtime": "agy",
+     "stop_anomalies": 1,
+     "text": {
+      "chars": 213,
+      "head": "SESSION agy:conv-min | runtime=agy | project=repos-min-app | raw_lines=2 | user_",
+      "sha256": "e6b4df009a4078dc"
+     },
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-min@L0-1",
+     "is_subagent": false,
+     "l_end": 1,
+     "l_start": 0,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/minimal-store/conversation_summaries.db#conversation=conv-min",
+     "project": "repos-min-app",
+     "providers": [],
+     "runtime": "agy",
+     "session_id": "agy:conv-min",
+     "stop_anomalies": 1,
+     "text": "SPAN agy:conv-min@L0-1\n[L0 USER] Minimal title\n[L1 ASST_STOP stop=error]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "46c11a1d5426db19",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 1,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 0,
+      "sqlite_backed": 1,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "79ad4ae2204d3970",
+  "stderr": "",
+  "stdout": "== agy:conv-min@L0-1 | {root}/agy-sessions/minimal-store/conversation_summaries.db#conversation=conv-min | ordinal0-1\n0\tTITLE\tMinimal title\n1\tSTATUS\tERROR\n"
+ }
+]

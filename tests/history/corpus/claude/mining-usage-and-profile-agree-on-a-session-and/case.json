@@ -1,0 +1,12 @@
+{
+ "about": "Mining usage and profile agree on a session and its subagents.",
+ "shared": ["claude-session"],
+ "steps": [
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude-session", "--out-dir", "{root}"], "rc": 0},
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--claude-root", "{root}/claude-session", "--format", "json"], "delete": ["{root}/extract-manifest.json", "{root}/skeletons.jsonl", "{root}/spans.jsonl"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/claude-session/project/example-session-0001.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/claude-session/project/example-session-0001/subagents/agent-plain1.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/claude-session/project/example-session-0001/subagents/agent-deep2.jsonl", "--json"], "rc": 0},
+  {"argv": ["mirror", "profile", "--data-origin", "synthetic", "--session", "{root}/claude-session/project/example-session-0001/subagents/workflows/wf_example0001/agent-flow1.jsonl", "--json"], "rc": 0}
+ ]
+}

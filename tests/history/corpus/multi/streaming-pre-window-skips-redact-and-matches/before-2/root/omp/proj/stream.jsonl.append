@@ -1,0 +1,6 @@
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r21", "name": "read", "arguments": {"path": "src/f21.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r21", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "IN_WIN_OMP_21"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r22", "name": "read", "arguments": {"path": "src/f22.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r22", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "IN_WIN_OMP_22"}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "r23", "name": "read", "arguments": {"path": "src/f23.py"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "r23", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "IN_WIN_OMP_23"}]}}

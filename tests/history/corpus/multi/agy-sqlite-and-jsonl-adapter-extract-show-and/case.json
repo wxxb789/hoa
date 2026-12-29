@@ -1,0 +1,7 @@
+{
+ "about": "Agy sqlite and jsonl adapter extract show and env default.",
+ "steps": [
+  {"argv": ["history", "extract", "--deny-regex", "private-vault", "--out-dir", "{root}/out"], "env": {"HOA_HISTORY_AGY_DIR": "{root}/agy-sessions"}, "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "agy:conv-sqlite-2@L1-1"], "rc": 0}
+ ]
+}

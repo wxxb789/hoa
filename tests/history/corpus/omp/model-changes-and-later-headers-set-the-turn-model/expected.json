@@ -1,0 +1,109 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Count the files.",
+     "hook_errors": 0,
+     "id": "omp:omp-switch",
+     "is_subagent": false,
+     "models": [
+      "alpha-id",
+      "beta"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/project/switch.jsonl",
+     "project": "project",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 9,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 298,
+      "head": "SESSION omp:omp-switch | runtime=omp | project=project | raw_lines=9 | user_turn",
+      "sha256": "62b4044881989d26"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 3
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:omp-switch@L2-9",
+     "is_subagent": false,
+     "l_end": 9,
+     "l_start": 2,
+     "models": [
+      "alpha-id",
+      "beta"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/project/switch.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "project",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:omp-switch",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:omp-switch@L2-9\n[L2 USER] Count the files.\n[L3 ASST] Counting.\n[L5 USER] Again, faster.\n[L6 ASST] Done.\n[L8 USER] One more.\n[L9 ASST] Sure."
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "5e27332c4dfdd6ed",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "b6e312f17450904d",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1610,
+   "sha256": "da265f914e06b453"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "8ce3a39b5e1fa762",
+  "stderr": "",
+  "stdout": {
+   "bytes": 946,
+   "sha256": "dc670f835754c6f2"
+  }
+ }
+]

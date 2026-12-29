@@ -1,0 +1,81 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Run checks",
+     "hook_errors": 0,
+     "id": "codex:r1",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/sessions/2026/rollout-r1.jsonl",
+     "project": "C-src-Demo",
+     "providers": [],
+     "raw_lines": 6,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 270,
+      "head": "SESSION codex:r1 | runtime=codex | project=C-src-Demo | raw_lines=6 | user_turns",
+      "sha256": "a1f3dd92c11cff26"
+     },
+     "tool_calls": 1,
+     "tool_errors": 1,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "codex:r1@L3-6",
+     "is_subagent": false,
+     "l_end": 6,
+     "l_start": 3,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/sessions/2026/rollout-r1.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "C-src-Demo",
+     "providers": [],
+     "runtime": "codex",
+     "session_id": "codex:r1",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:r1@L3-6\n[L3 USER] Run checks\n[L5 TOOL_ERR exec(check --fast)] exit=17 assertion mismatch\n[L6 ASST] Fixed the assertion."
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "5c229895bef62875",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [
+     {
+      "included_threads": 1,
+      "jsonl_backed": 1,
+      "root": "{root}",
+      "skipped_threads": 1,
+      "sqlite_backed": 0,
+      "status": "available"
+     }
+    ],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ }
+]

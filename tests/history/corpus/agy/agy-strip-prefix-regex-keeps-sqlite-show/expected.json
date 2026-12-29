@@ -1,0 +1,131 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "hook_errors": 0,
+     "id": "agy:conv-strip-only-user",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-only-user",
+     "project": "repos-strip-app",
+     "providers": [],
+     "raw_lines": 2,
+     "runtime": "agy",
+     "stop_anomalies": 1,
+     "text": {
+      "chars": 203,
+      "head": "SESSION agy:conv-strip-only-user | runtime=agy | project=repos-strip-app | raw_l",
+      "sha256": "7511a7ac61ea0095"
+     },
+     "tool_errors": 0,
+     "user_turns": 0
+    },
+    {
+     "hook_errors": 0,
+     "id": "agy:conv-strip-user-with-agent",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-user-with-agent",
+     "project": "repos-strip-app",
+     "providers": [],
+     "raw_lines": 3,
+     "runtime": "agy",
+     "stop_anomalies": 1,
+     "text": {
+      "chars": 241,
+      "head": "SESSION agy:conv-strip-user-with-agent | runtime=agy | project=repos-strip-app |",
+      "sha256": "61ece8be3310dc15"
+     },
+     "tool_errors": 0,
+     "user_turns": 0
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-strip-only-user@L1-1",
+     "is_subagent": false,
+     "l_end": 1,
+     "l_start": 1,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-only-user",
+     "project": "repos-strip-app",
+     "providers": [],
+     "runtime": "agy",
+     "session_id": "agy:conv-strip-only-user",
+     "stop_anomalies": 1,
+     "text": "SPAN agy:conv-strip-only-user@L1-1\n[L1 ASST_STOP stop=error]"
+    },
+    {
+     "has_pivot": true,
+     "id": "agy:conv-strip-user-with-agent@L0-2",
+     "is_subagent": false,
+     "l_end": 2,
+     "l_start": 0,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-user-with-agent",
+     "project": "repos-strip-app",
+     "providers": [],
+     "runtime": "agy",
+     "session_id": "agy:conv-strip-user-with-agent",
+     "stop_anomalies": 1,
+     "text": "SPAN agy:conv-strip-user-with-agent@L0-2\n[L0 ASST] Surviving agent reply\n[L2 ASST_STOP stop=error]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "b2584afcd573fada",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 2,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 2,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "ebd60844b8dbcbff",
+  "stderr": "",
+  "stdout": "== agy:conv-strip-only-user@L1-1 | {root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-only-user | ordinal1-1\n1\tSTATUS\tERROR\n"
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "0aba6d2c68869a98",
+  "stderr": "",
+  "stdout": {
+   "chars": 229,
+   "head": "== agy:conv-strip-user-with-agent@L0-2 | {root}/agy-sessions/strip-store/convers",
+   "sha256": "aaef611284a31e32"
+  }
+ }
+]

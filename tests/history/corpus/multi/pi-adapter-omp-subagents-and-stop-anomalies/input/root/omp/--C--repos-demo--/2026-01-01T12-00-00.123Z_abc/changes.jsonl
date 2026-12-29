@@ -1,0 +1,3 @@
+{"type": "session"}
+{"type": "message", "message": {"role": "user", "content": "CHANGES_NOISE"}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "CHANGES_NOISE"}]}}

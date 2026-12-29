@@ -1,0 +1,7 @@
+{
+ "about": "Corrupt gdd ledger invalidates cohort and breakdown costs[2026-01-01T11:00:00Z\\tdemo\\t0002\\t\\taaa\\tbbb\\t-\\t-\\t0\\t0\\t0\\tverify\\trun=lost\\n-invalid dispatch stage ''].",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/cohort", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

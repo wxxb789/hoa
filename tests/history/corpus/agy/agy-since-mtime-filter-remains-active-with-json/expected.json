@@ -1,0 +1,100 @@
+[
+ {
+  "files": {
+   "{root}/cursor.json": {
+    "files": {
+     "{root}/agy-sessions/since-store/brain/conv-fresh/.system_generated/logs/transcript_full.jsonl": {
+      "brief_excerpt": "FRESH_CONTENT",
+      "head_sha256": "2e09433a4a3edafb64779d7255d361e6c8ec495f92c1dc442490fbfcf926851e",
+      "lines": 2,
+      "mtime_ns": "<mtime>",
+      "size": 184
+     }
+    },
+    "last_run_at": "<now>",
+    "version": 3
+   },
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "FRESH_CONTENT",
+     "hook_errors": 0,
+     "id": "agy:conv-fresh",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/since-store/brain/conv-fresh/.system_generated/logs/transcript_full.jsonl",
+     "project": "repos-demo-app",
+     "providers": [],
+     "raw_lines": 2,
+     "runtime": "agy",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 220,
+      "head": "SESSION agy:conv-fresh | runtime=agy | project=repos-demo-app | raw_lines=2 | us",
+      "sha256": "8955c29b7d602c45"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "unsupported": [
+      "unsupported: antigravity lacks subagent link"
+     ],
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-fresh@L1-2",
+     "is_subagent": false,
+     "l_end": 2,
+     "l_start": 1,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/since-store/brain/conv-fresh/.system_generated/logs/transcript_full.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repos-demo-app",
+     "providers": [],
+     "runtime": "agy",
+     "session_id": "agy:conv-fresh",
+     "stop_anomalies": 0,
+     "text": "SPAN agy:conv-fresh@L1-2\n[L1 USER] FRESH_CONTENT\n[L2 ASST] Reply FRESH_CONTENT"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "5cdca6d74d0e6d89",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 1,
+      "jsonl_backed": 1,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_last_run_at": "2026-01-01T00:00:00",
+   "cursor_version": 3,
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": "2026-01-01T00:00:00",
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ }
+]

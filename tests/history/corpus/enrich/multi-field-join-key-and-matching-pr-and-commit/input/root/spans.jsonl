@@ -1,0 +1,2 @@
+{"id": "sA@L1-12", "session_id": "sA", "project": "demo-repo", "branch": "feat/enrich", "pr": "#108", "commit": "abcdef1234567890abcdef1234567890abcdef12", "metadata": {"task_id": "task_123"}, "l_start": 1, "l_end": 12, "has_pivot": false, "text": "SPAN sA@L1-12\nworker finished"}
+{"id": "sB@L1-12", "session_id": "sB", "project": "demo-repo", "branch": "feat/other", "pr": "108", "commit": "abcdef1234567890abcdef1234567890abcdef12", "metadata": {"task_id": "task_999"}, "l_start": 1, "l_end": 12, "has_pivot": false, "text": "SPAN sB@L1-12\nother branch"}

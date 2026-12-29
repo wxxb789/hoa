@@ -1,0 +1,6 @@
+{
+ "about": "Agy since mtime filter remains active with json cursor.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/cursor.json", "--since", "2026-01-01", "--out-dir", "{root}/out"], "mtime_ns": {"{root}/agy-sessions/since-store/brain/conv-old-2009/.system_generated/logs/transcript_full.jsonl": 1234567890000000000}, "rc": 0}
+ ]
+}

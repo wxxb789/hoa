@@ -1,0 +1,7 @@
+{
+ "about": "Overlapping usage roots count each file once[False-omp].",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--omp-root", "{root}/omp", "--omp-root", "{root}/omp/project", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

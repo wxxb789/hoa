@@ -1,0 +1,1 @@
+{"name": "run-review", "agent": "omp", "session_id": null, "state": "done", "exit": 0, "started": "2026-12-21T10:00:00Z", "ended": "2026-12-21T10:00:01Z", "run_dir": null, "resumed_from": null, "duration_s": 1.0, "observed_provider": "acme", "observed_model": "fixture-model", "turns": 1, "usage": {"input_tokens": 5, "output_tokens": 5, "cache_read_tokens": 0, "total_tokens": 10}}

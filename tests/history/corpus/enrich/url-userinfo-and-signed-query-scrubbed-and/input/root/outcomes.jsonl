@@ -1,0 +1,2 @@
+{"join_key": {"repo": "demo-repo", "branch": "feat/split-key"}, "outcome": "ci_failed", "summary": "Signed artifact URL failed.", "url": "https://user:superpass@example.org/artifacts/log.txt?X-Amz-Signature=deadbeef&sig=abc123&page=1"}
+{"join_key": {"branch": "feat/target"}, "outcome": "review_p1", "summary": "Must not match conflicting session."}

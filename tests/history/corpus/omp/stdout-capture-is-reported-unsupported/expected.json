@@ -1,0 +1,186 @@
+[
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "cb13b1a243e647bb",
+  "stderr": "",
+  "stdout": {
+   "cohort": {
+    "data_origin": "synthetic",
+    "name": "cohort"
+   },
+   "data_origin": "synthetic",
+   "distributions": {
+    "task_cost_usd": {
+     "ci_high": null,
+     "ci_low": null,
+     "ci_method": null,
+     "excluded_unknown": 0,
+     "iqr": null,
+     "max": null,
+     "median": null,
+     "min": null,
+     "n": 0,
+     "p90": null,
+     "q1": null,
+     "q3": null,
+     "uncertainty_warning": "n=0: no samples"
+    },
+    "task_latency_ms": {
+     "ci_high": null,
+     "ci_low": null,
+     "ci_method": null,
+     "excluded_unknown": 0,
+     "iqr": null,
+     "max": null,
+     "median": null,
+     "min": null,
+     "n": 0,
+     "p90": null,
+     "q1": null,
+     "q3": null,
+     "uncertainty_warning": "n=0: no samples"
+    },
+    "task_total_tokens": {
+     "ci_high": null,
+     "ci_low": null,
+     "ci_method": null,
+     "excluded_unknown": 0,
+     "iqr": null,
+     "max": null,
+     "median": null,
+     "min": null,
+     "n": 0,
+     "p90": null,
+     "q1": null,
+     "q3": null,
+     "uncertainty_warning": "n=0: no samples"
+    }
+   },
+   "outcomes": {
+    "accepted_results": null,
+    "cost_per_accepted_result": {
+     "provenance": "unknown",
+     "reason": "no outcome records",
+     "status": "no_outcomes",
+     "value_tokens": null,
+     "value_usd": null
+    },
+    "first_pass": {
+     "known": 0,
+     "passed": 0,
+     "rate": null
+    },
+    "human_interventions": null,
+    "present": false,
+    "regressions": null,
+    "rework_count": null,
+    "task_ids": [],
+    "tasks_with_outcomes": 0,
+    "unique_defects_by_severity": {
+     "critical": null,
+     "high": null,
+     "low": null,
+     "medium": null
+    },
+    "unique_defects_total": null,
+    "verified_outcomes": null,
+    "verified_outcomes_breakdown": {
+     "accepted_results": null,
+     "unique_defects_total": null
+    }
+   },
+   "sources": [
+    {
+     "errors": [
+      "run.jsonl: unsupported: omp stdout capture is not a session log"
+     ],
+     "files": 1,
+     "root": "omp",
+     "session_facts": {
+      "tool_calls": 0,
+      "tool_errors": 0,
+      "user_turns": 0
+     },
+     "sessions": 1,
+     "sessions_with_usage": 0,
+     "skipped_lines": 0,
+     "snapshot_modes": {
+      "cumulative_deduped": 0,
+      "delta": 0
+     },
+     "source": "omp",
+     "status": "ok",
+     "turns_total": 0,
+     "turns_with_usage": 0,
+     "unsupported": [
+      "unsupported: omp stdout capture is not a session log"
+     ]
+    }
+   ],
+   "summary": {
+    "cost": {
+     "complete": false,
+     "estimated": {
+      "effective_date": null,
+      "records": 0,
+      "source": null,
+      "usd": null
+     },
+     "priced": {
+      "effective_date": null,
+      "records": 0,
+      "source": null,
+      "usd": null
+     },
+     "provenance": "unknown",
+     "records": 0,
+     "total_known_usd": null,
+     "total_usd": null,
+     "unknown": {
+      "reasons": {},
+      "records": 0,
+      "usd": null
+     }
+    },
+    "coverage": {
+     "sessions_pct": null,
+     "turns_pct": null
+    },
+    "latency_ms": {
+     "median_ms": null,
+     "p90_ms": null,
+     "records_with_latency": 0,
+     "total_ms": null
+    },
+    "models": {},
+    "provider_models": {},
+    "providers": {},
+    "sessions": 0,
+    "tasks": 0,
+    "tokens": {
+     "cache_read_tokens": null,
+     "cache_write_tokens": null,
+     "input_tokens": null,
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "total_tokens": null
+    },
+    "turns_total": 0,
+    "turns_with_token_breakdown": 0,
+    "turns_with_usage": 0
+   },
+   "tasks": [],
+   "warnings": [
+    {
+     "code": "incomplete_source",
+     "reason": "omp source 'omp' could not be read completely"
+    },
+    {
+     "code": "synthetic_data",
+     "reason": "synthetic labeled scenario data; not personal measured evidence"
+    }
+   ]
+  }
+ }
+]

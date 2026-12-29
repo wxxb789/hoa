@@ -1,0 +1,3 @@
+{"join_key": {"project": "demo-repo"}, "outcome": "clean_merged", "summary": ""}
+{"join_key": {"project": "demo-repo"}, "outcome": "review_p1_{gh-token-c}\nnewline", "severity": "p1_sk-dddddddddddddddddddddddddddd", "source": "pr-review\nline2", "timestamp": "2026-12-08T10:00:00Z", "summary": "Caught missing edge-case validation."}
+{"join_key": {"project": "demo-repo"}, "outcome": "review_p1_{gh-token-c}\nnewline", "severity": "p1_sk-dddddddddddddddddddddddddddd", "source": "pr-review\nline2", "timestamp": "2026-12-08T10:00:00Z", "summary": "Caught missing edge-case validation."}

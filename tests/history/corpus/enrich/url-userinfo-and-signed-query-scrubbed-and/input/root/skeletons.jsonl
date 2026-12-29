@@ -1,0 +1,2 @@
+{"id": "s1", "branch": "feat/split-key", "text": "SESSION s1\nok"}
+{"id": "s_conflict", "branch": "feat/target", "text": "SESSION s_conflict\nok"}

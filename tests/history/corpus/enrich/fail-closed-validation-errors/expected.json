@@ -1,0 +1,65 @@
+[
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/malformed_json.jsonl:1: invalid JSON\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/missing_join_key.jsonl:record 1: 'join_key' must be a non-empty JSON object\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/empty_join_key.jsonl:record 1: 'join_key' must be a non-empty JSON object\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/unknown_join_key_field.jsonl:record 1: unsupported join_key field 'host' (allowed: branch, commit, pr, project, repo, session_id, task_id)\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/empty_join_key_value.jsonl:record 1: join_key.session_id must be non-empty\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/missing_outcome.jsonl:record 1: 'outcome' must be a non-empty string\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/missing_summary.jsonl:record 1: 'summary' must be a string\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: {root}/bad_is_negative_type.jsonl:record 1: 'is_negative' must be a boolean when provided\n",
+  "stdout": []
+ },
+ {
+  "files": {},
+  "rc": 2,
+  "sha256": "a683096011db3975",
+  "stderr": "hoa history enrich: --skeletons and --skeletons-out must be provided together\n",
+  "stdout": []
+ }
+]

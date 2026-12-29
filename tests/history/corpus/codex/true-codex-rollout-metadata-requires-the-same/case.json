@@ -1,0 +1,7 @@
+{
+ "about": "Codex rollout metadata requires the same response id[True].",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

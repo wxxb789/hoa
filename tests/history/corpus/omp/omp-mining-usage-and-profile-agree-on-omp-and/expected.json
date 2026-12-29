@@ -1,0 +1,220 @@
+[
+ {
+  "files": {
+   "{root}/extract-manifest.json": "=stdout",
+   "{root}/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Try another way.",
+     "hook_errors": 0,
+     "id": "omp:omp-fork",
+     "is_subagent": false,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": "omp:omp-main",
+     "path": "{root}/omp-pi-session/omp/project/fork.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "raw_lines": 7,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 242,
+      "head": "SESSION omp:omp-fork | runtime=omp | project=project | raw_lines=7 | user_turns=",
+      "sha256": "183be1e67c11c71f"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Subtask: list files.",
+     "hook_errors": 0,
+     "id": "omp:omp-worker",
+     "is_subagent": true,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": "omp:omp-main",
+     "path": "{root}/omp-pi-session/omp/project/main/worker.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "raw_lines": 4,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 249,
+      "head": "SESSION omp:omp-worker | runtime=omp | project=project | raw_lines=4 | user_turn",
+      "sha256": "74c8289c84c7a421"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Run the tests.",
+     "hook_errors": 0,
+     "id": "omp:omp-main",
+     "is_subagent": false,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp-pi-session/omp/project/main.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "raw_lines": 11,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 376,
+      "head": "SESSION omp:omp-main | runtime=omp | project=project | raw_lines=11 | user_turns",
+      "sha256": "9c815a8334f601ac"
+     },
+     "tool_calls": 3,
+     "tool_errors": 2,
+     "user_turns": 1
+    }
+   ],
+   "{root}/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:omp-fork@L5-7",
+     "is_subagent": false,
+     "l_end": 7,
+     "l_start": 5,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": "omp:omp-main",
+     "path": "{root}/omp-pi-session/omp/project/fork.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:omp-fork",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:omp-fork@L5-7\n[L5 USER] Try another way.\n[L6 ASST] Trying.\n[L6 TOOL_OK bash(ls)]"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:omp-worker@L2-4",
+     "is_subagent": true,
+     "l_end": 4,
+     "l_start": 2,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": "omp:omp-main",
+     "path": "{root}/omp-pi-session/omp/project/main/worker.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:omp-worker",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:omp-worker@L2-4\n[L2 USER] Subtask: list files.\n[L3 ASST] Listing.\n[L3 TOOL_OK bash(ls)]"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:omp-main@L2-9",
+     "is_subagent": false,
+     "l_end": 9,
+     "l_start": 2,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp-pi-session/omp/project/main.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:omp-main",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 222,
+      "head": "SPAN omp:omp-main@L2-9\n[L2 USER] Run the tests.\n[L3 ASST] Running.\n[L3->4 TOOL_E",
+      "sha256": "b4d1ec37b95f4b50"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "0cc47b270f46abdb",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp-pi-session/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 3,
+   "since": null,
+   "skeleton_count": 3,
+   "span_count": 3
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "12c5135ca832c616",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1516,
+   "sha256": "0fd131871e4542a6"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "31c388da186303e5",
+  "stderr": "",
+  "stdout": {
+   "bytes": 677,
+   "sha256": "0bbf0028a6b4ae78"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "8bac675c577d5a8a",
+  "stderr": "",
+  "stdout": {
+   "bytes": 677,
+   "sha256": "a1dcb0203052d866"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "ff9bfdf07435b519",
+  "stderr": "",
+  "stdout": {
+   "bytes": 695,
+   "sha256": "ac3232a5d923346f"
+  }
+ }
+]

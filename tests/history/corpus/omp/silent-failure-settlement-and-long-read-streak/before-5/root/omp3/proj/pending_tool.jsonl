@@ -1,0 +1,3 @@
+{"type": "session", "id": "pending_tool"}
+{"type": "message", "message": {"role": "user", "content": "Inspect failure"}}
+{"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "text", "text": "I will inspect the failure now."}, {"type": "toolCall", "id": "c2", "name": "bash", "arguments": {"command": "pytest -q"}}]}}

@@ -1,0 +1,7 @@
+{
+ "about": "Show readable formats jsonl backed agy transcript records.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-store", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "--format", "readable", "agy:conv-readable@L1-5"], "rc": 0}
+ ]
+}

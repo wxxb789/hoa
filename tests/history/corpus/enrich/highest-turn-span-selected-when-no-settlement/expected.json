@@ -1,0 +1,54 @@
+[
+ {
+  "files": {
+   "{root}/enriched.jsonl": [
+    {
+     "has_pivot": false,
+     "id": "s1@L1-10",
+     "l_end": 10,
+     "l_start": 1,
+     "session_id": "s1",
+     "text": "SPAN s1@L1-10\nstart"
+    },
+    {
+     "external_outcomes": [
+      {
+       "is_negative": true,
+       "outcome": "ci_failed",
+       "summary": "CI failed on lint step."
+      }
+     ],
+     "has_pivot": true,
+     "id": "s1@L20-40",
+     "l_end": 40,
+     "l_start": 20,
+     "pivot_kinds": [
+      "external_outcome"
+     ],
+     "session_id": "s1",
+     "text": "SPAN s1@L20-40\nfinal\n[EXTERNAL_OUTCOME]\noutcome=ci_failed | polarity=negative\nCI failed on lint step.\n[/EXTERNAL_OUTCOME]"
+    },
+    {
+     "has_pivot": false,
+     "id": "s1@L11-19",
+     "l_end": 19,
+     "l_start": 11,
+     "session_id": "s1",
+     "text": "SPAN s1@L11-19\nmiddle"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "e3ec4d96f614c6ed",
+  "stderr": "",
+  "stdout": {
+   "outcomes_loaded": 1,
+   "outcomes_matched": 1,
+   "outcomes_unmatched": 0,
+   "pivots_promoted": 1,
+   "sessions_enriched": 1,
+   "spans_in": 3,
+   "spans_out": 3
+  }
+ }
+]

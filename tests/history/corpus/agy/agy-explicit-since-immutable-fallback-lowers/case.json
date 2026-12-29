@@ -1,0 +1,7 @@
+{
+ "about": "Agy explicit since immutable fallback lowers watermark for cursor recovery.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/cursor.json", "--since", "2026-12-01T00:00:00+00:00", "--out-dir", "{root}/out1"], "lock": ["{root}/agy-sessions/backfill-wal-store/conversation_summaries.db"], "rc": 0},
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out2"], "rc": 0}
+ ]
+}

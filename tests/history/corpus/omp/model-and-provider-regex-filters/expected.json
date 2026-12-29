@@ -1,0 +1,593 @@
+[
+ {
+  "files": {
+   "{root}/all/extract-manifest.json": "=stdout",
+   "{root}/all/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Run big",
+     "hook_errors": 0,
+     "id": "omp:big",
+     "is_subagent": false,
+     "models": [
+      "big-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/big.jsonl",
+     "project": "proj",
+     "providers": [
+      "hosted"
+     ],
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 199,
+      "head": "SESSION omp:big | runtime=omp | project=proj | raw_lines=3 | user_turns=1 | tool",
+      "sha256": "e65a0fb25e355266"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Run mixed",
+     "hook_errors": 0,
+     "id": "omp:mixed",
+     "is_subagent": false,
+     "models": [
+      "other-model",
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/mixed.jsonl",
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 4,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 217,
+      "head": "SESSION omp:mixed | runtime=omp | project=proj | raw_lines=4 | user_turns=1 | to",
+      "sha256": "c3e85dd0b2dc1e55"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Run small",
+     "hook_errors": 0,
+     "id": "omp:small",
+     "is_subagent": false,
+     "models": [
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/small.jsonl",
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 205,
+      "head": "SESSION omp:small | runtime=omp | project=proj | raw_lines=3 | user_turns=1 | to",
+      "sha256": "a71bcedd6ed8ef9b"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/all/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:big@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [
+      "big-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/big.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [
+      "hosted"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:big",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:big@L2-3\n[L2 USER] Run big\n[L3 ASST] Done big"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:mixed@L3-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 3,
+     "models": [
+      "other-model",
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/mixed.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:mixed",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:mixed@L3-4\n[L3 USER] Run mixed\n[L4 ASST] Done mixed"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:small@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/small.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:small",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:small@L2-3\n[L2 USER] Run small\n[L3 ASST] Done small"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "96a823af22f65b26",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 3,
+   "since": null,
+   "skeleton_count": 3,
+   "span_count": 3
+  }
+ },
+ {
+  "files": {
+   "{root}/model/extract-manifest.json": "=stdout",
+   "{root}/model/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Run small",
+     "hook_errors": 0,
+     "id": "omp:small",
+     "is_subagent": false,
+     "models": [
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/small.jsonl",
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 205,
+      "head": "SESSION omp:small | runtime=omp | project=proj | raw_lines=3 | user_turns=1 | to",
+      "sha256": "a71bcedd6ed8ef9b"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/model/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:small@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/small.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:small",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:small@L2-3\n[L2 USER] Run small\n[L3 ASST] Done small"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "f13bda4d17d88c34",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 2,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/provider/extract-manifest.json": "=stdout",
+   "{root}/provider/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Run big",
+     "hook_errors": 0,
+     "id": "omp:big",
+     "is_subagent": false,
+     "models": [
+      "big-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/big.jsonl",
+     "project": "proj",
+     "providers": [
+      "hosted"
+     ],
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 199,
+      "head": "SESSION omp:big | runtime=omp | project=proj | raw_lines=3 | user_turns=1 | tool",
+      "sha256": "e65a0fb25e355266"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/provider/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:big@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [
+      "big-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/big.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [
+      "hosted"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:big",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:big@L2-3\n[L2 USER] Run big\n[L3 ASST] Done big"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "39fab6b414d5940a",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 2,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/both/extract-manifest.json": "=stdout",
+   "{root}/both/skeletons.jsonl": [],
+   "{root}/both/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "d9124c176109feff",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 3,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": null,
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ },
+ {
+  "files": {
+   "{root}/no-stale-pair/extract-manifest.json": "=stdout",
+   "{root}/no-stale-pair/skeletons.jsonl": [],
+   "{root}/no-stale-pair/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "f418f46afa3634a6",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 3,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": null,
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ },
+ {
+  "files": {
+   "{root}/repeat/extract-manifest.json": "=stdout",
+   "{root}/repeat/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Run big",
+     "hook_errors": 0,
+     "id": "omp:big",
+     "is_subagent": false,
+     "models": [
+      "big-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/big.jsonl",
+     "project": "proj",
+     "providers": [
+      "hosted"
+     ],
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 199,
+      "head": "SESSION omp:big | runtime=omp | project=proj | raw_lines=3 | user_turns=1 | tool",
+      "sha256": "e65a0fb25e355266"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Run small",
+     "hook_errors": 0,
+     "id": "omp:small",
+     "is_subagent": false,
+     "models": [
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/small.jsonl",
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 205,
+      "head": "SESSION omp:small | runtime=omp | project=proj | raw_lines=3 | user_turns=1 | to",
+      "sha256": "a71bcedd6ed8ef9b"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/repeat/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:big@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [
+      "big-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/big.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [
+      "hosted"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:big",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:big@L2-3\n[L2 USER] Run big\n[L3 ASST] Done big"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:small@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [
+      "small-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj/small.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:small",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:small@L2-3\n[L2 USER] Run small\n[L3 ASST] Done small"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "0959ca673c837534",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 1,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ },
+ {
+  "files": {
+   "{root}/require-present-provider/extract-manifest.json": "=stdout",
+   "{root}/require-present-provider/skeletons.jsonl": [],
+   "{root}/require-present-provider/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "5ec99a93b3fbf56a",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 3,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": null,
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ }
+]

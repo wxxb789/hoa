@@ -1,0 +1,9 @@
+{"type": "session", "version": 3, "id": "omp-switch", "timestamp": "2026-12-02T09:00:00Z", "cwd": "/repos/example", "provider": "acme", "model": "alpha"}
+{"type": "message", "id": "u1", "parentId": null, "timestamp": "2026-12-02T09:00:01Z", "message": {"role": "user", "content": "Count the files."}}
+{"type": "message", "id": "a1", "parentId": "u1", "timestamp": "2026-12-02T09:00:02Z", "message": {"role": "assistant", "provider": "acme", "modelId": "alpha-id", "content": [{"type": "text", "text": "Counting."}], "usage": {"input_tokens": 40, "output_tokens": 8, "cache_read_tokens": 4, "cache_write_tokens": 2, "reasoning_tokens": 3}, "durationMs": 1200, "stopReason": "stop"}}
+{"type": "model_change", "id": "m1", "parentId": "a1", "timestamp": "2026-12-02T09:00:03Z", "modelId": "beta"}
+{"type": "message", "id": "u2", "parentId": "m1", "timestamp": "2026-12-02T09:00:04Z", "message": {"role": "user", "content": "Again, faster."}}
+{"type": "message", "id": "a2", "parentId": "u2", "timestamp": "2026-12-02T09:00:05Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}], "stopReason": "stop"}, "duration_ms": 700}
+{"type": "session", "version": 3, "id": "omp-switch-2", "timestamp": "2026-12-02T09:10:00Z", "cwd": "/repos/example", "provider": "other", "model": "gamma"}
+{"type": "message", "id": "u3", "parentId": null, "timestamp": "2026-12-02T09:10:01Z", "message": {"role": "user", "content": "One more."}}
+{"type": "message", "id": "a3", "parentId": "u3", "timestamp": "2026-12-02T09:10:02Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Sure."}], "usage": {"input": 10, "output": 2}, "stopReason": "stop"}, "durationMs": 300}

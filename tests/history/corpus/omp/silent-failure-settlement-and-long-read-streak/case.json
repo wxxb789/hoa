@@ -1,0 +1,10 @@
+{
+ "about": "Silent failure settlement and long read streak pivots.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--max-span-chars", "1200", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp_tail_streak", "--out-dir", "{root}/out_tail_streak"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--long-read-streak", "0", "--out-dir", "{root}/out_disabled"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp2", "--max-span-chars", "1000", "--out-dir", "{root}/out2"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp3", "--out-dir", "{root}/out3"], "rc": 0}
+ ]
+}

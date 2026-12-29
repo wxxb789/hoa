@@ -1,0 +1,11 @@
+{
+ "about": "Legacy txt cursor not advanced on immutable fallback with explicit since.",
+ "steps": [
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/cursor.txt", "--since", "2026-12-08T00:00:00+00:00", "--out-dir", "{root}/out1"], "lock": ["{root}/agy-sessions/legacy-wal-store/conversation_summaries.db"], "rc": 0},
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/cursor.txt", "--out-dir", "{root}/out2"], "rc": 0},
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/fresh-cursor.txt", "--since", "2026-12-08T00:00:00+00:00", "--out-dir", "{root}/out3"], "lock": ["{root}/agy-sessions/legacy-wal-store/conversation_summaries.db"], "rc": 0},
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/backfill-cursor.txt", "--since", "2026-12-05T00:00:00+00:00", "--out-dir", "{root}/out4"], "lock": ["{root}/agy-sessions/legacy-wal-store/conversation_summaries.db"], "rc": 0},
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/corrupt-cursor.txt", "--since", "2026-12-08T00:00:00+00:00", "--out-dir", "{root}/out5"], "lock": ["{root}/agy-sessions/legacy-wal-store/conversation_summaries.db"], "rc": 0},
+  {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--cursor-file", "{root}/fresh-cursor.json", "--since", "2026-12-08T00:00:00+00:00", "--out-dir", "{root}/out6"], "lock": ["{root}/agy-sessions/legacy-wal-store/conversation_summaries.db"], "rc": 0}
+ ]
+}

@@ -1,0 +1,164 @@
+[
+ {
+  "files": {
+   "{root}/extract-manifest.json": "=stdout",
+   "{root}/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Try another way.",
+     "hook_errors": 0,
+     "id": "pi:pi-fork",
+     "is_subagent": false,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": "pi:pi-main",
+     "path": "{root}/omp-pi-session/pi/project/fork.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "raw_lines": 7,
+     "runtime": "pi",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 239,
+      "head": "SESSION pi:pi-fork | runtime=pi | project=project | raw_lines=7 | user_turns=1 |",
+      "sha256": "9fe20e0b737fc6dd"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Run the tests.",
+     "hook_errors": 0,
+     "id": "pi:pi-main",
+     "is_subagent": false,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp-pi-session/pi/project/main.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "raw_lines": 10,
+     "runtime": "pi",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 393,
+      "head": "SESSION pi:pi-main | runtime=pi | project=project | raw_lines=10 | user_turns=2 ",
+      "sha256": "dd034fc5a93e526c"
+     },
+     "tool_calls": 3,
+     "tool_errors": 2,
+     "user_turns": 2
+    }
+   ],
+   "{root}/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "pi:pi-fork@L5-7",
+     "is_subagent": false,
+     "l_end": 7,
+     "l_start": 5,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": "pi:pi-main",
+     "path": "{root}/omp-pi-session/pi/project/fork.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "runtime": "pi",
+     "session_id": "pi:pi-fork",
+     "stop_anomalies": 0,
+     "text": "SPAN pi:pi-fork@L5-7\n[L5 USER] Try another way.\n[L6 ASST] Trying.\n[L6 TOOL_OK bash(ls)]"
+    },
+    {
+     "has_pivot": true,
+     "id": "pi:pi-main@L2-9",
+     "is_subagent": false,
+     "l_end": 9,
+     "l_start": 2,
+     "models": [
+      "example-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp-pi-session/pi/project/main.jsonl",
+     "project": "project",
+     "providers": [
+      "example"
+     ],
+     "runtime": "pi",
+     "session_id": "pi:pi-main",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 240,
+      "head": "SPAN pi:pi-main@L2-9\n[L2 USER] Run the tests.\n[L3 ASST] Running.\n[L3->4 TOOL_ERR",
+      "sha256": "71a976a629554478"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "568262903301848d",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp-pi-session/pi",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ]
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "71db20f0d1581aee",
+  "stderr": "",
+  "stdout": {
+   "bytes": 1468,
+   "sha256": "6cda55648e07b1b5"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "a9d77fa310bcde7f",
+  "stderr": "",
+  "stdout": {
+   "bytes": 671,
+   "sha256": "a4946d7534b6ec40"
+  }
+ },
+ {
+  "files": {},
+  "rc": 0,
+  "sha256": "9c48391a6660cea6",
+  "stderr": "",
+  "stdout": {
+   "bytes": 671,
+   "sha256": "6288de3001253fef"
+  }
+ }
+]

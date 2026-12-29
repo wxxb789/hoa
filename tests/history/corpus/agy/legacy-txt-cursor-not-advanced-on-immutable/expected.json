@@ -1,0 +1,286 @@
+[
+ {
+  "files": {
+   "{root}/cursor.txt": "2026-12-05T00:00:00+00:00\n",
+   "{root}/out1/extract-manifest.json": "=stdout",
+   "{root}/out1/skeletons.jsonl": [],
+   "{root}/out1/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "38470b855d27e570",
+  "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "immutable_fallback": true,
+      "included_conversations": 0,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_watermark_held": true,
+   "cursor_written": "2026-12-05T00:00:00+00:00",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": "2026-12-08T00:00:00+00:00",
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ },
+ {
+  "files": {
+   "{root}/cursor.txt": "<now>",
+   "{root}/out2/extract-manifest.json": "=stdout",
+   "{root}/out2/skeletons.jsonl": [
+    {
+     "brief_excerpt": "LEGACY_WAL_PROMPT",
+     "hook_errors": 0,
+     "id": "agy:conv-wal-missed",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/legacy-wal-store/conversation_summaries.db#conversation=conv-wal-missed",
+     "project": "repos-legacy-app",
+     "providers": [],
+     "raw_lines": 2,
+     "runtime": "agy",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 228,
+      "head": "SESSION agy:conv-wal-missed | runtime=agy | project=repos-legacy-app | raw_lines",
+      "sha256": "9f9c5adf3ec99ee5"
+     },
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out2/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-wal-missed@L1-1",
+     "is_subagent": false,
+     "l_end": 1,
+     "l_start": 1,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy-sessions/legacy-wal-store/conversation_summaries.db#conversation=conv-wal-missed",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repos-legacy-app",
+     "providers": [],
+     "runtime": "agy",
+     "session_id": "agy:conv-wal-missed",
+     "stop_anomalies": 0,
+     "text": "SPAN agy:conv-wal-missed@L1-1\n[L1 USER] LEGACY_WAL_PROMPT\n[L1 ASST] LEGACY_WAL_REPLY"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "d225b6377789b765",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 1,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 1,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": "2026-12-05T00:00:00+00:00",
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/out3/extract-manifest.json": "=stdout",
+   "{root}/out3/skeletons.jsonl": [],
+   "{root}/out3/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "0d6ee012463b7a32",
+  "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "immutable_fallback": true,
+      "included_conversations": 0,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_watermark_held": true,
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": "2026-12-08T00:00:00+00:00",
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ },
+ {
+  "files": {
+   "{root}/backfill-cursor.txt": "2026-12-05T00:00:00+00:00\n",
+   "{root}/out4/extract-manifest.json": "=stdout",
+   "{root}/out4/skeletons.jsonl": [],
+   "{root}/out4/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "4245e9230fc97198",
+  "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "immutable_fallback": true,
+      "included_conversations": 0,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_watermark_held": true,
+   "cursor_written": "2026-12-05T00:00:00+00:00",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": "2026-12-05T00:00:00+00:00",
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ },
+ {
+  "files": {
+   "{root}/out5/extract-manifest.json": "=stdout",
+   "{root}/out5/skeletons.jsonl": [],
+   "{root}/out5/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "67b350e92c770081",
+  "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "immutable_fallback": true,
+      "included_conversations": 0,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_watermark_held": true,
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": "2026-12-08T00:00:00+00:00",
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ },
+ {
+  "files": {
+   "{root}/fresh-cursor.json": {
+    "files": {},
+    "last_run_at": null,
+    "version": 3
+   },
+   "{root}/out6/extract-manifest.json": "=stdout",
+   "{root}/out6/skeletons.jsonl": [],
+   "{root}/out6/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "ceba2bc85b15be21",
+  "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "immutable_fallback": true,
+      "included_conversations": 0,
+      "jsonl_backed": 0,
+      "root": "{root}/agy-sessions",
+      "skipped_conversations": 1,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_last_run_at": "2026-12-08T00:00:00+00:00",
+   "cursor_version": 3,
+   "cursor_watermark_held": true,
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": "2026-12-08T00:00:00+00:00",
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ }
+]

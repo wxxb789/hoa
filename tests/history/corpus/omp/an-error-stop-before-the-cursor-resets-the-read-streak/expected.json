@@ -1,0 +1,183 @@
+[
+ {
+  "files": {
+   "{root}/cursor.json": {
+    "files": {
+     "{root}/omp/proj/session.jsonl": {
+      "brief_excerpt": "Read the files.",
+      "head_sha256": "23c27e7196eda0a81f5db10251f4a4b4a13b9e69bc5de2cfe926bc5cef4b0b17",
+      "lines": 7,
+      "mtime_ns": "<mtime>",
+      "size": 841
+     }
+    },
+    "last_run_at": "<now>",
+    "version": 3
+   },
+   "{root}/out1/extract-manifest.json": "=stdout",
+   "{root}/out1/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Read the files.",
+     "hook_errors": 0,
+     "id": "omp:err-reset",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/session.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 7,
+     "runtime": "omp",
+     "stop_anomalies": 1,
+     "text": {
+      "chars": 271,
+      "head": "SESSION omp:err-reset | runtime=omp | project=proj | raw_lines=7 | user_turns=1 ",
+      "sha256": "3208a055440d5394"
+     },
+     "tool_calls": 2,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out1/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:err-reset@L2-7",
+     "is_subagent": false,
+     "l_end": 7,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/session.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:err-reset",
+     "stop_anomalies": 1,
+     "text": "SPAN omp:err-reset@L2-7\n[L2 USER] Read the files.\n[L3 TOOL_OK read(a1.py)]\n[L5 TOOL_OK read(a2.py)]\n[L7 ASST_STOP stop=error: PRE_STOP_ERR]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "4313fdce9c1aceaa",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_last_run_at": null,
+   "cursor_version": 3,
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/cursor.json": {
+    "files": {
+     "{root}/omp/proj/session.jsonl": {
+      "brief_excerpt": "Read the files.",
+      "head_sha256": "23c27e7196eda0a81f5db10251f4a4b4a13b9e69bc5de2cfe926bc5cef4b0b17",
+      "lines": 12,
+      "mtime_ns": "<mtime>",
+      "size": 1557
+     }
+    },
+    "last_run_at": "<now>",
+    "version": 3
+   },
+   "{root}/out2/extract-manifest.json": "=stdout",
+   "{root}/out2/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Read the files.",
+     "hook_errors": 0,
+     "id": "omp:err-reset",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/session.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 12,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 224,
+      "head": "SESSION omp:err-reset | runtime=omp | project=proj | raw_lines=12 | user_turns=0",
+      "sha256": "94e1aa1018d12960"
+     },
+     "tool_calls": 2,
+     "tool_errors": 0,
+     "user_turns": 0
+    }
+   ],
+   "{root}/out2/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:err-reset@L9-12",
+     "is_subagent": false,
+     "l_end": 12,
+     "l_start": 9,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/session.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:err-reset",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:err-reset@L9-12\n[L8 TOOL_OK read(b1.py)]\n[L10 TOOL_OK read(b2.py)]\n[L12 ASST] Done."
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "e21d6cd106aa9227",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_last_run_at": "<now>",
+   "cursor_version": 3,
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ }
+]

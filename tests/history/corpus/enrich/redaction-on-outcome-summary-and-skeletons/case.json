@@ -1,0 +1,6 @@
+{
+ "about": "Redaction on outcome summary and skeletons enrichment.",
+ "steps": [
+  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/spans-enriched.jsonl", "--skeletons", "{root}/skeletons.jsonl", "--skeletons-out", "{root}/skeletons-enriched.jsonl", "--redact-regex", "CUSTOM_SECRET_MARKER"], "rc": 0}
+ ]
+}

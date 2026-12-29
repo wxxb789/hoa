@@ -1,0 +1,557 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Audit parser invariants",
+     "hook_errors": 0,
+     "id": "omp:silent1",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/silent1.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 67,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 2607,
+      "head": "SESSION omp:silent1 | runtime=omp | project=proj | raw_lines=67 | user_turns=1 |",
+      "sha256": "e48ec6ae25ec5b71"
+     },
+     "tool_calls": 32,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:silent1@L2-8",
+     "is_subagent": false,
+     "l_end": 8,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/silent1.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:silent1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 1177,
+      "head": "SPAN omp:silent1@L2-8\n[L2 USER] Audit parser invariants\n[L3 ASST] Working step 1",
+      "sha256": "65a8eca849379ab7"
+     }
+    },
+    {
+     "has_pivot": false,
+     "id": "omp:silent1@L7-12",
+     "is_subagent": false,
+     "l_end": 12,
+     "l_start": 7,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/silent1.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:silent1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 1146,
+      "head": "SPAN omp:silent1@L7-12\n[L7 ASST] Working step 3 details details details details ",
+      "sha256": "4f59d121e0a188e8"
+     }
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:silent1@L11-67",
+     "is_subagent": false,
+     "l_end": 67,
+     "l_start": 11,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/silent1.jsonl",
+     "pivot_kinds": [
+      "long_read_streak",
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:silent1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 946,
+      "head": "SPAN omp:silent1@L11-67\n[L11 ASST] Working step 5 details details details detail",
+      "sha256": "931188155f492813"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "92c5f8247e0b2428",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 3
+  }
+ },
+ {
+  "files": {
+   "{root}/out_tail_streak/extract-manifest.json": "=stdout",
+   "{root}/out_tail_streak/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Inspect all files",
+     "hook_errors": 0,
+     "id": "omp:tail_streak",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp_tail_streak/proj/tail_streak.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 54,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 301,
+      "head": "SESSION omp:tail_streak | runtime=omp | project=proj | raw_lines=54 | user_turns",
+      "sha256": "f30334a5d5c4e8c1"
+     },
+     "tool_calls": 26,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out_tail_streak/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:tail_streak@L2-54",
+     "is_subagent": false,
+     "l_end": 54,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp_tail_streak/proj/tail_streak.jsonl",
+     "pivot_kinds": [
+      "long_read_streak"
+     ],
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:tail_streak",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 169,
+      "head": "SPAN omp:tail_streak@L2-54\n[L2 USER] Inspect all files\n[L11->12 TOOL_OK read(AGE",
+      "sha256": "b28b1e9048513e47"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "facc27b8c3a44966",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp_tail_streak",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/out_disabled/extract-manifest.json": "=stdout",
+   "{root}/out_disabled/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Audit parser invariants",
+     "hook_errors": 0,
+     "id": "omp:silent1",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/silent1.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 67,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 2683,
+      "head": "SESSION omp:silent1 | runtime=omp | project=proj | raw_lines=67 | user_turns=1 |",
+      "sha256": "68dc362f7aa9df76"
+     },
+     "tool_calls": 32,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out_disabled/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:silent1@L2-67",
+     "is_subagent": false,
+     "l_end": 67,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp/proj/silent1.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:silent1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 2551,
+      "head": "SPAN omp:silent1@L2-67\n[L2 USER] Audit parser invariants\n[L3 ASST] Working step ",
+      "sha256": "872e26c8ab988683"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "4983f6f7fc23512f",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/out2/extract-manifest.json": "=stdout",
+   "{root}/out2/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Ship feature X",
+     "hook_errors": 0,
+     "id": "omp:clean_only",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp2/proj/clean_only.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 12,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 2741,
+      "head": "SESSION omp:clean_only | runtime=omp | project=proj | raw_lines=12 | user_turns=",
+      "sha256": "8edf10a62fdcd9ac"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out2/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:clean_only@L2-6",
+     "is_subagent": false,
+     "l_end": 6,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp2/proj/clean_only.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:clean_only",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 1169,
+      "head": "SPAN omp:clean_only@L2-6\n[L2 USER] Ship feature X\n[L3 ASST] Intermediate note 1 ",
+      "sha256": "72242a1c636161cc"
+     }
+    },
+    {
+     "has_pivot": false,
+     "id": "omp:clean_only@L5-9",
+     "is_subagent": false,
+     "l_end": 9,
+     "l_start": 5,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp2/proj/clean_only.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:clean_only",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 1424,
+      "head": "SPAN omp:clean_only@L5-9\n[L5 ASST] Intermediate note 3 body body body body body ",
+      "sha256": "fa9746b673195ee6"
+     }
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:clean_only@L8-12",
+     "is_subagent": false,
+     "l_end": 12,
+     "l_start": 8,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp2/proj/clean_only.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:clean_only",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 1184,
+      "head": "SPAN omp:clean_only@L8-12\n[L8 ASST] Intermediate note 6 body body body body body",
+      "sha256": "ebc5c4fcf131a372"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "ab882a3740c620a0",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp2",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 3
+  }
+ },
+ {
+  "files": {
+   "{root}/out3/extract-manifest.json": "=stdout",
+   "{root}/out3/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Inspect file",
+     "hook_errors": 0,
+     "id": "omp:mid_tool",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp3/proj/mid_tool.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 4,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 233,
+      "head": "SESSION omp:mid_tool | runtime=omp | project=proj | raw_lines=4 | user_turns=1 |",
+      "sha256": "240ed4e58965f1f6"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Step 1",
+     "hook_errors": 0,
+     "id": "omp:mid",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp3/proj/mid_turn.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 4,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 219,
+      "head": "SESSION omp:mid | runtime=omp | project=proj | raw_lines=4 | user_turns=2 | tool",
+      "sha256": "8c3c906cd5471509"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 2
+    },
+    {
+     "brief_excerpt": "Inspect failure",
+     "hook_errors": 0,
+     "id": "omp:pending_tool",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp3/proj/pending_tool.jsonl",
+     "project": "proj",
+     "providers": [],
+     "raw_lines": 3,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 226,
+      "head": "SESSION omp:pending_tool | runtime=omp | project=proj | raw_lines=3 | user_turns",
+      "sha256": "3799ee5ded830289"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out3/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:mid_tool@L2-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp3/proj/mid_tool.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:mid_tool",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:mid_tool@L2-4\n[L2 USER] Inspect file\n[L3 ASST] Checking file...\n[L3 TOOL_OK read(README.md)]"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:mid@L2-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp3/proj/mid_turn.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:mid",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:mid@L2-4\n[L2 USER] Step 1\n[L3 ASST] Early reply\n[L4 USER] Step 2 still running"
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:pending_tool@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp3/proj/pending_tool.jsonl",
+     "project": "proj",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:pending_tool",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:pending_tool@L2-3\n[L2 USER] Inspect failure\n[L3 ASST] I will inspect the failure now."
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "22e73051419c2c6a",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp3",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 3,
+   "since": null,
+   "skeleton_count": 3,
+   "span_count": 3
+  }
+ }
+]

@@ -1,0 +1,428 @@
+[
+ {
+  "files": {
+   "{root}/out1/extract-manifest.json": "=stdout",
+   "{root}/out1/skeletons.jsonl": [
+    {
+     "brief_excerpt": "CLAUDE_CONTRACT: Fix parser.",
+     "hook_errors": 0,
+     "id": "claude:c1",
+     "is_subagent": false,
+     "models": [
+      "claude-fast"
+     ],
+     "parent_session": null,
+     "path": "{root}/claude/proj/c1.jsonl",
+     "project": "proj",
+     "providers": [
+      "vendor"
+     ],
+     "raw_lines": 3,
+     "runtime": "claude-code",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 242,
+      "head": "SESSION claude:c1 | runtime=claude-code | project=proj | raw_lines=3 | user_turn",
+      "sha256": "05d2f1c7d9efcd3c"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "CODEX_CONTRACT: Audit tests.",
+     "hook_errors": 0,
+     "id": "codex:ok1",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex/rollout-ok.jsonl",
+     "project": "repos-public",
+     "providers": [],
+     "raw_lines": 3,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 227,
+      "head": "SESSION codex:ok1 | runtime=codex | project=repos-public | raw_lines=3 | user_tu",
+      "sha256": "335ad7bea3d1bc29"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out1/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "claude:c1@L1-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 1,
+     "models": [
+      "claude-fast"
+     ],
+     "parent_session": null,
+     "path": "{root}/claude/proj/c1.jsonl",
+     "project": "proj",
+     "providers": [
+      "vendor"
+     ],
+     "runtime": "claude-code",
+     "session_id": "claude:c1",
+     "stop_anomalies": 0,
+     "text": "SPAN claude:c1@L1-3\n[TASK_BRIEF]\nCLAUDE_CONTRACT: Fix parser.\n[/TASK_BRIEF]\n[L1 USER] CLAUDE_CONTRACT: Fix parser.\n[L2 TOOL_OK bash(pytest -q)]"
+    },
+    {
+     "has_pivot": true,
+     "id": "codex:ok1@L2-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex/rollout-ok.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repos-public",
+     "providers": [],
+     "runtime": "codex",
+     "session_id": "codex:ok1",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:ok1@L2-3\n[TASK_BRIEF]\nCODEX_CONTRACT: Audit tests.\n[/TASK_BRIEF]\n[L2 USER] CODEX_CONTRACT: Audit tests.\n[L3 ASST] First pass done."
+    }
+   ],
+   "{root}/shared-cursor.json": {
+    "files": {
+     "{root}/claude/proj/c1.jsonl": {
+      "brief_excerpt": "CLAUDE_CONTRACT: Fix parser.",
+      "head_sha256": "70e8f79756962dc5a03fa048d37bff0caed5d61b701432471a37709115bd5055",
+      "lines": 3,
+      "mtime_ns": "<mtime>",
+      "size": 417
+     },
+     "{root}/codex/rollout-ok.jsonl": {
+      "brief_excerpt": "CODEX_CONTRACT: Audit tests.",
+      "head_sha256": "cc9d5537c6127445a5f61d4acb66f454d965dae66b022939f82963b0870209c9",
+      "lines": 3,
+      "mtime_ns": "<mtime>",
+      "size": 332
+     }
+    },
+    "last_run_at": "<now>",
+    "version": 3
+   }
+  },
+  "rc": 0,
+  "sha256": "2eef02bf0f42dc20",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/claude",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "codex": [
+     {
+      "included_threads": 1,
+      "jsonl_backed": 1,
+      "root": "{root}/codex",
+      "skipped_threads": 1,
+      "sqlite_backed": 0,
+      "status": "available"
+     }
+    ],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_last_run_at": null,
+   "cursor_version": 3,
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ },
+ {
+  "files": {
+   "{root}/out2/extract-manifest.json": "=stdout",
+   "{root}/out2/skeletons.jsonl": [
+    {
+     "brief_excerpt": "CLAUDE_CONTRACT: Fix parser.",
+     "hook_errors": 0,
+     "id": "claude:c1",
+     "is_subagent": false,
+     "models": [
+      "claude-fast"
+     ],
+     "parent_session": null,
+     "path": "{root}/claude/proj/c1.jsonl",
+     "project": "proj",
+     "providers": [
+      "vendor"
+     ],
+     "raw_lines": 4,
+     "runtime": "claude-code",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 214,
+      "head": "SESSION claude:c1 | runtime=claude-code | project=proj | raw_lines=4 | user_turn",
+      "sha256": "29f3ae49f999042e"
+     },
+     "tool_calls": 0,
+     "tool_errors": 1,
+     "user_turns": 0
+    },
+    {
+     "brief_excerpt": "CODEX_CONTRACT: Audit tests.",
+     "hook_errors": 0,
+     "id": "codex:ok1",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex/rollout-ok.jsonl",
+     "project": "repos-public",
+     "providers": [],
+     "raw_lines": 4,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 190,
+      "head": "SESSION codex:ok1 | runtime=codex | project=repos-public | raw_lines=4 | user_tu",
+      "sha256": "a640c665d034a5bb"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 0
+    }
+   ],
+   "{root}/out2/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "claude:c1@L4-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 4,
+     "models": [
+      "claude-fast"
+     ],
+     "parent_session": null,
+     "path": "{root}/claude/proj/c1.jsonl",
+     "project": "proj",
+     "providers": [
+      "vendor"
+     ],
+     "runtime": "claude-code",
+     "session_id": "claude:c1",
+     "stop_anomalies": 0,
+     "text": "SPAN claude:c1@L4-4\n[TASK_BRIEF]\nCLAUDE_CONTRACT: Fix parser.\n[/TASK_BRIEF]\n[L2->4 TOOL_ERR bash(pytest -q)] exit 1"
+    },
+    {
+     "has_pivot": true,
+     "id": "codex:ok1@L4-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 4,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex/rollout-ok.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "repos-public",
+     "providers": [],
+     "runtime": "codex",
+     "session_id": "codex:ok1",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:ok1@L4-4\n[TASK_BRIEF]\nCODEX_CONTRACT: Audit tests.\n[/TASK_BRIEF]\n[L4 ASST] Resumed codex fix."
+    }
+   ],
+   "{root}/shared-cursor.json": {
+    "files": {
+     "{root}/claude/proj/c1.jsonl": {
+      "brief_excerpt": "CLAUDE_CONTRACT: Fix parser.",
+      "head_sha256": "70e8f79756962dc5a03fa048d37bff0caed5d61b701432471a37709115bd5055",
+      "lines": 4,
+      "mtime_ns": "<mtime>",
+      "size": 562
+     },
+     "{root}/codex/rollout-ok.jsonl": {
+      "brief_excerpt": "CODEX_CONTRACT: Audit tests.",
+      "head_sha256": "cc9d5537c6127445a5f61d4acb66f454d965dae66b022939f82963b0870209c9",
+      "lines": 4,
+      "mtime_ns": "<mtime>",
+      "size": 457
+     }
+    },
+    "last_run_at": "<now>",
+    "version": 3
+   }
+  },
+  "rc": 0,
+  "sha256": "3bfa423cb4f8aa6a",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/claude",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "codex": [
+     {
+      "included_threads": 1,
+      "jsonl_backed": 1,
+      "root": "{root}/codex",
+      "skipped_threads": 1,
+      "sqlite_backed": 0,
+      "status": "available"
+     }
+    ],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_last_run_at": "<now>",
+   "cursor_version": 3,
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ },
+ {
+  "files": {
+   "{root}/legacy-cursor.txt": "<now>",
+   "{root}/out_txt1/extract-manifest.json": "=stdout",
+   "{root}/out_txt1/skeletons.jsonl": [
+    {
+     "brief_excerpt": "CLAUDE_CONTRACT: Fix parser.",
+     "hook_errors": 0,
+     "id": "claude:c1",
+     "is_subagent": false,
+     "models": [
+      "claude-fast"
+     ],
+     "parent_session": null,
+     "path": "{root}/claude/proj/c1.jsonl",
+     "project": "proj",
+     "providers": [
+      "vendor"
+     ],
+     "raw_lines": 4,
+     "runtime": "claude-code",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 282,
+      "head": "SESSION claude:c1 | runtime=claude-code | project=proj | raw_lines=4 | user_turn",
+      "sha256": "ff9665d0d5b43de2"
+     },
+     "tool_calls": 1,
+     "tool_errors": 1,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out_txt1/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "claude:c1@L1-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 1,
+     "models": [
+      "claude-fast"
+     ],
+     "parent_session": null,
+     "path": "{root}/claude/proj/c1.jsonl",
+     "project": "proj",
+     "providers": [
+      "vendor"
+     ],
+     "runtime": "claude-code",
+     "session_id": "claude:c1",
+     "stop_anomalies": 0,
+     "text": "SPAN claude:c1@L1-4\n[L1 USER] CLAUDE_CONTRACT: Fix parser.\n[L2 TOOL_OK bash(pytest -q)]\n[L2->4 TOOL_ERR bash(pytest -q)] exit 1"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "033371132dbb9d72",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/claude",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ },
+ {
+  "files": {
+   "{root}/legacy-cursor.txt": "<now>",
+   "{root}/out_txt2/extract-manifest.json": "=stdout",
+   "{root}/out_txt2/skeletons.jsonl": [],
+   "{root}/out_txt2/spans.jsonl": []
+  },
+  "rc": 0,
+  "sha256": "00479620a2e7fccb",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/claude",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": "<now>",
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 0,
+   "since": "<now>",
+   "skeleton_count": 0,
+   "span_count": 0
+  }
+ }
+]

@@ -1,0 +1,4 @@
+{"type": "session", "id": "mixed"}
+{"type": "model_change", "model": "acme/small-model"}
+{"type": "message", "message": {"role": "user", "content": "Run mixed"}}
+{"type": "message", "message": {"role": "assistant", "model": "other-model", "stopReason": "stop", "content": [{"type": "text", "text": "Done mixed"}]}}

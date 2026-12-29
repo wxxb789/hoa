@@ -1,0 +1,128 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "[Delegated workflow task] Fix NOVEL_TRAP with token <REDACTED_GH_TOKEN>",
+     "hook_errors": 1,
+     "id": "claude:sess1",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/claude_projects/C--repos-demo/sess1.jsonl",
+     "project": "C--repos-demo",
+     "providers": [],
+     "raw_lines": 3,
+     "runtime": "claude-code",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 348,
+      "head": "SESSION claude:sess1 | runtime=claude-code | project=C--repos-demo | raw_lines=3",
+      "sha256": "bf306f8010d5158e"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 1
+    },
+    {
+     "brief_excerpt": "Run unit tests",
+     "hook_errors": 0,
+     "id": "omp:omp1",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp_sessions/--C--repos-demo--/2026-11-20_omp1.jsonl",
+     "project": "--C--repos-demo--",
+     "providers": [],
+     "raw_lines": 4,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 217,
+      "head": "SESSION omp:omp1 | runtime=omp | project=--C--repos-demo-- | raw_lines=4 | user_",
+      "sha256": "bd1d5f8bad09fcb7"
+     },
+     "tool_calls": 1,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "claude:sess1@L1-3",
+     "is_subagent": false,
+     "l_end": 3,
+     "l_start": 1,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/claude_projects/C--repos-demo/sess1.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "C--repos-demo",
+     "providers": [],
+     "runtime": "claude-code",
+     "session_id": "claude:sess1",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 199,
+      "head": "SPAN claude:sess1@L1-3\n[L1 USER] [Delegated workflow task] Fix NOVEL_TRAP with t",
+      "sha256": "06f2285215b517ef"
+     }
+    },
+    {
+     "has_pivot": true,
+     "id": "omp:omp1@L2-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 2,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/omp_sessions/--C--repos-demo--/2026-11-20_omp1.jsonl",
+     "project": "--C--repos-demo--",
+     "providers": [],
+     "runtime": "omp",
+     "session_id": "omp:omp1",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:omp1@L2-4\n[L2 USER] Run unit tests\n[L3 TOOL_OK bash(pytest -q)]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "95bc03de41bf1e4e",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/claude_projects",
+      "skipped_dirs": 1,
+      "status": "available"
+     }
+    ],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp_sessions",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 2,
+   "since": null,
+   "skeleton_count": 2,
+   "span_count": 2
+  }
+ }
+]

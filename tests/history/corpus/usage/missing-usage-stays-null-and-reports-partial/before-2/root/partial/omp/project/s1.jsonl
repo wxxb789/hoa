@@ -1,0 +1,3 @@
+{"type": "session", "id": "partial-1", "task_id": "task-partial"}
+{"type": "message", "message": {"role": "assistant", "usage": {"input": 100, "output": 50}, "provider": "acme", "model": "fixture-model"}}
+{"type": "message", "message": {"role": "assistant", "usage": {"input": 20}, "provider": "acme", "model": "fixture-model"}}

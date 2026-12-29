@@ -1,0 +1,10 @@
+{
+ "about": "Strip prefix regex and attach brief across spans.",
+ "steps": [
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--strip-prefix-regex", "(?s)^You are a dispatched worker\\.\\s*=== TASK ===\\s*", "--strip-prefix-regex", "(?s)^<!-- module=[^>]+-->.*?---\\s*", "--attach-brief", "--brief-chars", "420", "--max-span-chars", "1600", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp_single", "--brief-chars", "220", "--out-dir", "{root}/out_single"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--attach-brief", "--brief-chars", "0", "--out-dir", "{root}/out_zero"], "rc": 0},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--strip-prefix-regex", "[unclosed", "--out-dir", "{root}/out_bad"], "rc": 2},
+  {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--brief-chars", "-1", "--out-dir", "{root}/out_neg"], "rc": 2}
+ ]
+}

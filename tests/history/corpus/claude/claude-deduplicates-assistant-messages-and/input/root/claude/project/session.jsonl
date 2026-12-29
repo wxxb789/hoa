@@ -1,0 +1,2 @@
+{"type": "assistant", "message": {"id": "message-1", "usage": {"input_tokens": 10, "output_tokens": 5}}, "sessionId": "shared"}
+{"type": "assistant", "message": {"usage": {"input_tokens": 20, "output_tokens": 10}}, "sessionId": "shared"}

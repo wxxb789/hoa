@@ -1,0 +1,155 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "hook_errors": 0,
+     "id": "codex:preferred",
+     "is_subagent": true,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex#history/rollout-preferred.jsonl",
+     "project": "C-src-Demo",
+     "providers": [],
+     "raw_lines": 1,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 192,
+      "head": "SESSION codex:preferred | runtime=codex | project=C-src-Demo | raw_lines=1 | use",
+      "sha256": "739f145813b50e5e"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "user_turns": 0
+    },
+    {
+     "hook_errors": 0,
+     "id": "codex:failed-explorer",
+     "is_subagent": true,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=failed-explorer",
+     "project": "C-src-Demo",
+     "providers": [],
+     "raw_lines": 1,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 231,
+      "head": "SESSION codex:failed-explorer | runtime=codex | project=C-src-Demo | raw_lines=1",
+      "sha256": "67446891fe8b5f9e"
+     },
+     "tool_calls": 1,
+     "tool_errors": 1,
+     "user_turns": 0
+    },
+    {
+     "brief_excerpt": "Check <REDACTED_SCOPE>",
+     "hook_errors": 0,
+     "id": "codex:pruned",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=pruned",
+     "project": "C-src-Demo",
+     "providers": [],
+     "raw_lines": 2,
+     "runtime": "codex",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 256,
+      "head": "SESSION codex:pruned | runtime=codex | project=C-src-Demo | raw_lines=2 | user_t",
+      "sha256": "694cf40ecb1b3dec"
+     },
+     "tool_calls": 1,
+     "tool_errors": 1,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "codex:preferred@L1-1",
+     "is_subagent": true,
+     "l_end": 1,
+     "l_start": 1,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex#history/rollout-preferred.jsonl",
+     "pivot_kinds": [
+      "settlement"
+     ],
+     "project": "C-src-Demo",
+     "providers": [],
+     "runtime": "codex",
+     "session_id": "codex:preferred",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:preferred@L1-1\n[L1 ASST] Use the rollout."
+    },
+    {
+     "has_pivot": true,
+     "id": "codex:failed-explorer@L0-0",
+     "is_subagent": true,
+     "l_end": 0,
+     "l_start": 0,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=failed-explorer",
+     "project": "C-src-Demo",
+     "providers": [],
+     "runtime": "codex",
+     "session_id": "codex:failed-explorer",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:failed-explorer@L0-0\n[L0 TOOL_ERR mock.inspect] {'content': [], 'isError': True}"
+    },
+    {
+     "has_pivot": true,
+     "id": "codex:pruned@L0-1",
+     "is_subagent": false,
+     "l_end": 1,
+     "l_start": 0,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/codex#history/thread_history_1.sqlite#thread=pruned",
+     "project": "C-src-Demo",
+     "providers": [],
+     "runtime": "codex",
+     "session_id": "codex:pruned",
+     "stop_anomalies": 0,
+     "text": "SPAN codex:pruned@L0-1\n[L0 USER] Check <REDACTED_SCOPE>\n[L1 TOOL_ERR exec(check)] exit=9 failed: <REDACTED_GH_TOKEN>"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "3fe8d1e2a29549f7",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [
+     {
+      "included_threads": 3,
+      "jsonl_backed": 1,
+      "root": "{root}/codex#history",
+      "skipped_threads": 2,
+      "sqlite_backed": 2,
+      "status": "available"
+     }
+    ],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 3,
+   "since": null,
+   "skeleton_count": 3,
+   "span_count": 3
+  }
+ }
+]

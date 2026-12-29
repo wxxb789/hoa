@@ -1,0 +1,86 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Run job",
+     "hook_errors": 0,
+     "id": "agy:conv-status",
+     "is_subagent": false,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy/brain/conv-status/.system_generated/logs/transcript_full.jsonl",
+     "project": "agy",
+     "providers": [],
+     "raw_lines": 5,
+     "runtime": "agy",
+     "stop_anomalies": 3,
+     "text": {
+      "chars": 298,
+      "head": "SESSION agy:conv-status | runtime=agy | project=agy | raw_lines=5 | user_turns=1",
+      "sha256": "88470607ef1fc14e"
+     },
+     "tool_calls": 0,
+     "tool_errors": 0,
+     "unsupported": [
+      "unsupported: antigravity lacks subagent link"
+     ],
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "agy:conv-status@L1-4",
+     "is_subagent": false,
+     "l_end": 4,
+     "l_start": 1,
+     "models": [],
+     "parent_session": null,
+     "path": "{root}/agy/brain/conv-status/.system_generated/logs/transcript_full.jsonl",
+     "project": "agy",
+     "providers": [],
+     "runtime": "agy",
+     "session_id": "agy:conv-status",
+     "stop_anomalies": 3,
+     "text": {
+      "chars": 167,
+      "head": "SPAN agy:conv-status@L1-4\n[L1 USER] Run job\n[L2 ASST] [stop=error: error] Partia",
+      "sha256": "7ec7abd3cd6d8a05"
+     }
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "364b9907dcd896e1",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [
+     {
+      "included_conversations": 1,
+      "jsonl_backed": 1,
+      "root": "{root}/agy",
+      "skipped_conversations": 0,
+      "sqlite_backed": 0,
+      "status": "available",
+      "stores": 1
+     }
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ }
+]

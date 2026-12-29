@@ -1,0 +1,3 @@
+{"type": "session", "id": "small"}
+{"type": "message", "message": {"role": "user", "content": "Run small"}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "small-model", "stopReason": "stop", "content": [{"type": "text", "text": "Done small"}]}}

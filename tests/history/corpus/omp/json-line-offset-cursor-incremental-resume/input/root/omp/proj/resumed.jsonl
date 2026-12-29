@@ -1,0 +1,4 @@
+{"type": "session", "id": "resumed"}
+{"type": "model_change", "model": "acme/fast-model"}
+{"type": "message", "message": {"role": "user", "content": "ORIGINAL_CONTRACT: Keep parser deterministic."}}
+{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fast-model", "content": [{"type": "text", "text": "Initial response."}]}}

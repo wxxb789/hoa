@@ -1,0 +1,4 @@
+{"type": "session", "id": "mid_tool"}
+{"type": "message", "message": {"role": "user", "content": "Inspect file"}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "Checking file..."}, {"type": "toolCall", "id": "c1", "name": "read", "arguments": {"path": "README.md"}}]}}
+{"type": "message", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "read", "isError": false, "content": [{"type": "text", "text": "ok"}]}}

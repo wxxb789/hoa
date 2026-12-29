@@ -1,0 +1,3 @@
+{"type": "session", "id": "sess-BBBB"}
+{"type": "message", "message": {"role": "user", "content": "REPL_PROMPT_2222"}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "REPL_REPLY_2222"}]}}

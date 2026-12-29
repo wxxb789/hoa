@@ -1,0 +1,7 @@
+{
+ "about": "Gdd resumed codex attempts count each run not the overlapping raw thread.",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/cohort", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}

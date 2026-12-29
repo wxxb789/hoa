@@ -1,0 +1,5 @@
+{"type": "session_meta", "payload": {"id": "first", "cwd": "/src/demo"}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Run legacy checks"}]}}
+{"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "c1", "arguments": "{\"cmd\": \"check\"}"}}
+{"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "Process exited with code 42\nfailed"}}
+{"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Diagnosed legacy failure."}]}}

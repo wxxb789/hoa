@@ -1,0 +1,105 @@
+[
+ {
+  "files": {
+   "{root}/out/extract-manifest.json": "=stdout",
+   "{root}/out/skeletons.jsonl": [
+    {
+     "brief_excerpt": "Inspect and patch files",
+     "hook_errors": 0,
+     "id": "omp:omp-eval-1",
+     "is_subagent": false,
+     "models": [
+      "fixture-model"
+     ],
+     "omp_eval_telemetry": {
+      "bash_inline_bypass_calls": 5,
+      "eval_bypass_ratio": 0.4167,
+      "eval_calls": 7,
+      "eval_commit_calls": 1,
+      "eval_ptc_calls": 4,
+      "ptc_adoption": 0.25,
+      "ptc_eval_share": 0.5714,
+      "total_tool_calls": 16
+     },
+     "parent_session": null,
+     "path": "{root}/omp/proj-a/sess1.jsonl",
+     "project": "proj-a",
+     "providers": [
+      "acme"
+     ],
+     "raw_lines": 34,
+     "runtime": "omp",
+     "stop_anomalies": 0,
+     "text": {
+      "chars": 238,
+      "head": "SESSION omp:omp-eval-1 | runtime=omp | project=proj-a | raw_lines=34 | user_turn",
+      "sha256": "25bd085d5d46d310"
+     },
+     "tool_calls": 16,
+     "tool_errors": 0,
+     "user_turns": 1
+    }
+   ],
+   "{root}/out/spans.jsonl": [
+    {
+     "has_pivot": true,
+     "id": "omp:omp-eval-1@L2-34",
+     "is_subagent": false,
+     "l_end": 34,
+     "l_start": 2,
+     "models": [
+      "fixture-model"
+     ],
+     "parent_session": null,
+     "path": "{root}/omp/proj-a/sess1.jsonl",
+     "project": "proj-a",
+     "providers": [
+      "acme"
+     ],
+     "runtime": "omp",
+     "session_id": "omp:omp-eval-1",
+     "stop_anomalies": 0,
+     "text": "SPAN omp:omp-eval-1@L2-34\n[L2 USER] Inspect and patch files\n[L4-L34: 16 clean tool calls]"
+    }
+   ]
+  },
+  "rc": 0,
+  "sha256": "a539a63db42bc525",
+  "stderr": "",
+  "stdout": {
+   "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [
+     {
+      "included_dirs": 1,
+      "root": "{root}/omp",
+      "skipped_dirs": 0,
+      "status": "available"
+     }
+    ],
+    "pi": []
+   },
+   "cursor_written": null,
+   "deduped_span_count": 0,
+   "filtered_session_count": 0,
+   "memory_count": 0,
+   "omp_eval_telemetry": {
+    "bash_inline_bypass_calls": 5,
+    "eval_bypass_ratio": 0.4167,
+    "eval_calls": 7,
+    "eval_commit_calls": 1,
+    "eval_ptc_calls": 4,
+    "omp_sessions": 1,
+    "ptc_adoption": 0.25,
+    "ptc_eval_share": 0.5714,
+    "total_tool_calls": 16
+   },
+   "pivot_span_count": 1,
+   "since": null,
+   "skeleton_count": 1,
+   "span_count": 1
+  }
+ }
+]

@@ -1,0 +1,6 @@
+{
+ "about": "Codex batches unindexed history and leaves no wal sidecars.",
+ "steps": [
+  {"argv": ["history", "extract", "--out-dir", "{root}/out", "--codex-root", "{root}/store"], "rc": 0}
+ ]
+}

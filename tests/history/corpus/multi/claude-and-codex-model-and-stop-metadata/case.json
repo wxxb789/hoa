@@ -1,0 +1,8 @@
+{
+ "about": "Claude and codex model and stop metadata.",
+ "steps": [
+  {"argv": ["history", "extract", "--claude-root", "{root}/claude", "--codex-root", "{root}/codex", "--redact-regex", "gateway", "--out-dir", "{root}/out"], "rc": 0},
+  {"argv": ["history", "extract", "--codex-root", "{root}/codex_db", "--model-regex", "db-model", "--provider-regex", "db-provider", "--out-dir", "{root}/out_db"], "rc": 0},
+  {"argv": ["history", "show", "--spans", "{root}/out_db/spans.jsonl", "codex:sub-aborted@L0-1"], "rc": 0}
+ ]
+}

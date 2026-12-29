@@ -1,0 +1,7 @@
+{
+ "about": "Codex reads wal mode database without creating sidecars.",
+ "files": ["rates.json"],
+ "steps": [
+  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
+ ]
+}
