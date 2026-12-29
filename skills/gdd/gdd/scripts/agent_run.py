@@ -10,6 +10,9 @@ import sys
 
 sys.dont_write_bytecode = True
 
+# Python 3.15 defers these until first use (PEP 810); older interpreters import eagerly. The run_*
+# modules stay eager: module-level RunProcess/RunSupervisors/RunGC instances need them at import.
+__lazy_modules__ = ["hashlib", "shlex", "stage_result"]
 import argparse
 import glob
 import hashlib

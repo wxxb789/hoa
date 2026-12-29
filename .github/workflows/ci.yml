@@ -64,6 +64,21 @@ jobs:
           PUSH_AFTER: ${{ github.event.after }}
         run: uv run --locked python .harness/check.py
 
+  # The newest Python: lazy imports (PEP 810) are ignored by the 3.14 floor, so their contract runs here.
+  lazy-imports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.15"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Light gdd invocations skip the heavy modules
+        run: uv run --locked python -m pytest -q skills/gdd/gdd/scripts/tests/test_light_imports.py
+
   # Fast Windows coverage for hoa_cli and .harness/tests on every PR/push.
   windows-cli:
     runs-on: windows-latest
