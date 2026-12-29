@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Review-bot evidence in the gdd merge gate:** `pr-merge-check.py` accepts a listed review bot's
+  exact-head review as machine review, beside the `machine-review-state:v1` marker. List the login
+  with `--bot-review-author` (env `GDD_BOT_REVIEW_AUTHORS`, or `[gdd] bot_review_authors`; default
+  none, so nothing changes until an operator opts in). `scripts/bot_review.py` reads the Codex
+  GitHub app's summary state, clean receipt, and findings review. The bot passes only when its
+  newest state and newest receipt both name the head with no findings. The newest live source
+  (marker or bot) decides, and a block wins a tie. The verdict matrix gains 29 bot cells. The
+  mutation harness gains 22 fail-open mutants over the adapter and its wiring. gdd revision 84.
+
 - **One Session identity; schema-only tool errors (Goal 0021):** mining span ids, usage records,
   `mirror analyze` task sessions, Mirror profile evidence, and the rubric bridge all name a
   **Session** `{host}:{native_session_id}` (`claude`, `codex`, `omp`, `pi`, `agy`). A **Subagent

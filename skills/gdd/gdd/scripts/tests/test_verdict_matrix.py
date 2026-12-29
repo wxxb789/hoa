@@ -32,6 +32,7 @@ for _path in (str(SCRIPTS), str(HERE)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+import bot_review_cells  # noqa: E402
 import gh_checks_fixtures as captured  # noqa: E402
 
 HEAD = "a1b2c3d4" + "0" * 32
@@ -168,17 +169,20 @@ JSON_PASS_PENDING = _json([{"name": "build", "state": "SUCCESS", "bucket": "pass
 
 Cell = namedtuple("Cell", "id json_result allow_no_checks exit_code verdict reason "
                           "checks why error_contains comment_pages thread_pages "
-                          "verified_head gates_rc")
+                          "verified_head gates_rc review_pages bot_authors allow_review env "
+                          "config_text")
 StreamCell = namedtuple("StreamCell", "id stdout stderr exit_code why")
 ShCell = namedtuple("ShCell", "id stdout stderr exit_code expected why")
 
 
 def cell(cid, json_result, allow_no_checks, exit_code, verdict, reason, checks, why,
          error_contains=None, comment_pages=None, thread_pages=None,
-         verified_head=HEAD, gates_rc=0):
+         verified_head=HEAD, gates_rc=0, review_pages=None, bot_authors=(), allow_review=True,
+         env=None, config_text=None):
     return Cell(cid, json_result, allow_no_checks, exit_code, verdict, reason,
                 checks, why, error_contains, comment_pages, thread_pages,
-                verified_head, gates_rc)
+                verified_head, gates_rc, review_pages, bot_authors, allow_review, env,
+                config_text)
 
 
 EXIT_CATEGORIES = (0, 1, 8, 2, 4, -15, 127)
@@ -372,6 +376,9 @@ CELLS += [
          "an unresolved review thread on page 2 is counted, so stopping after page 1 cannot "
          "report MERGE-OK with a thread still open", thread_pages=THREAD_PAGES_WITH_UNRESOLVED),
 ]
+
+# --- review-bot evidence: the opt-in exact-head source beside the marker (bot_review_cells.py) --
+CELLS += bot_review_cells.cells(cell, JSON_GREEN, HEAD)
 
 
 JSON_ABSENT_SHAPE = "(empty stdout)"
@@ -618,7 +625,7 @@ def _fake_run_for(cell_, records=None, repo_token=None):
         if cmd[:2] == ["gh", "api"]:
             if "/collaborators/" in cmd[2] and cmd[2].endswith("/permission"):
                 return subprocess.CompletedProcess(cmd, 0, json.dumps({"permission": "write"}), "")
-            pages = cell_.comment_pages
+            pages = cell_.review_pages if "/pulls/" in cmd[2] else cell_.comment_pages
             if not pages:
                 return subprocess.CompletedProcess(cmd, 0, "[]", "")
             page = int(cmd[2].split("&page=")[1])
@@ -627,17 +634,38 @@ def _fake_run_for(cell_, records=None, repo_token=None):
     return fake_run
 
 
+def isolated_config(cell_):
+    """An operator environment with only the cell's bot listing: no inherited env or user config."""
+    root = tempfile.mkdtemp(prefix="gdd-matrix-config-")
+    if cell_.config_text is not None:
+        os.makedirs(os.path.join(root, "hoa"))
+        with open(os.path.join(root, "hoa", "skills.toml"), "w", encoding="utf-8") as handle:
+            handle.write(cell_.config_text)
+    environ = {key: value for key, value in os.environ.items()
+               if key != "GDD_BOT_REVIEW_AUTHORS"}
+    environ.update(XDG_CONFIG_HOME=root, **(cell_.env or {}))
+    return root, patch.dict(os.environ, environ, clear=True)
+
+
 def run_cell(module, cell_):
     """Drive one verdict cell through the real entry point. Returns (code, stdout, stderr)."""
     argv = ["pr-merge-check.py", REQUESTED_PR, "--repo", ".", "--verified-head",
-            cell_.verified_head, "--gates-rc", str(cell_.gates_rc), "--allow-no-machine-review"]
+            cell_.verified_head, "--gates-rc", str(cell_.gates_rc)]
+    if cell_.allow_review:
+        argv.append("--allow-no-machine-review")
     if cell_.allow_no_checks:
         argv.append("--allow-no-checks")
+    for login in cell_.bot_authors:
+        argv += ["--bot-review-author", login]
     out, err = io.StringIO(), io.StringIO()
-    with patch.object(subprocess, "run",
-                      side_effect=_fake_run_for(cell_, repo_token=".")), \
-            patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
-        code = module.main()
+    root, environ = isolated_config(cell_)
+    try:
+        with patch.object(subprocess, "run",
+                          side_effect=_fake_run_for(cell_, repo_token=".")), environ, \
+                patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+            code = module.main()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -745,10 +773,14 @@ def run_boundary_cell(module, boundary_cell, repo, records):
     argv = ["pr-merge-check.py", REQUESTED_PR, "--repo", repo, "--verified-head", HEAD,
             "--gates-rc", "0", "--allow-no-machine-review"]
     out, err = io.StringIO(), io.StringIO()
-    with patch.object(subprocess, "run",
-                      side_effect=_fake_run_for(driver, records, repo_token=repo)), \
-            patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
-        module.main()
+    root, environ = isolated_config(driver)
+    try:
+        with patch.object(subprocess, "run",
+                          side_effect=_fake_run_for(driver, records, repo_token=repo)), environ, \
+                patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+            module.main()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def check_boundary_cell(module, boundary_cell):
@@ -865,6 +897,11 @@ GOLDEN_CALLS = frozenset({
     # The issue-comment read's second page, issued only for a cell whose comment fixture fills
     # page 1 — the continuation the marker's own page depends on.
     (("gh", "api", "repos/fixture-owner/fixture-repo/issues/7/comments?per_page=100&page=2"),
+     REPO_TOKEN, False),
+    # The pull-request review read, issued only when a review bot is listed, and its page 2.
+    (("gh", "api", "repos/fixture-owner/fixture-repo/pulls/7/reviews?per_page=100&page=1"),
+     REPO_TOKEN, False),
+    (("gh", "api", "repos/fixture-owner/fixture-repo/pulls/7/reviews?per_page=100&page=2"),
      REPO_TOKEN, False),
     # The collaborator permission check for the trusted comment author on page 2.
     (("gh", "api", "repos/fixture-owner/fixture-repo/collaborators/fixture-maintainer/permission"),

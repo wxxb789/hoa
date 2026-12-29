@@ -105,6 +105,40 @@ and checks the newest trusted matching comment: malformed newest trusted evidenc
 passing evidence, even with `--allow-no-machine-review`. That opt-out applies only when no trusted selected
 marker exists, for a project whose profile explicitly declares no machine-review lane; it is not a
 repair for broken evidence.
+## Review-bot evidence
+
+A repository that already runs a review bot can use the bot's own verdict instead of a marker. The
+operator lists its login (`--bot-review-author LOGIN`, repeatable; env `GDD_BOT_REVIEW_AUTHORS`; or
+`bot_review_authors` in `[gdd]` of the user `hoa/skills.*`, comma or space separated; default none).
+Listing is the trust grant: an app bot has no collaborator permission to check, and an unlisted
+login's comments neither satisfy nor veto. The key is operator-only.
+
+`scripts/bot_review.py` is the reference adapter, for the Codex GitHub app. It reads the
+summary comment the bot edits in place (`codex-review-state:v1`, full `commit_sha`, `status`,
+`has_unresolved_findings`), the clean receipt comment ("Didn't find any major issues" and
+``**Reviewed commit:** `<sha>` ``, 7-40 hex, a prefix of the head), and the pull-request review that
+carries findings (`commit_id` plus a `codex-review-turn:<hash>:findings` marker). It passes only
+when the newest state and the newest receipt both name the head with no findings. Findings on the
+head, an unreadable artifact, or a state and a receipt that disagree block. A review of an older
+head is stale: it neither satisfies nor vetoes. A usage-limit notice is not a review. Another bot
+needs its own adapter with the same verdicts.
+
+With both sources present, either valid one satisfies the review clause and the newest live source
+decides. A block wins a tie, a passing marker dates from its creation and a blocking one from its
+last edit, and `--allow-no-machine-review` forgives only the absence of both. When the bot is out
+of quota, run the marker lane above for the same head; the bot's stale review does not veto it.
+
+Run the gate and the merge as two commands. Merge only after the gate exits 0, pinned to the head
+the gate verified:
+
+```bash
+uv run <gdd-skill>/scripts/pr-merge-check.py "$PR" --repo . --verified-head "$HEAD" --gates-rc 0 --bot-review-author "$BOT"
+```
+
+```bash
+gh pr merge "$PR" --squash --match-head-commit "$HEAD"
+```
+
 ## Post from a file and read back the exact target
 
 After confirming the PR head is still `REVIEW_HEAD`, post the generated file, not shell-quoted
