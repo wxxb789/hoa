@@ -38,6 +38,9 @@ RELATIVE_MODULE = re.compile(r"\.+[A-Za-z_][A-Za-z0-9_.]*")
 # parent. A top-level directory (`"skills"`, `"tests"`) is never reached this way: those are roots of
 # walks, not plugin or fixture folders.
 DIRECTORY_REACH = 2
+# A file name shared by more files than this (`SKILL.md`, `README.md`, `openai.yaml`) names a kind
+# of file a walker looks for, not one file a test reads; tests that walk them are listed in SCANS.
+GENERIC_NAME = 3
 
 # (module names imported, literals mentioned) for one source file. Mentions carry a one-character
 # kind: "/" a bare word that may name a directory, "~" a bare identifier that may name a module,
@@ -159,7 +162,7 @@ class Graph:
                 elif kind == "/":
                     for base in near:
                         named.update(directories.get(f"{base}/{name}", ()))
-                elif kind != "#":
+                elif kind != "#" and len(by_name.get(mention, ())) <= GENERIC_NAME:
                     named.update(by_name.get(mention, ()))
             imported.discard(path)
             self.imports[path] = imported
@@ -223,11 +226,21 @@ class Graph:
 # is missing here is still covered by CI, which always runs the whole suite.
 SCANS: dict[str, tuple[str, ...]] = {
     ".harness/tests/test_check_file_size.py": ("**",),
-    ".harness/tests/test_check_skill_hygiene.py": ("skills/**",),
-    "skills/gdd/gdd/scripts/tests/test_no_window.py": ("skills/gdd/gdd*/**",),
-    "evals/test_judge_trigger_evals.py": ("**/*.md", "catalog/**", "skills/**"),
-    "tests/hoa_cli/test_personal_third_party.py": ("skills/gdd/**",),
-    "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
+    ".harness/tests/test_check_runner.py": ("**",),
+    ".harness/tests/test_check_skill_hygiene.py": ("**",),
+    ".harness/tests/test_generate_manifests.py": ("**",),
+    "evals/test_judge_trigger_evals.py": ("**",),
+    "skills/gdd/gdd/scripts/tests/test_no_window.py": (
+        "skills/gdd/gdd-consolidate/**",
+        "skills/gdd/gdd/**",
+    ),
+    "tests/hoa_cli/test_personal.py": ("**",),
+    "tests/hoa_cli/test_personal_proposals.py": ("**",),
+    "tests/hoa_cli/test_personal_third_party.py": (
+        "skills/gdd/core-design/**",
+        "skills/gdd/define-goal/**",
+        "skills/gdd/gdd-consolidate/**",
+    ),
 }
 
 
