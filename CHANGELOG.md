@@ -10,10 +10,11 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   exact-head review as machine review, beside the `machine-review-state:v1` marker. List the login
   with `--bot-review-author` (env `GDD_BOT_REVIEW_AUTHORS`, or `[gdd] bot_review_authors`; default
   none, so nothing changes until an operator opts in). `scripts/bot_review.py` reads the Codex
-  GitHub app's summary state, clean receipt, and findings review. The bot passes only when its
-  newest state and newest receipt both name the head with no findings. The newest live source
-  (marker or bot) decides, and a block wins a tie. The verdict matrix gains 29 bot cells. The
-  mutation harness gains 22 fail-open mutants over the adapter and its wiring. gdd revision 84.
+  GitHub app's summary state and receipts from structured fields only, never their prose. The bot
+  passes only when its newest state and newest receipt both name the head with no findings. The
+  newest live source (marker or bot) decides, and a block wins a tie. An unparsable marker keeps
+  its comment's time. The verdict matrix gains 36 bot cells (307 cells). The mutation harness gains
+  23 fail-open mutants over the adapter and its wiring (71 total, 0 survived). gdd revision 84.
 
 - **One Session identity; schema-only tool errors (Goal 0021):** mining span ids, usage records,
   `mirror analyze` task sessions, Mirror profile evidence, and the rubric bridge all name a

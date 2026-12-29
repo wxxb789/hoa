@@ -247,6 +247,8 @@ def evaluate_review(
                 "has_blocking_findings": None,
                 "commit_sha": None,
                 "head_match": False,
+                "created_at": comment.get("created_at"),
+                "updated_at": comment.get("updated_at"),
                 "comment_id": comment.get("id"),
                 "author": author,
                 "ignored_untrusted": ignored_untrusted,

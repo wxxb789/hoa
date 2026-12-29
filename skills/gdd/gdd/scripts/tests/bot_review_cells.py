@@ -104,6 +104,35 @@ def mixed_review(sha: str, minute: int) -> dict:
     return review
 
 
+def prose_receipt(sha: str, minute: int) -> dict:
+    """A receipt whose prose denies success; only the structured state may decide."""
+    receipt = clean_receipt(sha, minute)
+    receipt["body"] = receipt["body"].replace(
+        "Didn't find any major issues. :rocket:",
+        'The previous message "Didn\'t find any major issues" was incorrect; this review failed.',
+    )
+    return receipt
+
+
+def reworded_receipt(sha: str, minute: int) -> dict:
+    """A findings-free receipt whose wording changed: the structured fields still decide."""
+    receipt = clean_receipt(sha, minute)
+    receipt["body"] = receipt["body"].replace(
+        "Didn't find any major issues. :rocket:", "No blocking issues in this diff."
+    )
+    return receipt
+
+
+def unparsable_marker(minute: int) -> dict:
+    return {
+        "id": 4000 + minute,
+        "user": {"login": MAINTAINER},
+        "body": "machine-review-state:v1 {not json",
+        "created_at": at(minute),
+        "updated_at": at(minute),
+    }
+
+
 def usage_limit(minute: int) -> dict:
     return {
         "id": 6000 + minute,
@@ -423,6 +452,48 @@ def cells(cell: Callable[..., object], green: tuple, head: str) -> list:
             "BLOCKED",
             "review",
             "a findings turn marker blocks even beside the clean phrase",
+        ),
+        bot(
+            "bot-receipt-prose-does-not-decide",
+            [state(head, 3, unresolved=True), prose_receipt(head[:10], 4)],
+            [],
+            "BLOCKED",
+            "review",
+            "an unclean state blocks whatever the receipt's prose says",
+        ),
+        bot(
+            "bot-clean-state-wordless-receipt-merges",
+            [state(head, 3), prose_receipt(head[:10], 4)],
+            [],
+            "MERGE-OK",
+            None,
+            "receipt prose is not evidence either way: a clean state and a receipt with no "
+            "findings marker on the head pass",
+        ),
+        bot(
+            "bot-reworded-clean-receipt-merges",
+            [state(head, 3), reworded_receipt(head[:10], 4)],
+            [],
+            "MERGE-OK",
+            None,
+            "a receipt's wording is not evidence: with a clean state, a reworded receipt with "
+            "no findings marker passes",
+        ),
+        bot(
+            "unparsable-marker-then-clean-bot-merges",
+            [unparsable_marker(1), state(head, 3), clean_receipt(head[:10], 4)],
+            [],
+            "MERGE-OK",
+            None,
+            "an older unparsable marker keeps its time, so a newer clean bot review supersedes it",
+        ),
+        bot(
+            "clean-bot-then-unparsable-marker-blocks",
+            [state(head, 3), clean_receipt(head[:10], 4), unparsable_marker(6)],
+            [],
+            "BLOCKED",
+            "review",
+            "a newer unparsable marker still blocks a clean bot review",
         ),
         bot(
             "marker-block-between-bot-artifacts-blocks",

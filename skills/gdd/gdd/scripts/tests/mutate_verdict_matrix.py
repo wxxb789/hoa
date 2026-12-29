@@ -246,8 +246,8 @@ MUTATIONS.extend(vocabulary_mutations())
 # the real gate over a mutated adapter.
 BOT_MUTATIONS = [
     ("bot-findings-turn-ignored",
-     "    clean = CLEAN_TEXT in body and FINDINGS_TURN.search(body) is None",
-     "    clean = CLEAN_TEXT in body or FINDINGS_TURN.search(body) is None",
+     "    clean = FINDINGS_TURN.search(body) is None",
+     "    clean = True",
      "a review with findings reads as clean"),
     ("bot-unresolved-state-clean",
      '    clean = readable and status == "completed" and unresolved is False',
@@ -340,6 +340,20 @@ GATE_BOT_MUTATIONS = [
      "        bot_authors = bot_review.parse_logins(\",\".join(args.bot_review_author or []))",
      "env and config listings are ignored"),
 ]
+GATE_BOT_MUTATIONS.append((
+    "gate-unparsable-marker-undated",
+    '''                "created_at": comment.get("created_at"),
+                "updated_at": comment.get("updated_at"),
+                "comment_id": comment.get("id"),
+                "author": author,
+                "ignored_untrusted": ignored_untrusted,
+                "reason": "marker unparsable",''',
+    '''                "comment_id": comment.get("id"),
+                "author": author,
+                "ignored_untrusted": ignored_untrusted,
+                "reason": "marker unparsable",''',
+    "an unparsable marker loses its time, so it outranks every newer clean review",
+))
 MUTATIONS.extend(GATE_BOT_MUTATIONS)
 
 

@@ -8,16 +8,17 @@ formats of the Codex GitHub app. Three artifact shapes count, all from listed lo
 - state: the summary issue comment carrying `<!-- codex-review-state:v1 {json} -->`, edited in
   place, whose `code_review` names the newest review's full `commit_sha`, its `status`, and
   `has_unresolved_findings`;
-- clean receipt: an issue comment carrying `<!-- codex-review-receipt:v1 -->`, the text
-  "Didn't find any major issues", and ``**Reviewed commit:** `<sha>` `` (7-40 hex, a prefix of
-  the head);
-- findings receipt: a pull-request review carrying the same receipt marker, its `commit_id`, and a
-  `<!-- codex-review-turn:<hash>:findings -->` marker (the findings are inline P-badge comments).
+- receipt: an issue comment or a pull-request review carrying `<!-- codex-review-receipt:v1 -->`
+  and the reviewed commit, as a review's `commit_id` or as ``**Reviewed commit:** `<sha>` ``
+  (7-40 hex, a prefix of the head). A receipt with findings also carries
+  `<!-- codex-review-turn:<hash>:findings -->` (the findings are inline P-badge comments).
 
-Any other bot comment, a usage-limit notice for one, is not evidence. Verdicts:
+Only structured fields decide (`.harness/shared/native-validation.md`): the state's JSON is the
+verdict, and a receipt contributes its commit and its findings marker, never its prose. Any other
+bot comment, a usage-limit notice for one, is not evidence. Verdicts:
 
-- pass: the newest receipt is clean and names the head, and the newest state names the full head
-  with status `completed` and `has_unresolved_findings: false`;
+- pass: the newest state names the full head with status `completed` and
+  `has_unresolved_findings: false`, and the newest receipt names the head with no findings marker;
 - block: either newest artifact cannot be read, the receipt naming the head has findings, the state
   naming the head is not clean, or the two disagree about whether the head was reviewed;
 - stale: neither names the head (a review of an older head neither satisfies nor vetoes);
@@ -43,7 +44,6 @@ STATE_TOKEN = "<!-- codex-review-state:v1 "
 STATE_BODY = re.compile(r"<!-- codex-review-state:v1 (\{.*?\}) -->", re.DOTALL)
 RECEIPT_TOKEN = "<!-- codex-review-receipt:v1 -->"
 FINDINGS_TURN = re.compile(r"<!-- codex-review-turn:[0-9a-f]+:findings -->")
-CLEAN_TEXT = "Didn't find any major issues"
 REVIEWED_COMMIT = re.compile(r"\*\*Reviewed commit:\*\* `([0-9a-f]{7,40})`")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?")
@@ -169,7 +169,7 @@ def _receipt(item: dict, body: str, at_key: str, commit_id: object) -> Artifact:
             sha is None or commit_id.startswith(sha)
         )
         sha = commit_id if agrees else None
-    clean = CLEAN_TEXT in body and FINDINGS_TURN.search(body) is None
+    clean = FINDINGS_TURN.search(body) is None
     return Artifact(
         "receipt", item.get("id"), at, sha, clean, sha is not None and at is not None
     )
