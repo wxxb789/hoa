@@ -92,6 +92,7 @@ import os
 import shlex
 import sys
 import time as time
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -869,21 +870,25 @@ Agent stages: implement, simplify, apply, review, fix
 """
 
 
-def _deferred_arguments(parser, module_name):
+def _deferred_arguments(parser: argparse.ArgumentParser, module_name: str) -> None:
     """Attach `module_name`'s freeze flags only when this subcommand is the one parsed.
 
     The flag builders live in the heavy modules; building them for every invocation would import
     those modules for `--help` and every light verb.
     """
     original = parser.parse_known_args
+    loaded = False
 
-    def parse_known_args(args=None, namespace=None):
-        if not getattr(parser, "_gdd_deferred_loaded", False):
-            parser._gdd_deferred_loaded = True
+    def parse_known_args(
+        args: Sequence[str] | None = None, namespace: argparse.Namespace | None = None
+    ) -> tuple[argparse.Namespace, list[str]]:
+        nonlocal loaded
+        if not loaded:
+            loaded = True
             {"freeze_gate": freeze_gate, "nonconvergence": nonconvergence}[module_name].add_freeze_arguments(parser)
-        return original(args, namespace)
+        return original(args, argparse.Namespace() if namespace is None else namespace)
 
-    parser.parse_known_args = parse_known_args
+    parser.parse_known_args = parse_known_args  # ty: ignore[invalid-assignment]
 
 
 def build_parser():
