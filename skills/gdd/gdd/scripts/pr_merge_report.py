@@ -101,6 +101,21 @@ def print_human(facts: dict, reasons: list[str]) -> None:
             )
         else:
             print("review: marker: UNKNOWN (no {!r} comment; blocked)".format(marker))
+    bot = facts.get("bot_review")
+    if bot:
+        state, receipt = bot.get("state") or {}, bot.get("receipt") or {}
+        print(
+            "bot-review: {} ({}) state_sha={} receipt_sha={} authors={}".format(
+                bot["verdict"],
+                bot["reason"],
+                str(state.get("sha") or "-")[:10],
+                str(receipt.get("sha") or "-")[:10],
+                ",".join(bot["authors"]),
+            )
+        )
+        decision = facts.get("review_decision") or {}
+        print(f"review-decision: {'pass' if decision.get('pass') else 'block'} "
+              f"source={decision.get('source') or '-'}")
     threads = facts.get("threads")
     if threads:
         print(f"threads: {threads['unresolved']} unresolved of {threads['total']}")
