@@ -698,7 +698,11 @@ def _fast_run(spec: CheckSpec, ctx: CheckContext, fast: Fast) -> CheckResult:
             # A file passes when the run finished and the report shows its tests and no failure in
             # it, so one failing file does not hold back the others' passes.
             fast.passed_tests(
-                passed_files(narrowed.junit, stale) if not raw.setup_error else []
+                []
+                if raw.setup_error
+                else passed_files(
+                    narrowed.junit, stale, run_passed=raw.status == "PASS"
+                )
             )
         if raw.status == "PASS":
             raw = replace(

@@ -153,12 +153,18 @@ class Fast:
         return True
 
 
-def passed_files(report: Path, files: Iterable[str]) -> list[str]:
-    """The test `files` that ran at least one test and had no failure or error in `report`."""
+def passed_files(report: Path, files: Iterable[str], *, run_passed: bool) -> list[str]:
+    """The test `files` that passed in `report`, the JUnit file of one finished pytest run.
+
+    A file with a failure or error never passes. When the whole run passed, every file passed,
+    including a `test_*.py` that defines no pytest cases (a standalone script such as the verdict
+    matrix); otherwise a file passes only when it ran at least one case.
+    """
+    files = list(files)
     try:
-        cases = ElementTree.parse(report).getroot().iter("testcase")
+        cases = list(ElementTree.parse(report).getroot().iter("testcase"))
     except OSError, ElementTree.ParseError:
-        return []
+        return files if run_passed else []
     ran: set[str] = set()
     bad: set[str] = set()
     for case in cases:
@@ -166,4 +172,6 @@ def passed_files(report: Path, files: Iterable[str]) -> list[str]:
         ran.add(name)
         if case.find("failure") is not None or case.find("error") is not None:
             bad.add(name)
+    if run_passed:
+        return [f for f in files if f not in bad]
     return [f for f in files if f in ran and f not in bad]
