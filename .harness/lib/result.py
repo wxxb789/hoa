@@ -114,15 +114,32 @@ def on_pull_request(ctx: CheckContext) -> bool:
     return ctx.event == "pull_request"
 
 
+# Where a check runs. "all": the local gate and CI. "ci": CI and `check.py --full` only (`ci_reason`).
+Scope = Literal["all", "ci"]
+
+
 @dataclass(frozen=True)
 class CheckSpec:
-    """One gate check. `required_when` says when a non-PASS result fails the gate."""
+    """One gate check. `required_when` says when a non-PASS result fails the gate.
+
+    `pure`: the result depends only on the working tree and the real index (plus the interpreter and
+    the keyed environment), so the local gate may reuse a pass for byte-identical inputs. A check that
+    reads the network, git history, or files outside the repository is not pure. `entry`: the script
+    a pure check runs; its key is then the content of everything that script can reach
+    (`affected.py`) instead of the whole tree. `tests`: pytest targets; locally only the test files
+    whose inputs changed since they last passed run, in CI every one.
+    """
 
     id: str
     title: str
     group: str
     run: Callable[[CheckContext], CheckResult]
     required_when: Callable[[CheckContext], bool] = always
+    pure: bool = False
+    entry: tuple[str, ...] = ()
+    scope: Scope = "all"
+    ci_reason: str = ""
+    tests: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
