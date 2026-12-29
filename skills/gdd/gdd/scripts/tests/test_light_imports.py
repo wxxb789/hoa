@@ -8,10 +8,10 @@ so this contract applies on 3.15 and later.
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
+import gdd_process
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -21,7 +21,7 @@ HEAVY = ("agent_run", "freeze_gate", "nonconvergence")
 @pytest.mark.skipif(sys.version_info < (3, 15), reason="PEP 810 lazy imports start in 3.15")
 @pytest.mark.parametrize("argv", [["--help"], ["status", "--help"], ["commit", "--help"]])
 def test_light_invocations_leave_heavy_modules_unimported(argv: list[str]) -> None:
-    proc = subprocess.run(
+    proc = gdd_process.run(
         [sys.executable, "-X", "importtime", str(SCRIPTS / "gdd.py"), *argv],
         capture_output=True,
         text=True,
