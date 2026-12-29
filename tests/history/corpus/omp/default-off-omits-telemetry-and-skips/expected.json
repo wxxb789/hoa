@@ -141,14 +141,98 @@
   }
  },
  {
-  "files": {},
+  "files": {
+   "{root}/contrast.json": {
+    "buckets": [
+     {
+      "category": "patch_thrash",
+      "control_count": 1,
+      "control_per_100_sessions": 100.0,
+      "enrichment_class": "low_support",
+      "focal_count": 1,
+      "focal_only": false,
+      "focal_per_100_sessions": 100.0,
+      "relative_risk_sessions": 1.0,
+      "rr_sessions_ci95_high": 15.9875,
+      "rr_sessions_ci95_low": 0.0625
+     }
+    ],
+    "coverage": {
+     "control_failed": 0,
+     "control_positive": 1,
+     "control_refusals": 0,
+     "control_total": 1,
+     "control_valid": 1,
+     "focal_failed": 0,
+     "focal_positive": 1,
+     "focal_refusals": 0,
+     "focal_total": 1,
+     "focal_valid": 1
+    },
+    "denominators": {
+     "control": {
+      "scored_rows": 1,
+      "sessions": 1,
+      "sessions_basis": "manifest"
+     },
+     "focal": {
+      "scored_rows": 1,
+      "sessions": 1,
+      "sessions_basis": "manifest"
+     },
+     "turns_available": false
+    },
+    "enrichment_summary": {
+     "control_higher": 0,
+     "focal_amplified": 0,
+     "focal_only": 0,
+     "low_support": 1,
+     "parity_or_shared": 0
+    },
+    "labels": {
+     "control": "control",
+     "focal": "focal"
+    },
+    "policy": {
+     "amplified_rr": 1.5,
+     "category_field": "failure_mechanism",
+     "control_higher_rr": 0.6666666666666666,
+     "min_support": 3,
+     "positive_field": "anomaly_probe",
+     "positive_mode": "field_threshold",
+     "threshold": 0.5
+    }
+   }
+  },
   "rc": 0,
-  "sha256": "d32f9d0410612181",
+  "sha256": "3dc6f115a412332b",
   "stderr": "",
   "stdout": {
-   "chars": 429,
-   "head": "# Cohort Contrast: focal vs control\n\n- Category field: `failure_mechanism` (posi",
-   "sha256": "8d8c3e43cf235ce8"
+   "denominators": {
+    "control": {
+     "scored_rows": 1,
+     "sessions": 1,
+     "sessions_basis": "manifest"
+    },
+    "focal": {
+     "scored_rows": 1,
+     "sessions": 1,
+     "sessions_basis": "manifest"
+    },
+    "turns_available": false
+   },
+   "enrichment_summary": {
+    "control_higher": 0,
+    "focal_amplified": 0,
+    "focal_only": 0,
+    "low_support": 1,
+    "parity_or_shared": 0
+   },
+   "labels": {
+    "control": "control",
+    "focal": "focal"
+   },
+   "output": "{root}/contrast.json"
   }
  }
 ]

@@ -301,14 +301,124 @@
   }
  },
  {
-  "files": {},
+  "files": {
+   "{root}/contrast.json": {
+    "buckets": [
+     {
+      "category": "patch_thrash",
+      "control_count": 1,
+      "control_per_100_sessions": 100.0,
+      "enrichment_class": "low_support",
+      "focal_count": 1,
+      "focal_only": false,
+      "focal_per_100_sessions": 50.0,
+      "relative_risk_sessions": 0.5,
+      "rr_sessions_ci95_high": 7.9938,
+      "rr_sessions_ci95_low": 0.0313
+     }
+    ],
+    "coverage": {
+     "control_failed": 0,
+     "control_positive": 1,
+     "control_refusals": 0,
+     "control_total": 1,
+     "control_valid": 1,
+     "focal_failed": 0,
+     "focal_positive": 1,
+     "focal_refusals": 0,
+     "focal_total": 1,
+     "focal_valid": 1
+    },
+    "denominators": {
+     "control": {
+      "scored_rows": 1,
+      "sessions": 1,
+      "sessions_basis": "manifest"
+     },
+     "focal": {
+      "scored_rows": 1,
+      "sessions": 2,
+      "sessions_basis": "manifest"
+     },
+     "turns_available": false
+    },
+    "enrichment_summary": {
+     "control_higher": 0,
+     "focal_amplified": 0,
+     "focal_only": 0,
+     "low_support": 1,
+     "parity_or_shared": 0
+    },
+    "labels": {
+     "control": "control",
+     "focal": "focal"
+    },
+    "omp_eval_telemetry": {
+     "focal": {
+      "bash_inline_bypass_calls": 1,
+      "eval_bypass_ratio": 0.5,
+      "eval_calls": 1,
+      "eval_commit_calls": 0,
+      "eval_ptc_calls": 1,
+      "omp_sessions": 1,
+      "ptc_adoption": 0.3333,
+      "ptc_eval_share": 1.0,
+      "total_tool_calls": 3
+     }
+    },
+    "policy": {
+     "amplified_rr": 1.5,
+     "category_field": "failure_mechanism",
+     "control_higher_rr": 0.6666666666666666,
+     "min_support": 3,
+     "positive_field": "anomaly_probe",
+     "positive_mode": "field_threshold",
+     "threshold": 0.5
+    }
+   }
+  },
   "rc": 0,
-  "sha256": "465829a731633246",
+  "sha256": "7a7d6a1845a03adf",
   "stderr": "",
   "stdout": {
-   "chars": 600,
-   "head": "# Cohort Contrast: focal vs control\n\n- Category field: `failure_mechanism` (posi",
-   "sha256": "556afe88f1eb09f3"
+   "denominators": {
+    "control": {
+     "scored_rows": 1,
+     "sessions": 1,
+     "sessions_basis": "manifest"
+    },
+    "focal": {
+     "scored_rows": 1,
+     "sessions": 2,
+     "sessions_basis": "manifest"
+    },
+    "turns_available": false
+   },
+   "enrichment_summary": {
+    "control_higher": 0,
+    "focal_amplified": 0,
+    "focal_only": 0,
+    "low_support": 1,
+    "parity_or_shared": 0
+   },
+   "labels": {
+    "control": "control",
+    "focal": "focal"
+   },
+   "omp_eval_telemetry": {
+    "focal": {
+     "bash_inline_bypass_calls": 1,
+     "eval_bypass_ratio": 0.5,
+     "eval_calls": 1,
+     "eval_commit_calls": 0,
+     "eval_ptc_calls": 1,
+     "omp_sessions": 1,
+     "ptc_adoption": 0.3333,
+     "ptc_eval_share": 1.0,
+     "total_tool_calls": 3
+    }
+   },
+   "output": "{root}/contrast.json"
   }
  }
 ]

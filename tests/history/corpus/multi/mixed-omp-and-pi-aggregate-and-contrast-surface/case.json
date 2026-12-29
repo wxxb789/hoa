@@ -4,6 +4,6 @@
   {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--pi-root", "{root}/pi", "--omp-eval-telemetry", "--out-dir", "{root}/focal_out"], "rc": 0},
   {"argv": ["history", "extract", "--pi-root", "{root}/pi", "--omp-eval-telemetry", "--out-dir", "{root}/control_out"], "rc": 0},
   {"argv": ["mine", "contrast", "--focal", "{root}/focal.jsonl", "--control", "{root}/control.jsonl", "--focal-manifest", "{root}/focal_out/extract-manifest.json", "--control-manifest", "{root}/control_out/extract-manifest.json"], "rc": 0},
-  {"argv": ["mine", "contrast", "--focal", "{root}/focal.jsonl", "--control", "{root}/control.jsonl", "--focal-manifest", "{root}/focal_out/extract-manifest.json", "--control-manifest", "{root}/control_out/extract-manifest.json", "--format", "markdown"], "rc": 0}
+  {"argv": ["mine", "contrast", "--focal", "{root}/focal.jsonl", "--control", "{root}/control.jsonl", "--focal-manifest", "{root}/focal_out/extract-manifest.json", "--control-manifest", "{root}/control_out/extract-manifest.json", "--format", "json", "--output", "{root}/contrast.json"], "rc": 0}
  ]
 }
