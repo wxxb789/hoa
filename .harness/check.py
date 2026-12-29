@@ -742,9 +742,16 @@ def execute_checks(
             ctx.parsed_frontmatter()
         except Exception:  # each check reports its own failure to read the tree
             pass
-    workers = max(1, min(len(checks), os.cpu_count() or 1, 16))
+    # Static checks run concurrently. Test checks run one at a time after them, as before: each is
+    # already parallel inside pytest, and two xdist pools at once starve timing-sensitive tests.
+    static = [spec for spec in checks if not spec.tests]
+    workers = max(1, min(len(static), os.cpu_count() or 1, 16))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(run, checks))
+        done = dict(zip(map(id, static), pool.map(run, static)))
+    for spec in checks:
+        if spec.tests:
+            done[id(spec)] = run(spec)
+    results = [done[id(spec)] for spec in checks]
     executed: list[ExecutedCheck] = []
     partial: list[str] = []
     failed = setup_error = False
