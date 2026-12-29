@@ -12,7 +12,7 @@ SCRIPTS = os.path.dirname(HERE)
 sys.path.insert(0, SCRIPTS)
 import gdd_process
 import agent_run
-from gdd_test_support import finalized, route_fixture, run_python_cli, wait_for_json
+from gdd_test_support import finalized, route_fixture, wait_for_json
 from test_gdd import DELIVERY, GddCase, read, write
 
 GDD = os.path.join(SCRIPTS, "gdd.py")
@@ -124,11 +124,6 @@ class SetupTests(RunPlanCase):
         })
 
 
-class InProcessRunPlanCase(RunPlanCase):
-    def run_tool(self, script, *args, env=None):
-        return run_python_cli(script, *args, env={**self.env, **(env or {})})
-
-
 class DispatchCLITests(RunPlanCase):
     def test_plan_beats_environment_per_field(self):
         self.setup({"roles": {"implement": {"agent": "claude", "model": "plan-model",
@@ -159,7 +154,7 @@ class DispatchCLITests(RunPlanCase):
         self.assertEqual(forced.returncode, 0, forced.stderr)
 
 
-class PrecedenceTests(InProcessRunPlanCase):
+class PrecedenceTests(RunPlanCase):
     def test_flag_beats_plan_then_no_plan_falls_back_to_defaults(self):
         self.setup({"roles": {"implement": {"agent": "dsh", "model": "plan-model",
                                             "thinking": "plan-think", "max_time": "7m"}}})
@@ -289,7 +284,7 @@ class RoundCapTests(RunPlanCase):
         self.assertIn("cap 2", refused.stderr)
 
 
-class UsageNoteTests(InProcessRunPlanCase):
+class UsageNoteTests(RunPlanCase):
     def reported_launcher(self, name, *, state=None):
         launcher = os.path.join(self.tmp, name)
         payload = {"name": "workrepo-0001-implement", "state": "done", "exit": 0,
@@ -377,7 +372,7 @@ class UsageNoteTests(InProcessRunPlanCase):
         self.assertIn("thinking=req:requested-thinking", note)
 
 
-class UsageAccountingTests(InProcessRunPlanCase):
+class UsageAccountingTests(RunPlanCase):
     def test_failed_attempt_usage_counts_toward_the_cap(self):
         self.setup({"budgets": {"token_cap": 1}})
         dispatched = self.stage("implement", env={"STUB_EXIT": "1"})
@@ -429,7 +424,7 @@ class UsageAccountingTests(InProcessRunPlanCase):
         allowed = self.stage("review", "--dry-run", "--over-budget")
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
-class AttemptNameTests(InProcessRunPlanCase):
+class AttemptNameTests(RunPlanCase):
     ATTEMPT_NAME = re.compile(r"^(?P<stem>.+)-a(?P<attempt>\d+)-(?P<ident>[0-9a-f]{6})$")
 
     def dispatched(self, output):

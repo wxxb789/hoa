@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **gdd CLI tests run `gdd.py` and `delivery-state.py` in-process:** `GddCase.run_tool`, the
+  nonconvergence `gdd()` helper and the commit tests' CLI calls go through `run_python_cli`, which runs
+  the script's real `__main__` path with the same argv, environment, working directory, exit code and
+  streams. It now mirrors the interpreter for `sys.exit("message")` and uncaught exceptions. Real
+  processes stay where the process is the subject (concurrent ledger appends, detach, signals,
+  stub-agent streaming). Old and new were run side by side over 334 CLI calls: same exit codes, same
+  output apart from per-run temp names, ids and timings. `test_gdd.py` spends 410 s instead of 741 s in
+  CLI calls; the nonconvergence suite is unchanged, because its time is in the git commands gdd runs.
+  gdd revision 87.
 - **`gdd.py --help` and light verbs skip the heavy modules on Python 3.15:** `gdd.py`,
   `agent_run.py` and `land-queue.py` declare `__lazy_modules__` (PEP 810), so the runner, the
   nonconvergence engine and the freeze gate load only when a verb uses them; the `freeze` and
