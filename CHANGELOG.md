@@ -6,6 +6,14 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **`check.py` runs only what changed:** outside CI and without `--full`, the gate keys every result
+  by git blob ids of its inputs (one `git add` into a scratch index addresses the whole working tree)
+  and reuses a pass for byte-identical inputs. Test files re-run only when a file they can reach
+  changed, from a dependency graph over imports, named files, `sys.path`-loaded modules and
+  `conftest.py`; tests that scan whole directories are listed with the globs they read. The graph was
+  checked against a full-suite run that logged every file each test opened (zero misses). Checks run
+  concurrently. The runner uses `argparse` and one declarative registry; `--full` and CI run every
+  check and every test with no cache, as before. Locally, `secrets` (gitleaks) is CI-only.
 - **gdd CLI tests run `gdd.py` and `delivery-state.py` in-process:** `GddCase.run_tool`, the
   nonconvergence `gdd()` helper and the commit tests' CLI calls go through `run_python_cli`, which runs
   the script's real `__main__` path with the same argv, environment, working directory, exit code and
