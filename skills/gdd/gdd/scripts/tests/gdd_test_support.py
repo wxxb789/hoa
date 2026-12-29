@@ -36,6 +36,14 @@ def run_python_cli(script, *args, env, cwd=None, main=None):
                 code = main() or 0
         except SystemExit as exc:
             code = exc.code or 0
+            if not isinstance(code, int):  # sys.exit("message") prints it and exits 1, as Python does
+                print(code, file=stderr)
+                code = 1
+        except Exception:  # an uncaught error: the traceback and exit 1, as Python does
+            import traceback
+
+            traceback.print_exc(file=stderr)
+            code = 1
     return subprocess.CompletedProcess(argv, code, stdout.getvalue(), stderr.getvalue())
 
 

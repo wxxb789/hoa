@@ -13,6 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 SCOPE = SCRIPTS / "worktree-scope.py"
 sys.path.insert(0, str(SCRIPTS))
 import gdd_process
+from gdd_test_support import run_python_cli
 
 
 class CommitTests(unittest.TestCase):
@@ -69,7 +70,11 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def gdd(self, verb, *argv):
-        return self.run_cmd(sys.executable, SCRIPTS / "gdd.py", verb, "--repo", self.repo, "--goal", "173", *argv)
+        return self.cli("gdd.py", verb, "--repo", self.repo, "--goal", "173", *argv)
+
+    def cli(self, script, *argv):
+        """A gdd script's CLI in this process, with this case's environment."""
+        return run_python_cli(SCRIPTS / script, *map(str, argv), env=self.env)
 
     def purposes(self, *paths):
         changes = [{"path": path, "purpose": f"Explain {path}."} for path in paths]
@@ -241,15 +246,17 @@ class CommitTests(unittest.TestCase):
 
     def test_stage_commit_preserves_resume_action(self):
         self.snapshot()
-        self.run_cmd(sys.executable, SCRIPTS / "delivery-state.py", "append", "--repo", self.repo,
-                     "--goal", "173", "--stage", "simplify", "--next", "review", check=True)
+        appended = self.cli("delivery-state.py", "append", "--repo", self.repo,
+                            "--goal", "173", "--stage", "simplify", "--next", "review")
+        self.assertEqual(appended.returncode, 0, appended.stderr)
         self.write("new.txt", "increment\n")
         self.purposes("new.txt")
         self.commit("--result", self.result, "--no-push")
         shown = self.gdd("status")
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertIn("next_action: review", shown.stdout.splitlines())
-        listed = self.run_cmd(sys.executable, SCRIPTS / "delivery-state.py", "list", check=True)
+        listed = self.cli("delivery-state.py", "list")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertEqual(listed.stdout.split()[2::2], ["simplify", "review"])
 
     def test_stage_guards_use_baseline_and_require_a_committed_range(self):
@@ -320,6 +327,7 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(self.git("log", "-1", "--format=%s"), "Subject from file")
 
     def test_concurrent_first_appends_write_one_header_and_all_rows(self):
+        # Real processes: the subject is the ledger lock between concurrent writers.
         def append(goal):
             return self.run_cmd(sys.executable, SCRIPTS / "delivery-state.py", "append",
                                 "--state-file", self.ledger, "--repo", self.repo, "--goal", goal,
@@ -352,8 +360,8 @@ class CommitTests(unittest.TestCase):
         (repo / "notes.txt").write_text("changed\n", encoding="utf-8")
         self.purposes("notes.txt")
 
-        commit = self.run_cmd(
-            sys.executable, SCRIPTS / "gdd.py", "commit",
+        commit = self.cli(
+            "gdd.py", "commit",
             "--repo", repo, "--goal", "173", "-m", "Ship on master",
             "--result", self.result, "--gate", self.gate, "--base-branch", "master", "--json",
         )
@@ -361,14 +369,14 @@ class CommitTests(unittest.TestCase):
         payload = json.loads(commit.stdout)
         self.assertTrue(payload["ok"])
 
-        close = self.run_cmd(
-            sys.executable, SCRIPTS / "gdd.py", "close",
+        close = self.cli(
+            "gdd.py", "close",
             "--repo", repo, "--goal", "173", "--pr", "12", "--base-branch", "master",
         )
         self.assertEqual(close.returncode, 0, close.stdout + close.stderr)
 
-        status = self.run_cmd(
-            sys.executable, SCRIPTS / "gdd.py", "status",
+        status = self.cli(
+            "gdd.py", "status",
             "--repo", repo, "--goal", "173", "--base-branch", "master",
         )
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)

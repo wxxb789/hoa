@@ -8,7 +8,7 @@ import agent_run
 import gdd_process
 from gdd_test_support import remove_tree, run_python_cli
 from test_gdd import DELIVERY, dead_pid, read, write
-from test_run_plan import GDD, InProcessRunPlanCase, RunPlanCase
+from test_run_plan import GDD, RunPlanCase
 
 
 class ResumeAdviceTests(RunPlanCase):
@@ -414,7 +414,7 @@ class NoPlanByteTests(RunPlanCase):
         self.assertIn(" tokens=", completion)
 
 
-class UsageTruthTests(InProcessRunPlanCase):
+class UsageTruthTests(RunPlanCase):
     def test_an_all_zero_accumulator_is_unknown(self):
         self.setup({"budgets": {"token_cap": 10}})
         self.craft_usage_run("zero-a", usage={"total_tokens": 0})

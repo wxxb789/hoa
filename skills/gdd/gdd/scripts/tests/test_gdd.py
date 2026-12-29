@@ -19,6 +19,7 @@ import gdd_process
 import agent_run
 import gdd_stage
 import stage_result
+from gdd_test_support import run_python_cli
 from gdd_test_support import (check_locks, cleanup_child, exited, finalized, ready, remove_tree, route_fixture,
                               stop_headless, wait_for_json)
 GDD = os.path.join(SCRIPTS, "gdd.py")
@@ -105,8 +106,8 @@ class GddCase(unittest.TestCase):
         return commit(self.repo, self.env, message)
 
     def run_tool(self, script, *args, env=None, cwd=None):
-        return gdd_process.run([sys.executable, "-B", script, *args], capture_output=True, text=True,
-                              env={**self.env, **(env or {})}, cwd=cwd, timeout=120)
+        """The script's CLI in this process; tests whose subject is the process itself spawn their own."""
+        return run_python_cli(script, *args, env={**self.env, **(env or {})}, cwd=cwd)
 
     def stage(self, stage, *args, env=None):
         self.record = os.path.join(self.tmp, f"record-{uuid.uuid4().hex}.json")

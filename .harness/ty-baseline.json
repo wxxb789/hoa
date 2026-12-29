@@ -833,14 +833,6 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/gdd_test_support.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 45,
-        "endColumn": 49,
-        "lineCount": 1
-      }
-    ],
     "skills/gdd/gdd/scripts/tests/nowindow/sitecustomize.py": [
       {
         "rule": "missing-attribute",
@@ -1054,12 +1046,6 @@
       }
     ],
     "skills/gdd/gdd/scripts/tests/test_run_plan.py": [
-      {
-        "rule": "incompatible-method-override",
-        "startColumn": 8,
-        "endColumn": 47,
-        "lineCount": 1
-      },
       {
         "rule": "missing-union-attribute",
         "startColumn": 29,

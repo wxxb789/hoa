@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "gdd" / "gdd" / "scripts"
+sys.path.insert(0, str(SCRIPTS / "tests"))
+from gdd_test_support import run_python_cli  # noqa: E402
 GOAL = "0123"
 
 
@@ -84,10 +86,8 @@ def linked_worktrees(tmp_path, workflow_paths):
 
 
 def gdd(repo, command, *flags):
-    return subprocess.run(
-        [sys.executable, str(SCRIPTS / "gdd.py"), command, "--repo", str(repo), *flags],
-        capture_output=True, text=True, timeout=45,
-    )
+    """`gdd.py` in this process: same argv, exit code and streams as a child, without its startup."""
+    return run_python_cli(SCRIPTS / "gdd.py", command, "--repo", str(repo), *flags, env=dict(os.environ))
 
 
 def invoke(repo, command, *flags):
