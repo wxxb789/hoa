@@ -28,6 +28,8 @@ import test_verdict_matrix as matrix  # noqa: E402
 
 GATE_SOURCE_PATH = SCRIPTS / "pr-merge-check.py"
 SOURCE = GATE_SOURCE_PATH.read_text(encoding="utf-8")
+BOT_SOURCE_PATH = SCRIPTS / "bot_review.py"
+BOT_SOURCE = BOT_SOURCE_PATH.read_text(encoding="utf-8")
 
 
 # --- the anchored catalogue -------------------------------------------------
@@ -239,11 +241,160 @@ def vocabulary_mutations():
 MUTATIONS.extend(vocabulary_mutations())
 
 
-def load_mutated(source):
-    module = types.ModuleType("pr_merge_check_mutant")
-    module.__file__ = str(GATE_SOURCE_PATH)
-    exec(compile(source, module.__file__, "exec"), module.__dict__)
-    return module
+# --- the review-bot catalogue: fail-open edits to bot_review.py, the gate's evidence adapter ---
+# Each mutant replaces the imported `bot_review` module while the gate loads, so the matrix drives
+# the real gate over a mutated adapter.
+BOT_MUTATIONS = [
+    ("bot-tie-ignores-readability",
+     "            not (item.clean and item.readable),",
+     "            not item.clean,",
+     "at a tie a clean but unreadable receipt can lose to a readable one by collection order"),
+    ("bot-logins-pooled",
+     "        _evaluate_one(comments, reviews, head, frozenset({login}))",
+     "        _evaluate_one(comments, reviews, head, logins)",
+     "every listed bot's artifacts pool into one state/receipt pair"),
+    ("bot-combine-pass-first",
+     'COMBINE_ORDER: tuple[Verdict, ...] = ("block", "pass", "stale", "absent")',
+     'COMBINE_ORDER: tuple[Verdict, ...] = ("pass", "block", "stale", "absent")',
+     "one bot's pass outweighs another bot's block"),
+    ("bot-findings-turn-ignored",
+     "    clean = FINDINGS_TURN.search(body) is None",
+     "    clean = True",
+     "a review with findings reads as clean"),
+    ("bot-unresolved-state-clean",
+     '    clean = readable and status == "completed" and unresolved is False',
+     '    clean = readable and status == "completed"',
+     "a state with unresolved findings reads as clean"),
+    ("bot-incomplete-state-clean",
+     '    clean = readable and status == "completed" and unresolved is False',
+     "    clean = readable and unresolved is False",
+     "a failed or pending review reads as clean"),
+    ("bot-unreadable-skipped",
+     '        return verdict("block", "unreadable")',
+     '        return verdict("pass", "ok")',
+     "an unreadable artifact passes instead of blocking"),
+    ("bot-short-sha-accepted",
+     r'REVIEWED_COMMIT = re.compile(r"\*\*Reviewed commit:\*\* `([0-9a-f]{7,40})`")',
+     r'REVIEWED_COMMIT = re.compile(r"\*\*Reviewed commit:\*\* `([0-9a-f]{1,40})`")',
+     "a receipt SHA under seven digits can match the head"),
+    ("bot-receipt-alone-passes",
+     '    return verdict("block", "state and receipt disagree")',
+     '    return verdict("pass", "ok")',
+     "a receipt without a confirming state (or the reverse) passes"),
+    ("bot-stale-passes",
+     '        return verdict("stale", "stale")',
+     '        return verdict("pass", "ok")',
+     "a review of an older head satisfies this one"),
+    ("bot-state-findings-ignored",
+     '        return verdict("block", "state not clean")',
+     '        return verdict("pass", "ok")',
+     "a state with findings on the head passes"),
+    ("bot-receipt-findings-ignored",
+     '        return verdict("block", "findings")',
+     '        return verdict("pass", "ok")',
+     "a receipt with findings on the head passes"),
+    ("bot-oldest-receipt-wins",
+     "    return max(\n        items,\n        key=lambda item: (\n            item.at is None,",
+     "    return min(\n        items,\n        key=lambda item: (\n            item.at is None,",
+     "the oldest artifact decides, so a clean receipt outlives newer findings"),
+    ("bot-tie-favours-clean",
+     "            not (item.clean and item.readable),",
+     "            item.clean and item.readable,",
+     "at a timestamp tie the clean receipt wins"),
+    ("bot-any-login-trusted",
+     "        if _login(comment) not in logins or not isinstance(body, str):",
+     "        if not isinstance(body, str):",
+     "comments from any login count as bot evidence"),
+    ("bot-any-reviewer-trusted",
+     "            _login(review) not in logins\n            or not isinstance(body, str)",
+     "            False\n            or not isinstance(body, str)",
+     "pull-request reviews from any login count as bot evidence"),
+    ("decide-oldest-source-wins",
+     "        name, verdict, _ = max(live, key=lambda source: _rank(source[1], source[2]))",
+     "        name, verdict, _ = min(live, key=lambda source: _rank(source[1], source[2]))",
+     "the older of marker and bot decides"),
+    ("decide-tie-favours-pass",
+     '    return at, verdict == "block"',
+     '    return at, verdict == "pass"',
+     "a marker/bot tie resolves to the passing source"),
+    ("decide-stale-forgiven",
+     '    if all(source[1] == "absent" for source in sources):',
+     '    if all(source[1] in ("absent", "stale") for source in sources):',
+     "--allow-no-machine-review forgives a stale review"),
+    ("decide-edited-marker-newer",
+     '        if marker_verdict == "block"\n        else marker.get("created_at")',
+     '        if True\n        else marker.get("created_at")',
+     "editing a clean marker makes it newer than a bot block"),
+    ("bot-pass-dates-from-latest",
+     '            else (min(known) if kind == "pass" else max(known))',
+     "            else max(known)",
+     "a bot pass dates from its newest artifact, so it outranks a blocking marker it predates"),
+]
+GATE_BOT_MUTATIONS = [
+    ("gate-bot-decision-ignored",
+     """        if not decision["pass"]:
+            reasons.append(decision["reason"])""",
+     """        if not decision["pass"] and not bot.verdict == "block":
+            reasons.append(decision["reason"])""",
+     "the gate drops a blocking bot decision"),
+    ("gate-bot-reviews-unread",
+     "        reviews = fetch_pull_reviews(owner, name, pr, repo)",
+     "        reviews = []",
+     "the gate never reads pull-request reviews, so findings there cannot block"),
+    ("gate-bot-review-pagination",
+     """        if len(listed) < 100:
+            return reviews""",
+     """        if len(listed) <= 100:
+            return reviews""",
+     "the review read stops at a full page and misses page 2"),
+    ("gate-bot-config-ignored",
+     "        bot_authors = resolve_bot_authors(args.bot_review_author, args.repo)",
+     "        bot_authors = bot_review.parse_logins(\",\".join(args.bot_review_author or []))",
+     "env and config listings are ignored"),
+]
+GATE_BOT_MUTATIONS.append((
+    "gate-unparsable-marker-undated",
+    '''                "created_at": comment.get("created_at"),
+                "updated_at": comment.get("updated_at"),
+                "comment_id": comment.get("id"),
+                "author": author,
+                "ignored_untrusted": ignored_untrusted,
+                "reason": "marker unparsable",''',
+    '''                "comment_id": comment.get("id"),
+                "author": author,
+                "ignored_untrusted": ignored_untrusted,
+                "reason": "marker unparsable",''',
+    "an unparsable marker loses its time, so it outranks every newer clean review",
+))
+GATE_BOT_MUTATIONS.append((
+    "gate-cross-model-reads-stale-marker",
+    """    if selected_source == "bot":
+        selected = {"model": None}""",
+    """    if False:
+        selected = {"model": None}""",
+    "cross-model validation reads a stale marker's model while the bot supplied the review",
+))
+MUTATIONS.extend(GATE_BOT_MUTATIONS)
+
+
+def load_mutated(source, bot_source=None):
+    """The gate from `source`; with `bot_source`, over a mutated `bot_review` module."""
+    saved = sys.modules.get("bot_review")
+    if bot_source is not None:
+        bot = types.ModuleType("bot_review")
+        bot.__file__ = str(BOT_SOURCE_PATH)
+        sys.modules["bot_review"] = bot  # dataclass field resolution needs it registered
+        exec(compile(bot_source, bot.__file__, "exec"), bot.__dict__)
+    try:
+        module = types.ModuleType("pr_merge_check_mutant")
+        module.__file__ = str(GATE_SOURCE_PATH)
+        exec(compile(source, module.__file__, "exec"), module.__dict__)
+        return module
+    finally:
+        if saved is not None:
+            sys.modules["bot_review"] = saved
+        else:
+            sys.modules.pop("bot_review", None)
 
 
 def main():
@@ -257,14 +408,19 @@ def main():
         return 1
 
     survivors = []
-    for mutation_id, old, new, note in MUTATIONS:
-        count = SOURCE.count(old)
+    catalogue = ([(m, SOURCE, False) for m in MUTATIONS]
+                 + [(m, BOT_SOURCE, True) for m in BOT_MUTATIONS])
+    for (mutation_id, old, new, note), source, in_bot in catalogue:
+        count = source.count(old)
         if count != 1:
             print("  ANCHOR FAIL  %s: anchor matches %d times (need exactly 1)" % (mutation_id, count))
             survivors.append(mutation_id)
             continue
         try:
-            mutant = load_mutated(SOURCE.replace(old, new))
+            if in_bot:
+                mutant = load_mutated(SOURCE, BOT_SOURCE.replace(old, new))
+            else:
+                mutant = load_mutated(SOURCE.replace(old, new))
         except Exception as exc:
             print("  SURVIVOR  %s: the mutant could not even load (%s: %s)"
                   % (mutation_id, type(exc).__name__, exc))
@@ -282,7 +438,7 @@ def main():
     cells = (len(matrix.CELLS) + len(matrix.STREAM_CELLS) + len(matrix.SH_TRIM_CELLS)
              + len(matrix.BOUNDARY_CELLS))
     print("mutation-harness: %d mutations over %d cells, %d survived, %.2fs"
-          % (len(MUTATIONS), cells, len(survivors), elapsed))
+          % (len(catalogue), cells, len(survivors), elapsed))
     return 1 if survivors else 0
 
 

@@ -30,6 +30,11 @@ on any other basis:
    may be true for P2/P3), **full 40-hex `commit_sha` exactly equal to that head**, nonempty
    operator-selected `model` and configured `provider`, full UTF-8 `report`, and matching
    `report_sha256`;
+   Or, for a listed review bot (`--bot-review-author LOGIN`, env `GDD_BOT_REVIEW_AUTHORS`, or
+   `[gdd] bot_review_authors`; default none): the bot's newest state and newest receipt both name
+   this head, with no findings. Either source satisfies this clause; the newest live source decides
+   and a block wins a tie
+   ([review-bot evidence](../bot-review-loop.md#review-bot-evidence));
 3. base-branch currency and mergeability: `mergeable != CONFLICTING`, `mergeStateStatus` not in
    `{DIRTY, CONFLICTING, BEHIND}`, and freshly fetched `origin/<baseRefName>` is an ancestor of
    `headRefOid` (pass `--allow-behind-base` only on repos that deliberately skip strict base

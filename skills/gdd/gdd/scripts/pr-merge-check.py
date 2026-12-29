@@ -17,6 +17,7 @@ Usage:
     pr-merge-check.py 123 --repo PATH --gates-rc 0 --verified-head SHA --auto
     pr-merge-check.py 123 --repo PATH --marker 'my-bot-state:v2'
     pr-merge-check.py 123 --repo PATH --allow-no-machine-review
+    pr-merge-check.py 123 --repo PATH --gates-rc 0 --verified-head SHA --bot-review-author LOGIN
     pr-merge-check.py 123 --repo PATH --gates-rc 0 --verified-head SHA --allow-no-checks
     pr-merge-check.py --selftest
 
@@ -33,6 +34,11 @@ Checks:
      Untrusted authors' marker comments are ignored; a trusted author's malformed
      newest marker blocks older evidence.
      --allow-no-machine-review accepts only the absence of a trusted marker.
+  2b. Review bot (opt-in, off unless a login is listed): the bot's newest summary state and
+     newest receipt must both name the head with no findings (see bot_review.py). Listing the
+     login is the trust grant. Either this or the marker satisfies check 2; the newest live
+     source decides, a block wins a tie, and --allow-no-machine-review forgives only the absence
+     of both.
   3. Base branch currency and mergeability: PR must not be CONFLICTING/DIRTY/BEHIND,
      and remote base must be an ancestor of headRefOid (unless --allow-behind-base).
   4. No unresolved review threads.
@@ -40,8 +46,11 @@ Checks:
 Head precondition: verify the exact full PR head via --verified-head (the SHA
 the gates ran on) or local HEAD when the PR branch is checked out.
 
-Environment: none. All inputs are flags, so a merge decision is reproducible
-from the command line. Launcher: not used — this tool starts no run.
+Configuration: one key. `bot_review_authors` (repeatable `--bot-review-author`, env
+`GDD_BOT_REVIEW_AUTHORS`, or `[gdd] bot_review_authors` in the user `hoa/skills.*`; comma or
+space separated logins) lists the review bots that count; default none. Every other input is a
+flag. The check never merges a manual verdict: run `gh pr merge` as its own command after exit 0.
+Launcher: not used — this tool starts no run.
 """
 
 import argparse
@@ -62,6 +71,8 @@ from machine_review import (
     DEFAULT_MARKER, EvidenceError, parse_marker, review_facts, validate_marker,
 )
 from pr_merge_report import print_human, run_selftest
+import bot_review
+import skill_config
 
 GOOD_CONCLUSIONS = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 # A conclusion that waits: never ok, and reported as pending rather than failing so the verdict
@@ -236,6 +247,8 @@ def evaluate_review(
                 "has_blocking_findings": None,
                 "commit_sha": None,
                 "head_match": False,
+                "created_at": comment.get("created_at"),
+                "updated_at": comment.get("updated_at"),
                 "comment_id": comment.get("id"),
                 "author": author,
                 "ignored_untrusted": ignored_untrusted,
@@ -245,6 +258,8 @@ def evaluate_review(
             **review_facts(parsed, head_sha),
             "found": True,
             "allowed": False,
+            "created_at": comment.get("created_at"),
+            "updated_at": comment.get("updated_at"),
             "comment_id": comment.get("id"),
             "author": author,
             "ignored_untrusted": ignored_untrusted,
@@ -337,6 +352,36 @@ def fetch_checks(pr, repo):
         return []
     detail = (stderr or stdout).strip().splitlines()
     raise GateError(f"gh pr checks --json: exit {returncode}" + (f": {detail[0]}" if detail else ""))
+
+
+def fetch_pull_reviews(owner, name, pr, repo):
+    """Every pull-request review, oldest first, read only when a review bot is listed."""
+    reviews, page = [], 1
+    while True:
+        raw = sh(
+            ["gh", "api",
+             f"repos/{owner}/{name}/pulls/{pr}/reviews?per_page=100&page={page}"],
+            cwd=repo,
+        )
+        listed = json.loads(raw or "[]")
+        if not isinstance(listed, list):
+            raise GateError("gh api reviews: expected a JSON array")
+        reviews.extend(listed)
+        if len(listed) < 100:
+            return reviews
+        page += 1
+
+
+def resolve_bot_authors(flag_values, repo):
+    """Listed review-bot logins: flag, then env, then user config; none by default."""
+    flag = ",".join(flag_values) if flag_values else None
+    try:
+        raw = skill_config.resolve(
+            "gdd", "bot_review_authors", flag=flag, repo_root=repo, allow_repo=False
+        )
+        return bot_review.parse_logins(raw)
+    except (skill_config.ConfigError, bot_review.BotConfigError) as exc:
+        raise GateError(str(exc)) from exc
 
 
 def fetch_review_threads(owner, name, pr, repo):
@@ -614,6 +659,7 @@ def evaluate(
     remote="origin",
     require_cross_model=False,
     author_model=None,
+    bot_review_authors=frozenset(),
 ):
     facts = {"pr": int(pr) if str(pr).isdigit() else pr, "gates": {}, "marker": marker}
     reasons = []
@@ -680,11 +726,26 @@ def evaluate(
         is_trusted_author=trust_checker,
     )
     facts["review"] = review
-    if not review["pass"]:
+    selected_source = "marker"
+    if bot_review_authors:
+        reviews = fetch_pull_reviews(owner, name, pr, repo)
+        bot = bot_review.evaluate(comments, reviews, head, bot_review_authors)
+        facts["bot_review"] = bot.facts(bot_review_authors)
+        decision = bot_review.decide(review, bot, allow_no_machine_review)
+        facts["review_decision"] = decision
+        selected_source = decision["source"]
+        if not decision["pass"]:
+            reasons.append(decision["reason"])
+    elif not review["pass"]:
         reasons.append(review["reason"] if not review["found"] else "review")
 
+    # Provenance belongs to the evidence the review clause accepted. A review bot's artifacts name
+    # no model, so cross-model validation of a bot-selected review fails closed.
+    selected = review
+    if selected_source == "bot":
+        selected = {"model": None}
     cross_facts, cross_reasons = evaluate_cross_model(
-        review,
+        selected,
         author_model,
         require_cross_model=require_cross_model,
     )
@@ -778,6 +839,13 @@ def build_parser():
         default=None,
         help="author model ID used to verify cross-model review (rejects self-review when equal to review model)",
     )
+    parser.add_argument(
+        "--bot-review-author",
+        action="append",
+        default=None,
+        help="login of a review bot whose exact-head review counts as machine review "
+             "(repeatable; config key [gdd] bot_review_authors; default none)",
+    )
     parser.add_argument("--selftest", action="store_true", help="offline fixture test")
     return parser
 
@@ -800,6 +868,7 @@ def main():
         return 2
     try:
         validate_marker(args.marker)
+        bot_authors = resolve_bot_authors(args.bot_review_author, args.repo)
         facts, reasons = evaluate(
             args.pr,
             args.repo,
@@ -815,6 +884,7 @@ def main():
             remote=args.remote,
             require_cross_model=args.require_cross_model,
             author_model=args.author_model,
+            bot_review_authors=bot_authors,
         )
         verdict = "BLOCKED" if reasons else "MERGE-OK"
         if not reasons and facts.get("checks_source") == "github":

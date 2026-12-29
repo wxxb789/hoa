@@ -6,9 +6,22 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Review-bot evidence in the gdd merge gate:** `pr-merge-check.py` accepts a listed review bot's
+  exact-head review as machine review, beside the `machine-review-state:v1` marker. List the login
+  with `--bot-review-author` (env `GDD_BOT_REVIEW_AUTHORS`, or `[gdd] bot_review_authors`; default
+  none, so nothing changes until an operator opts in). `scripts/bot_review.py` reads the Codex
+  GitHub app's summary state and receipts from structured fields only, never their prose. The bot
+  passes only when its newest state and newest receipt both name the head with no findings. The
+  newest live source (marker or bot) decides, and a block wins a tie. An unparsable marker keeps
+  its comment's time. `--require-cross-model` validates the selected evidence, so a bot-selected
+  review (which names no model) fails it closed. Each listed bot is judged on its own state and
+  receipt, and any bot's block blocks; at a timestamp tie an unreadable artifact outranks a clean
+  one. The verdict matrix gains 42 bot cells (313 cells). The mutation harness gains 27 fail-open
+  mutants over the adapter and its wiring (75 total, 0 survived). gdd revision 84.
+
 - **History tests as a contract corpus:** the 16 test files for `src/hoa_cli/history` (history,
   session events, mirror usage, redaction, OMP eval telemetry; 10,254 formatted lines) become
-  `tests/history/`: 756 lines of code that replay 123 case directories and 93 redaction frames.
+  `tests/history/`: 770 lines of code that replay 123 case directories and 93 redaction frames.
   - `corpus/<group>/<case>/` holds `case.json` (CLI steps, expected exit codes, optional `env`,
     `lock`, `delete`, `rename`, `mtime_ns`), an `input/` tree and `expected.json`. SQLite stores
     are SQL seeds built at test time (`<db>.wal.sql` adds uncheckpointed WAL frames); a busy store
@@ -21,9 +34,10 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
     golden replay also asserts that no secret planted in a case's input reaches any output; a
     planted token is committed as `{gh-token-<c>}` and expanded at replay, so the public tree
     holds no token-shaped string.
-  - Over 1,000 seeded mutants the new suite kills every mutant the old one killed, and more; it
-    catches all ten review-fix regressions replayed from recent history (the old suite caught six).
+  - Over 1,000 seeded mutants the new suite kills 818 (the old one 760, none lost); it catches
+    all ten review-fix regressions replayed from recent history (the old suite caught six).
   - `compile_patterns` no longer accepts `None`: its only caller passes a tuple.
+||||||| ee2e3baa
 
 - **One Session identity; schema-only tool errors (Goal 0021):** mining span ids, usage records,
   `mirror analyze` task sessions, Mirror profile evidence, and the rubric bridge all name a
