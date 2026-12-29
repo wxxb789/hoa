@@ -39,7 +39,7 @@ def first_step(
     """Lay out a case's input and run its first step (or ``step`` in its place)."""
     box = cr.Sandbox(base)
     cr.seed(box, cr.load(case))
-    box.lay_out(case / "input")
+    cr.lay_out_step(box, case, cr.load(case), 1)
     run = step or cr.load(case)["steps"][0]
     for placeholder, ns in run.get("mtime_ns", {}).items():
         os.utime(box.path(placeholder), ns=(ns, ns))
@@ -112,7 +112,7 @@ def test_a_cursor_resume_at_every_record_equals_one_full_scan(
     _, full = first_step(case, tmp_path / "full")
     box = cr.Sandbox(tmp_path / "grow")
     cr.seed(box, cr.load(case))
-    box.lay_out(case / "input")
+    cr.lay_out_step(box, case, cr.load(case), 1)
     tails = {p: p.read_bytes().splitlines(keepends=True) for p in logs(box)}
     if not tails:
         pytest.skip("no JSONL log to grow")
@@ -159,7 +159,7 @@ def test_damaged_logs_degrade_without_a_crash(
     step = cr.load(case)["steps"][0]
     box = cr.Sandbox(tmp_path)
     cr.seed(box, cr.load(case))
-    box.lay_out(case / "input")
+    cr.lay_out_step(box, case, cr.load(case), 1)
     targets = [
         p
         for p in box.root.rglob("*")

@@ -22,6 +22,19 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   0.64 s to 0.32 s on a loaded Windows box. Older interpreters ignore the attribute. A new
   `lazy-imports` CI job on 3.15 runs `test_light_imports.py`, which fails when one of those modules
   is imported eagerly again; `requires-python` stays at 3.14. gdd revision 86.
+- **History corpus states each fact once:** goldens become claims. A case's `claims.json` names
+  only the facts it exists to prove, as flat addresses such as
+  `s1.file:{root}/out/spans.jsonl[id=agy:conv-min@L0-1].project` (a record list is addressed by
+  its first unique id key). Properties every case shares (exit codes, no traceback, manifest
+  equals stdout, no planted secret in any output) are checked once per replay instead of being
+  re-pinned in each case. A case with no output claim says `"proves": "runs"`. An input file is
+  committed once; another case borrows it through `case.json` `borrow`. `test_corpus_shape.py`
+  fails on a byte-identical input committed twice, on a fact claimed twice over the same inputs,
+  and on a case that proves nothing. A whole-suite run over the 818 mutants the old corpus killed
+  kills all 818, and every one of the 83 cases is the only case that kills some mutant, fails some
+  real-defect replay, or reaches some arc. Test data drops from 14,089 to 1,854 lines. The runner
+  ignores `.coverage*` files and points a step's `COVERAGE_FILE` outside the sandbox, so a claim
+  reads the same with coverage on or off.
 - **The merge-gate mutation harness runs in about 27 s:** it timed out past its 300 s limit on a
   loaded Windows box. The verdict matrix isolated each cell's environment with
   `patch.dict(os.environ, ..., clear=True)`, which rewrote every variable through `putenv` twice per

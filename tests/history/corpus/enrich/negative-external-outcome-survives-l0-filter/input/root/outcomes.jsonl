@@ -1,2 +1,0 @@
-{"join_key": {"session_id": "s_silent"}, "outcome": "review_p1", "summary": "Silent failure caught by external reviewer."}
-{"join_key": {"session_id": "s_clean"}, "outcome": "clean_merged", "summary": "Merged cleanly."}

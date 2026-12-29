@@ -1,7 +1,0 @@
-{
- "about": "Overlapping usage roots count each file once[True-agy].",
- "files": ["rates.json"],
- "steps": [
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--agy-root", "{root}/agy/project", "--agy-root", "{root}/agy", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

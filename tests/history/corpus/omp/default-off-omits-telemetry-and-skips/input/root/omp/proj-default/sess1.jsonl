@@ -1,8 +1,0 @@
-{"type": "session", "version": 3, "id": "omp-default-1"}
-{"type": "message", "message": {"role": "user", "content": "Run eval and bash"}}
-{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "e1", "name": "eval", "arguments": {"language": "py", "code": "await tool.grep({'pattern': 'x'})"}}]}}
-{"type": "message", "message": {"role": "toolResult", "toolCallId": "e1", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "ok"}]}}
-{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "e2", "name": "eval", "arguments": {"language": "js", "code": "const out = await sh`git status`;"}}]}}
-{"type": "message", "message": {"role": "toolResult", "toolCallId": "e2", "toolName": "eval", "isError": false, "content": [{"type": "text", "text": "clean"}]}}
-{"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "content": [{"type": "toolCall", "id": "b1", "name": "bash", "arguments": {"command": "python -c 'print(1)'"}}]}}
-{"type": "message", "message": {"role": "toolResult", "toolCallId": "b1", "toolName": "bash", "isError": false, "content": [{"type": "text", "text": "1"}]}}

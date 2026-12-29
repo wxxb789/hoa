@@ -1,7 +1,0 @@
-{
- "about": "Claude deduplicates assistant messages and overlapping roots.",
- "files": ["rates.json"],
- "steps": [
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--claude-root", "{root}/claude", "--claude-root", "{root}/claude/project", "--claude-root", "{root}/claude-other", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

@@ -1,9 +1,0 @@
-{
- "about": "Cursor usage is retired from mirror analyze.",
- "steps": [
-  {"argv": ["mirror", "analyze", "--cursor-root", "{root}/cohort/cursor"], "rc": 2},
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/cohort", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0},
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/cohort", "--omp-root", "{root}/cohort", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0},
-  {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/only-cursor", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
-}

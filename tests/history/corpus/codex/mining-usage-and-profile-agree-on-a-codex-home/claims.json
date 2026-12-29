@@ -1,0 +1,8 @@
+{
+ "s1.file:{root}/extract-manifest.json.skeleton_count": 3,
+ "s1.file:{root}/skeletons.jsonl[id=codex:thread-child].providers#len": 1,
+ "s2.out.distributions.task_total_tokens.q3": 216.0,
+ "s2.out.sources[source=codex].data_origins#len": 1,
+ "s2.out.sources[source=codex].files": 4,
+ "s2.out.sources[source=codex].session_facts.tool_errors": 2
+}

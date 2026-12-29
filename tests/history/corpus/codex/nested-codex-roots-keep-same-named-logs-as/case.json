@@ -1,7 +1,9 @@
 {
  "about": "Nested codex roots keep same named logs as distinct threads.",
+ "proves": "runs",
  "files": ["rates.json"],
  "steps": [
   {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--codex-root", "{root}/codex/project", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
+ ],
+ "borrow": {"input/root/codex/rollout.jsonl": "codex/nested-codex-roots-keep-same-named-logs-as/input/root/codex/project/rollout.jsonl"}
 }

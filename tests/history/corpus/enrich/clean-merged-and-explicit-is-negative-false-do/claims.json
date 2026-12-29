@@ -1,0 +1,4 @@
+{
+ "s1.file:{root}/enriched.jsonl[id=s_override@L1-8].external_outcomes[outcome=review_note].is_negative": false,
+ "s1.out.pivots_promoted": 0
+}

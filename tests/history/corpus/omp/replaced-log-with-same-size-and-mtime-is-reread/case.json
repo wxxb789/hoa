@@ -1,5 +1,6 @@
 {
  "about": "A log rewritten in place with the same size and the same mtime is detected by its head hash and read again from line 1.",
+ "proves": "runs",
  "steps": [
   {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--min-lines", "1", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out1"], "mtime_ns": {"{root}/omp/proj/session.jsonl": 1767225600000000000}, "rc": 0},
   {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--min-lines", "1", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out2"], "mtime_ns": {"{root}/omp/proj/session.jsonl": 1767225600000000000}, "rc": 0}

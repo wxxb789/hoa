@@ -1,6 +1,0 @@
-{
- "about": "Equally ranked spans attach the outcome to the later one.",
- "steps": [
-  {"argv": ["history", "enrich", "--spans", "{root}/spans.jsonl", "--outcomes", "{root}/outcomes.jsonl", "--out", "{root}/out.jsonl"], "rc": 0}
- ]
-}

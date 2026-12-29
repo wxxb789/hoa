@@ -1,0 +1,8 @@
+{
+ "s1.file:{root}/out/extract-manifest.json.coverage.omp[root={root}/omp].skipped_dirs": 0,
+ "s1.file:{root}/out/skeletons.jsonl[id=omp:omp-eval-1].omp_eval_telemetry.eval_commit_calls": 1,
+ "s1.file:{root}/out/skeletons.jsonl[id=omp:omp-eval-1].text#lines": 3,
+ "s1.out.omp_eval_telemetry.eval_bypass_ratio": 0.4167,
+ "s1.out.omp_eval_telemetry.eval_ptc_calls": 4,
+ "s1.out.omp_eval_telemetry.omp_sessions": 1
+}

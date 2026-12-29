@@ -1,7 +1,9 @@
 {
  "about": "--agy-root auto resolves HOA_HISTORY_AGY_DIR, and without it the home directory's .gemini/antigravity-cli.",
+ "proves": "runs",
  "steps": [
   {"argv": ["history", "extract", "--agy-root", "auto", "--out-dir", "{root}/out"], "env": {"HOA_HISTORY_AGY_DIR": "{root}/store"}, "rc": 0},
   {"argv": ["history", "extract", "--agy-root", "auto", "--out-dir", "{root}/out-home"], "env": {"HOME": "{root}/user-home", "USERPROFILE": "{root}/user-home"}, "rc": 0}
- ]
+ ],
+ "borrow": {"input/root/user-home/.gemini/antigravity-cli/brain/conv-env/.system_generated/logs/transcript_full.jsonl": "agy/default-root-comes-from-the-environment/input/root/store/brain/conv-env/.system_generated/logs/transcript_full.jsonl"}
 }

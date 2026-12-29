@@ -3,5 +3,6 @@
  "files": ["rates.json"],
  "steps": [
   {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--logs-root", "{root}/cohort", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
+ ],
+ "borrow": {"input/root/cohort/ledger.tsv": "usage/false-gdd-codex-dispatch-uses-one-inclusive-run/input/root/cohort/ledger.tsv"}
 }

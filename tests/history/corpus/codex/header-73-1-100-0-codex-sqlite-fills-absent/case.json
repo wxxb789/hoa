@@ -1,7 +1,9 @@
 {
  "about": "Codex sqlite fills absent usage without erasing failed turns[header-73-1-100.0].",
+ "proves": "runs",
  "files": ["rates.json"],
  "steps": [
   {"argv": ["mirror", "analyze", "--data-origin", "synthetic", "--codex-root", "{root}/codex", "--rates-file", "{root}/rates.json", "--format", "json"], "rc": 0}
- ]
+ ],
+ "borrow": {"input/root/codex/state_5.sqlite.sql": "codex/empty-73-1-100-0-codex-sqlite-fills-absent/input/root/codex/state_5.sqlite.sql"}
 }

@@ -1,5 +1,6 @@
 {
  "about": "Agy strip prefix regex keeps sqlite show ordinals aligned.",
+ "proves": "runs",
  "steps": [
   {"argv": ["history", "extract", "--agy-root", "{root}/agy-sessions", "--strip-prefix-regex", "^\\[WRAPPER_ONLY\\]\\s*", "--out-dir", "{root}/out"], "rc": 0},
   {"argv": ["history", "show", "--spans", "{root}/out/spans.jsonl", "agy:conv-strip-only-user@L1-1"], "rc": 0},

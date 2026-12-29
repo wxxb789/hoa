@@ -1,0 +1,6 @@
+{
+ "s1.file:{root}/out/skeletons.jsonl[id=codex:one].stop_anomalies": 2,
+ "s1.file:{root}/out/spans.jsonl[id=claude:c1@L1-4].stop_anomalies": 3,
+ "s1.file:{root}/out/spans.jsonl[id=codex:one@L3-6].models#len": 1,
+ "s2.file:{root}/out_db/spans.jsonl[id=codex:sub-aborted@L0-1].text#L2": "[L1 ASST_STOP stop=aborted: interrupted]"
+}

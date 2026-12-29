@@ -1,0 +1,4 @@
+{
+ "s1.file:{root}/out/skeletons.jsonl[id=omp:omp-switch].models#len": 2,
+ "s2.out.tasks[task_id=omp:omp-switch-2].cost.unknown.reasons.no local rate for model 'gamma'": 1
+}

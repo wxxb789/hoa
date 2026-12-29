@@ -1,1 +1,0 @@
-{"id": "omp:sess1@L1-8", "session_id": "omp:sess1", "judgment": {"ok": true, "answers": {"anomaly_probe": {"type": "predicate", "value": true, "probability": 0.9}, "failure_mechanism": {"type": "choice", "value": "patch_thrash"}}}}

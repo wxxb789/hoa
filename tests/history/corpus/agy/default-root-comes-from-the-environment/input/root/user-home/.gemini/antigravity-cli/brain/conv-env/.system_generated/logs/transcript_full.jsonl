@@ -1,2 +1,0 @@
-{"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "Find the env default"}
-{"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Found it."}
