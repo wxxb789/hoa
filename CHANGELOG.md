@@ -6,6 +6,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **`gdd.py --help` and light verbs skip the heavy modules on Python 3.15:** `gdd.py`,
+  `agent_run.py` and `land-queue.py` declare `__lazy_modules__` (PEP 810), so the runner, the
+  nonconvergence engine and the freeze gate load only when a verb uses them; the `freeze` and
+  `oracle-freeze` flags are added when that subcommand is parsed. `gdd.py --help` drops from about
+  0.64 s to 0.32 s on a loaded Windows box. Older interpreters ignore the attribute. A new
+  `lazy-imports` CI job on 3.15 runs `test_light_imports.py`, which fails when one of those modules
+  is imported eagerly again; `requires-python` stays at 3.14. gdd revision 86.
 - **The merge-gate mutation harness runs in about 27 s:** it timed out past its 300 s limit on a
   loaded Windows box. The verdict matrix isolated each cell's environment with
   `patch.dict(os.environ, ..., clear=True)`, which rewrote every variable through `putenv` twice per

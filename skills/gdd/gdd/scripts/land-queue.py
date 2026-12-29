@@ -33,6 +33,8 @@ Design invariants (learned from production landing daemons):
 """
 from __future__ import annotations
 
+# Python 3.15 defers these until first use (PEP 810); older interpreters import eagerly.
+__lazy_modules__ = ["gdd_process", "hashlib", "shlex", "skill_config", "tempfile"]
 import argparse
 import contextlib
 import hashlib

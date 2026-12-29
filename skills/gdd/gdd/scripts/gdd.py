@@ -78,12 +78,21 @@ that writes its own lineage fields first keeps them: the dispatcher merges. A
 sidecar failure warns on stderr and never affects the run or the ledger.
 """
 
+# Python 3.15 defers these until first use (PEP 810), so `--help` and light verbs skip the runner,
+# the nonconvergence engine and the freeze gate. Older interpreters ignore the name and import
+# eagerly. None of these modules has an import side effect a light verb depends on.
+__lazy_modules__ = [
+    "agent_run", "freeze_gate", "gdd_commit", "gdd_launch", "gdd_plan", "gdd_stage",
+    "gdd_wave2", "nonconvergence", "repo_identity", "stage_result",
+]
+
 import argparse
 import json
 import os
 import shlex
 import sys
 import time as time
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -861,6 +870,27 @@ Agent stages: implement, simplify, apply, review, fix
 """
 
 
+def _deferred_arguments(parser: argparse.ArgumentParser, module_name: str) -> None:
+    """Attach `module_name`'s freeze flags only when this subcommand is the one parsed.
+
+    The flag builders live in the heavy modules; building them for every invocation would import
+    those modules for `--help` and every light verb.
+    """
+    original = parser.parse_known_args
+    loaded = False
+
+    def parse_known_args(
+        args: Sequence[str] | None = None, namespace: argparse.Namespace | None = None
+    ) -> tuple[argparse.Namespace, list[str]]:
+        nonlocal loaded
+        if not loaded:
+            loaded = True
+            {"freeze_gate": freeze_gate, "nonconvergence": nonconvergence}[module_name].add_freeze_arguments(parser)
+        return original(args, argparse.Namespace() if namespace is None else namespace)
+
+    parser.parse_known_args = parse_known_args  # ty: ignore[invalid-assignment]
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description="Render a stage prompt and launch one headless agent run.",
@@ -968,18 +998,18 @@ def build_parser():
         "freeze",
         help="check mechanical FROZEN eligibility before expensive Bind/acceptance runs and optionally write an out-of-branch receipt",
     )
-    freeze_gate.add_freeze_arguments(freeze)
+    _deferred_arguments(freeze, "freeze_gate")
     freeze.set_defaults(func=cmd_freeze)
 
     oracle_freeze = sub.add_parser("oracle-freeze", help="freeze the goal's oracle before implementation")
-    nonconvergence.add_freeze_arguments(oracle_freeze)
-    oracle_freeze.set_defaults(func=nonconvergence.run_freeze_cli)
+    _deferred_arguments(oracle_freeze, "nonconvergence")
+    oracle_freeze.set_defaults(func=lambda args: nonconvergence.run_freeze_cli(args))
 
     oracle_verify = sub.add_parser("oracle-verify", help="verify the frozen oracle and invariants on HEAD")
     oracle_verify.add_argument("--repo", required=True)
     oracle_verify.add_argument("--goal", required=True)
     oracle_verify.add_argument("--challenge-receipt", help="exact-head Challenge JSON receipt")
-    oracle_verify.set_defaults(func=nonconvergence.run_verify_cli)
+    oracle_verify.set_defaults(func=lambda args: nonconvergence.run_verify_cli(args))
 
     oracle_reopen = sub.add_parser("oracle-reopen", help="audit a new premise and start a fresh convergence epoch")
     oracle_reopen.add_argument("--repo", required=True)
@@ -987,7 +1017,7 @@ def build_parser():
     oracle_reopen.add_argument("--stop-receipt", type=Path, required=True, help="persisted premise-reopen JSON from the refusal")
     oracle_reopen.add_argument("--reason", required=True, help="what assumption changed and why this candidate is different")
     oracle_reopen.add_argument("--challenge-receipt", help="exact-head Challenge JSON receipt")
-    oracle_reopen.set_defaults(func=nonconvergence.run_reopen_cli)
+    oracle_reopen.set_defaults(func=lambda args: nonconvergence.run_reopen_cli(args))
 
     commit = sub.add_parser(
         "commit", help="seal, verify and optionally push a goal's increment"
