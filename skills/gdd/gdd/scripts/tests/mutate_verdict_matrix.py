@@ -368,7 +368,7 @@ GATE_BOT_MUTATIONS.append((
 ))
 GATE_BOT_MUTATIONS.append((
     "gate-cross-model-reads-stale-marker",
-    """    if facts.get("review_decision", {}).get("source") == "bot":
+    """    if selected_source == "bot":
         selected = {"model": None}""",
     """    if False:
         selected = {"model": None}""",

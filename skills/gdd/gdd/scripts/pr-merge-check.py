@@ -726,12 +726,14 @@ def evaluate(
         is_trusted_author=trust_checker,
     )
     facts["review"] = review
+    selected_source = "marker"
     if bot_review_authors:
         reviews = fetch_pull_reviews(owner, name, pr, repo)
         bot = bot_review.evaluate(comments, reviews, head, bot_review_authors)
         facts["bot_review"] = bot.facts(bot_review_authors)
         decision = bot_review.decide(review, bot, allow_no_machine_review)
         facts["review_decision"] = decision
+        selected_source = decision["source"]
         if not decision["pass"]:
             reasons.append(decision["reason"])
     elif not review["pass"]:
@@ -740,7 +742,7 @@ def evaluate(
     # Provenance belongs to the evidence the review clause accepted. A review bot's artifacts name
     # no model, so cross-model validation of a bot-selected review fails closed.
     selected = review
-    if facts.get("review_decision", {}).get("source") == "bot":
+    if selected_source == "bot":
         selected = {"model": None}
     cross_facts, cross_reasons = evaluate_cross_model(
         selected,
