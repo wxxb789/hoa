@@ -326,10 +326,15 @@ def observe(
     out: str,
     err: str,
 ) -> Observed:
-    """Exit code, stdout, stderr and every file the step created or changed. A SQLite sidecar
-    that already existed changes on any read, so only its creation counts."""
+    """Exit code, stdout, stderr and every file the step created, changed or deleted. A SQLite
+    sidecar that already existed changes on any read, so only its creation counts; SQLite
+    removing its own sidecars on close is not a deletion."""
     files: dict[str, object] = {}
-    for rel, (data, mtime) in snapshot(box).items():
+    after = snapshot(box)
+    for rel in before.keys() - after.keys():
+        if not rel.endswith(("-shm", "-wal", "-journal")):
+            files["{" + rel.replace("/", "}/", 1)] = "<deleted>"
+    for rel, (data, mtime) in after.items():
         if before.get(rel) == (data, mtime):
             continue
         name = "{" + rel.replace("/", "}/", 1)
