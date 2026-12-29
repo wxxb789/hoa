@@ -24,6 +24,7 @@ import importlib.metadata
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -150,3 +151,19 @@ class Fast:
         for key, detail in self.pending:
             self.cache.record(key, detail)
         return True
+
+
+def passed_files(report: Path, files: Iterable[str]) -> list[str]:
+    """The test `files` that ran at least one test and had no failure or error in `report`."""
+    try:
+        cases = ElementTree.parse(report).getroot().iter("testcase")
+    except OSError, ElementTree.ParseError:
+        return []
+    ran: set[str] = set()
+    bad: set[str] = set()
+    for case in cases:
+        name = (case.get("file") or "").replace("\\", "/")
+        ran.add(name)
+        if case.find("failure") is not None or case.find("error") is not None:
+            bad.add(name)
+    return [f for f in files if f in ran and f not in bad]

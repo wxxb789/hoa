@@ -64,7 +64,7 @@ from lib.result import (  # noqa: E402
     on_pull_request,
     outcome_to_result as _outcome_to_result,
 )
-from lib.fastgate import Fast  # noqa: E402
+from lib.fastgate import Fast, passed_files  # noqa: E402
 
 SCHEMA_VERSION = 1
 MAX_TOTAL_FAILURE_LINES = 120
@@ -312,7 +312,7 @@ def _pytest(
     timeout: float = PYTEST_CMD_TIMEOUT_SECS,
     parallel: bool = True,
 ) -> Callable[[CheckContext], CheckResult]:
-    """A pytest run over `targets` (paths relative to the root); `ctx.only` narrows it to files."""
+    """A pytest run over `targets`; `ctx.only` narrows it to test files, `ctx.junit` records results."""
 
     def _runner(ctx: CheckContext) -> CheckResult:
         selected = targets if ctx.only is None else ctx.only
@@ -322,8 +322,13 @@ def _pytest(
         spread = (
             ["-n", workers, "--dist", "load"] if parallel and len(selected) > 1 else []
         )
+        report = (
+            []
+            if ctx.junit is None
+            else ["-o", "junit_family=xunit1", f"--junitxml={ctx.junit}"]
+        )
         outcome = _run_cmd(
-            [sys.executable, "-m", "pytest", "-q", *spread, *selected],
+            [sys.executable, "-m", "pytest", "-q", *spread, *report, *selected],
             cwd=ctx.root,
             timeout=timeout,
         )
@@ -687,9 +692,15 @@ def _fast_run(spec: CheckSpec, ctx: CheckContext, fast: Fast) -> CheckResult:
             )
         narrowed = CheckContext(ctx.root, ci=ctx.ci, event=ctx.event)
         narrowed.only = tuple(stale)
-        raw = spec.run(narrowed)
-        if raw.status == "PASS" and not raw.setup_error:
-            fast.passed_tests(stale)
+        with tempfile.TemporaryDirectory(prefix="hoa-junit-") as tmp:
+            narrowed.junit = Path(tmp) / "junit.xml"
+            raw = spec.run(narrowed)
+            # A file passes when the run finished and the report shows its tests and no failure in
+            # it, so one failing file does not hold back the others' passes.
+            fast.passed_tests(
+                passed_files(narrowed.junit, stale) if not raw.setup_error else []
+            )
+        if raw.status == "PASS":
             raw = replace(
                 raw,
                 detail=f"{raw.detail} ({len(stale)} of {total} test files affected)",
