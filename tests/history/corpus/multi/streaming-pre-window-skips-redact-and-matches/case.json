@@ -1,6 +1,5 @@
 {
  "about": "Streaming pre window skips redact and matches multi chunk streaks.",
- "proves": "runs",
  "steps": [
   {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--claude-root", "{root}/claude", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out1"], "rc": 0},
   {"argv": ["history", "extract", "--omp-root", "{root}/omp", "--claude-root", "{root}/claude", "--cursor-file", "{root}/cursor.json", "--out-dir", "{root}/out2"], "rc": 0},

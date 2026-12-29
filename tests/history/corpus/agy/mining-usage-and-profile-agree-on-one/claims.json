@@ -6,6 +6,8 @@
  "s1.file:{root}/extract/skeletons.jsonl[id=agy:example-conversation-0001].user_turns": 2,
  "s1.out.coverage.agy[root={root}/agy-session].included_conversations": 1,
  "s2.out.sources[source=agy].sessions_with_usage": 1,
+ "s2.out.sources[source=agy].turns_total": 4,
  "s2.out.sources[source=agy].turns_with_usage": 4,
+ "s2.out.sources[source=agy].unsupported#len": 1,
  "s3.out.proof.session_observations[session_id=agy:example-conversation-0001].metrics.tool_errors": 2
 }
