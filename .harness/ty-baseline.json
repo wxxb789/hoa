@@ -157,26 +157,6 @@
         "lineCount": 1
       }
     ],
-    ".harness/tests/test_check_pep723_imports.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 27,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 29,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 25,
-        "endColumn": 31,
-        "lineCount": 1
-      }
-    ],
     ".harness/tests/test_check_secrets.py": [
       {
         "rule": "invalid-argument-type",
