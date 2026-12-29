@@ -123,6 +123,20 @@ def reworded_receipt(sha: str, minute: int) -> dict:
     return receipt
 
 
+def model_marker(head: str, minute: int, model: str) -> dict:
+    """A clean marker naming its reviewer model, for the cross-model clause."""
+    evidence = make_evidence(
+        b"review report\n", head, model, "fixture-provider", False, False
+    )
+    return {
+        "id": 3000 + minute,
+        "user": {"login": MAINTAINER},
+        "body": evidence_comment(evidence),
+        "created_at": at(minute),
+        "updated_at": at(minute),
+    }
+
+
 def unparsable_marker(minute: int) -> dict:
     return {
         "id": 4000 + minute,
@@ -478,6 +492,34 @@ def cells(cell: Callable[..., object], green: tuple, head: str) -> list:
             None,
             "a receipt's wording is not evidence: with a clean state, a reworded receipt with "
             "no findings marker passes",
+        ),
+        bot(
+            "cross-model-bot-selected-blocks",
+            [
+                model_marker(old, 2, "reviewer-model"),
+                state(head, 3),
+                clean_receipt(head[:10], 4),
+            ],
+            [],
+            "BLOCKED",
+            "cross-model review missing",
+            "a bot review names no model, so cross-model validation of a bot-selected review "
+            "fails closed; a stale marker's model is not the selected evidence",
+            extra_argv=("--require-cross-model", "--author-model", "author-model"),
+        ),
+        bot(
+            "cross-model-marker-selected-merges",
+            [
+                state(old, 3),
+                clean_receipt(old[:10], 4),
+                model_marker(head, 5, "reviewer-model"),
+            ],
+            [],
+            "MERGE-OK",
+            None,
+            "a clean marker on the head names a different model, so cross-model validation "
+            "passes while the bot review is stale",
+            extra_argv=("--require-cross-model", "--author-model", "author-model"),
         ),
         bot(
             "unparsable-marker-then-clean-bot-merges",

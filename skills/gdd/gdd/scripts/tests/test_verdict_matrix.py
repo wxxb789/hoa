@@ -170,7 +170,7 @@ JSON_PASS_PENDING = _json([{"name": "build", "state": "SUCCESS", "bucket": "pass
 Cell = namedtuple("Cell", "id json_result allow_no_checks exit_code verdict reason "
                           "checks why error_contains comment_pages thread_pages "
                           "verified_head gates_rc review_pages bot_authors allow_review env "
-                          "config_text")
+                          "config_text extra_argv")
 StreamCell = namedtuple("StreamCell", "id stdout stderr exit_code why")
 ShCell = namedtuple("ShCell", "id stdout stderr exit_code expected why")
 
@@ -178,11 +178,11 @@ ShCell = namedtuple("ShCell", "id stdout stderr exit_code expected why")
 def cell(cid, json_result, allow_no_checks, exit_code, verdict, reason, checks, why,
          error_contains=None, comment_pages=None, thread_pages=None,
          verified_head=HEAD, gates_rc=0, review_pages=None, bot_authors=(), allow_review=True,
-         env=None, config_text=None):
+         env=None, config_text=None, extra_argv=()):
     return Cell(cid, json_result, allow_no_checks, exit_code, verdict, reason,
                 checks, why, error_contains, comment_pages, thread_pages,
                 verified_head, gates_rc, review_pages, bot_authors, allow_review, env,
-                config_text)
+                config_text, tuple(extra_argv))
 
 
 EXIT_CATEGORIES = (0, 1, 8, 2, 4, -15, 127)
@@ -657,6 +657,7 @@ def run_cell(module, cell_):
         argv.append("--allow-no-checks")
     for login in cell_.bot_authors:
         argv += ["--bot-review-author", login]
+    argv += list(cell_.extra_argv)
     out, err = io.StringIO(), io.StringIO()
     root, environ = isolated_config(cell_)
     try:

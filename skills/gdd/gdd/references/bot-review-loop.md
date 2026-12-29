@@ -126,7 +126,9 @@ needs its own adapter with the same verdicts.
 
 With both sources present, either valid one satisfies the review clause and the newest live source
 decides. A block wins a tie, a passing marker dates from its creation and a blocking one from its
-last edit, and `--allow-no-machine-review` forgives only the absence of both. When the bot is out
+last edit, and `--allow-no-machine-review` forgives only the absence of both. A bot's artifacts
+name no reviewer model, so `--require-cross-model` blocks whenever the bot review is the selected
+evidence; use the marker lane when cross-model provenance is required. When the bot is out
 of quota, run the marker lane above for the same head; the bot's stale review does not veto it.
 
 Run the gate and the merge as two commands. Merge only after the gate exits 0, pinned to the head

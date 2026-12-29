@@ -354,6 +354,14 @@ GATE_BOT_MUTATIONS.append((
                 "reason": "marker unparsable",''',
     "an unparsable marker loses its time, so it outranks every newer clean review",
 ))
+GATE_BOT_MUTATIONS.append((
+    "gate-cross-model-reads-stale-marker",
+    """    if facts.get("review_decision", {}).get("source") == "bot":
+        selected = {"model": None}""",
+    """    if False:
+        selected = {"model": None}""",
+    "cross-model validation reads a stale marker's model while the bot supplied the review",
+))
 MUTATIONS.extend(GATE_BOT_MUTATIONS)
 
 

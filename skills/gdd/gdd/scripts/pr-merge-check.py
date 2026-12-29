@@ -737,8 +737,13 @@ def evaluate(
     elif not review["pass"]:
         reasons.append(review["reason"] if not review["found"] else "review")
 
+    # Provenance belongs to the evidence the review clause accepted. A review bot's artifacts name
+    # no model, so cross-model validation of a bot-selected review fails closed.
+    selected = review
+    if facts.get("review_decision", {}).get("source") == "bot":
+        selected = {"model": None}
     cross_facts, cross_reasons = evaluate_cross_model(
-        review,
+        selected,
         author_model,
         require_cross_model=require_cross_model,
     )

@@ -13,8 +13,10 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   GitHub app's summary state and receipts from structured fields only, never their prose. The bot
   passes only when its newest state and newest receipt both name the head with no findings. The
   newest live source (marker or bot) decides, and a block wins a tie. An unparsable marker keeps
-  its comment's time. The verdict matrix gains 36 bot cells (307 cells). The mutation harness gains
-  23 fail-open mutants over the adapter and its wiring (71 total, 0 survived). gdd revision 84.
+  its comment's time. `--require-cross-model` validates the selected evidence, so a bot-selected
+  review (which names no model) fails it closed. The verdict matrix gains 38 bot cells
+  (309 cells). The mutation harness gains 24 fail-open mutants over the adapter and its wiring
+  (72 total, 0 survived). gdd revision 84.
 
 - **One Session identity; schema-only tool errors (Goal 0021):** mining span ids, usage records,
   `mirror analyze` task sessions, Mirror profile evidence, and the rubric bridge all name a
