@@ -522,6 +522,15 @@ def cells(cell: Callable[..., object], green: tuple, head: str) -> list:
             extra_argv=("--require-cross-model", "--author-model", "author-model"),
         ),
         bot(
+            "bot-tied-unreadable-receipt-blocks",
+            [state(head, 3), clean_receipt(head[:10], 4), clean_receipt(head[:5], 4)],
+            [],
+            "BLOCKED",
+            "review",
+            "at a timestamp tie an unreadable receipt outranks a clean one, whatever the "
+            "collection order",
+        ),
+        bot(
             "two-bots-never-mix-artifacts",
             [state(head, 4), state(head, 3, status="failed", login=OTHER_BOT)]
             + [clean_receipt(head[:10], 5, login=OTHER_BOT)],

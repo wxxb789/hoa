@@ -245,6 +245,10 @@ MUTATIONS.extend(vocabulary_mutations())
 # Each mutant replaces the imported `bot_review` module while the gate loads, so the matrix drives
 # the real gate over a mutated adapter.
 BOT_MUTATIONS = [
+    ("bot-tie-ignores-readability",
+     "            not (item.clean and item.readable),",
+     "            not item.clean,",
+     "at a tie a clean but unreadable receipt can lose to a readable one by collection order"),
     ("bot-logins-pooled",
      "        _evaluate_one(comments, reviews, head, frozenset({login}))",
      "        _evaluate_one(comments, reviews, head, logins)",
@@ -290,12 +294,12 @@ BOT_MUTATIONS = [
      '        return verdict("pass", "ok")',
      "a receipt with findings on the head passes"),
     ("bot-oldest-receipt-wins",
-     "    return max(\n        items,\n        key=lambda item: (item.at is None, item.at or OLDEST, not item.clean),",
-     "    return min(\n        items,\n        key=lambda item: (item.at is None, item.at or OLDEST, not item.clean),",
+     "    return max(\n        items,\n        key=lambda item: (\n            item.at is None,",
+     "    return min(\n        items,\n        key=lambda item: (\n            item.at is None,",
      "the oldest artifact decides, so a clean receipt outlives newer findings"),
     ("bot-tie-favours-clean",
-     "        key=lambda item: (item.at is None, item.at or OLDEST, not item.clean),",
-     "        key=lambda item: (item.at is None, item.at or OLDEST, item.clean),",
+     "            not (item.clean and item.readable),",
+     "            item.clean and item.readable,",
      "at a timestamp tie the clean receipt wins"),
     ("bot-any-login-trusted",
      "        if _login(comment) not in logins or not isinstance(body, str):",

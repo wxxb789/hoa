@@ -207,10 +207,14 @@ def collect(
 
 
 def _newest(items: list[Artifact]) -> Artifact | None:
-    """A missing timestamp sorts newest and, at a tie, the non-clean artifact is newest."""
+    """A missing timestamp sorts newest; at a tie an unreadable or non-clean artifact is newest."""
     return max(
         items,
-        key=lambda item: (item.at is None, item.at or OLDEST, not item.clean),
+        key=lambda item: (
+            item.at is None,
+            item.at or OLDEST,
+            not (item.clean and item.readable),
+        ),
         default=None,
     )
 
