@@ -1,5 +1,4 @@
 {
- "s2.file:{root}/cursor.json.files.{root}/omp/proj/cross_streak.jsonl.brief_excerpt": "Inspect codebase",
  "s2.file:{root}/out2/spans.jsonl[id=omp:cross@L52-52].text#L1": "[L52-L52 LONG_READ_STREAK: 25 consecutive read-only tool calls (threshold=25)]",
  "s3.file:{root}/out_c1/skeletons.jsonl[id=claude:multi].brief_excerpt#lines": 2
 }
