@@ -63,7 +63,9 @@ def digest(parts: Iterable[str]) -> str:
 def environment_key(env: Mapping[str, str] | None = None) -> str:
     """The interpreter and the keyed environment: shared by every key of one run."""
     environ = os.environ if env is None else env
-    return digest([sys.executable, sys.version, *(f"{k}={environ.get(k, '')}" for k in KEYED_ENV)])
+    return digest(
+        [sys.executable, sys.version, *(f"{k}={environ.get(k, '')}" for k in KEYED_ENV)]
+    )
 
 
 def blobs_key(blobs: Mapping[str, str], paths: Iterable[str]) -> str:
@@ -76,7 +78,11 @@ class GateCache:
         self.directory = directory
 
     def _path(self, key: str) -> Path | None:
-        return None if self.directory is None else self.directory / "pass" / key[:2] / f"{key}.json"
+        return (
+            None
+            if self.directory is None
+            else self.directory / "pass" / key[:2] / f"{key}.json"
+        )
 
     def passed(self, key: str) -> str | None:
         """The detail stored with a pass for exactly this key, else None."""
@@ -85,9 +91,13 @@ class GateCache:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return None
-        if not isinstance(data, dict) or data.get("key") != key or not isinstance(data.get("detail"), str):
+        if (
+            not isinstance(data, dict)
+            or data.get("key") != key
+            or not isinstance(data.get("detail"), str)
+        ):
             return None
         return data["detail"]
 
@@ -101,11 +111,14 @@ class GateCache:
             return {}
         try:
             data = json.loads((self.directory / REFS_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {k: (v[0], v[1]) if isinstance(v, list) and len(v) == 2 else None for k, v in data.items()}
+        return {
+            k: (v[0], v[1]) if isinstance(v, list) and len(v) == 2 else None
+            for k, v in data.items()
+        }
 
     def save_refs(self, refs: Mapping[str, Refs | None]) -> None:
         if self.directory is not None:

@@ -70,7 +70,11 @@ class Snapshot:
             git(root, "add", "--all", "--", ".", env=env)
             tree = git(root, "write-tree", env=env).decode().strip()
         try:
-            head = git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}").decode().strip()
+            head = (
+                git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+                .decode()
+                .strip()
+            )
         except SnapshotError:
             head = EMPTY  # an unborn branch has no commit yet
         blobs: dict[str, str] = {}

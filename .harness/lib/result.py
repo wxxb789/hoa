@@ -55,6 +55,8 @@ class CheckContext:
         self.event = (
             os.environ.get("GITHUB_EVENT_NAME", "") if event is None else event
         ).strip()
+        # Test files a `tests` check runs instead of its targets (the fast gate's affected set).
+        self.only: tuple[str, ...] | None = None
         self._tracked_files: tuple[str, ...] | None = None
         self._working_tree_files: tuple[str, ...] | None = None
         self._skill_dirs: tuple[Path, ...] | None = None

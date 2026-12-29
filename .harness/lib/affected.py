@@ -24,10 +24,14 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import PurePosixPath
 
 TEST_FILE = re.compile(r"(^|/)test_[^/]*\.py$")
-NAMED_FILE = re.compile(r"[A-Za-z0-9_.-]+\.(?:py|json|toml|ya?ml|md|txt|jsonl|ndjson|sql|csv|sh)")
+NAMED_FILE = re.compile(
+    r"[A-Za-z0-9_.-]+\.(?:py|json|toml|ya?ml|md|txt|jsonl|ndjson|sql|csv|sh)"
+)
 DOTTED_MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 WORD = re.compile(r"[A-Za-z0-9_.-]+")
-FILE_SUFFIX = re.compile(r"\.(?:[a-z]*json[a-z]*|py|toml|ya?ml|md|txt|sql|csv|log|lock|zst|gz|sh)$")
+FILE_SUFFIX = re.compile(
+    r"\.(?:[a-z]*json[a-z]*|py|toml|ya?ml|md|txt|sql|csv|log|lock|zst|gz|sh)$"
+)
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 RELATIVE_MODULE = re.compile(r"\.+[A-Za-z_][A-Za-z0-9_.]*")
 # A literal naming a directory reaches that directory when it sits beside the file or beside its
@@ -45,7 +49,7 @@ def references(data: bytes, rel: str) -> Refs | None:
     """What one source names; None when it does not parse."""
     try:
         tree = ast.parse(data, filename=rel)
-    except (SyntaxError, ValueError):
+    except SyntaxError, ValueError:
         return None
     modules: set[str] = set()
     mentions: set[str] = set()
@@ -60,11 +64,17 @@ def references(data: bytes, rel: str) -> Refs | None:
             if node.level:
                 modules.add(package.name)
             modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 200:
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and len(node.value) < 200
+        ):
             value = node.value
             if DOTTED_MODULE.fullmatch(value) and not FILE_SUFFIX.search(value):
                 modules.update(value.split("."))  # importlib.import_module("pkg.mod")
-            elif RELATIVE_MODULE.fullmatch(value):  # a lazy export table {"name": ".compose"}
+            elif RELATIVE_MODULE.fullmatch(
+                value
+            ):  # a lazy export table {"name": ".compose"}
                 mentions.add("=" + value.lstrip(".").split(".")[0])
             elif IDENTIFIER.fullmatch(value):
                 mentions.add("~" + value)
@@ -125,15 +135,27 @@ class Graph:
             modules, mentions = ref
             pure = PurePosixPath(path)
             words = {m[1:] for m in mentions if m.startswith("#")}
-            near = [str(a) for a in list(pure.parents)[:DIRECTORY_REACH] if str(a) != "."]
-            imported = {t for name in modules for t in self._resolve(name, path, by_name)}
+            near = [
+                str(a) for a in list(pure.parents)[:DIRECTORY_REACH] if str(a) != "."
+            ]
+            imported = {
+                t for name in modules for t in self._resolve(name, path, by_name)
+            }
             named: set[str] = set()
             for mention in mentions:
                 kind, name = mention[:1], mention[1:]
                 if kind == "=":
-                    imported.update(t for t in by_name.get(name, ()) if t.endswith(".py") and PurePosixPath(t).parent == pure.parent)
+                    imported.update(
+                        t
+                        for t in by_name.get(name, ())
+                        if t.endswith(".py") and PurePosixPath(t).parent == pure.parent
+                    )
                 elif kind == "~":
-                    imported.update(t for t in by_name.get(name, ()) if t.endswith(".py") and _spelled(t, path, words))
+                    imported.update(
+                        t
+                        for t in by_name.get(name, ())
+                        if t.endswith(".py") and _spelled(t, path, words)
+                    )
                 elif kind == "/":
                     for base in near:
                         named.update(directories.get(f"{base}/{name}", ()))
@@ -142,14 +164,20 @@ class Graph:
             imported.discard(path)
             self.imports[path] = imported
             # A test file is a root: a registry listing test files does not run them.
-            self.mentions[path] = {t for t in named - imported if t != path and not TEST_FILE.search(t)}
+            self.mentions[path] = {
+                t for t in named - imported if t != path and not TEST_FILE.search(t)
+            }
         conftests = [f for f in self.files if PurePosixPath(f).name == "conftest.py"]
         for test in self.tests:
             parents = set(PurePosixPath(test).parents)
-            self.imports.setdefault(test, set()).update(c for c in conftests if PurePosixPath(c).parent in parents)
+            self.imports.setdefault(test, set()).update(
+                c for c in conftests if PurePosixPath(c).parent in parents
+            )
 
     @staticmethod
-    def _resolve(name: str, importer: str, by_name: Mapping[str, list[str]]) -> list[str]:
+    def _resolve(
+        name: str, importer: str, by_name: Mapping[str, list[str]]
+    ) -> list[str]:
         """The Python files `name` can mean from `importer`: the nearest by shared directory.
 
         A shared name (`commands`, `skill_config`) resolves to the candidates sharing the longest
@@ -181,7 +209,11 @@ class Graph:
             return set(self.files)
         loaded = self._imported([start])
         named = self._imported(m for f in loaded for m in self.mentions.get(f, ()))
-        return loaded | named | {m for f in named - loaded for m in self.mentions.get(f, ())}
+        return (
+            loaded
+            | named
+            | {m for f in named - loaded for m in self.mentions.get(f, ())}
+        )
 
 
 # Test files that assert over whole directory trees the graph cannot name: the real repository's
@@ -204,7 +236,9 @@ def inputs(graph: Graph, test: str) -> set[str]:
     found = graph.closure(test)
     globs = SCANS.get(test, ())
     if globs:
-        found.update(f for f in graph.files if any(PurePosixPath(f).full_match(g) for g in globs))
+        found.update(
+            f for f in graph.files if any(PurePosixPath(f).full_match(g) for g in globs)
+        )
     return found
 
 
