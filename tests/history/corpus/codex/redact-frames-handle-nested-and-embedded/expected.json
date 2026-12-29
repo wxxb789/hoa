@@ -8,8 +8,11 @@
      "hook_errors": 0,
      "id": "codex:nested1",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/sessions/rollout-nested.jsonl",
      "project": "src-demo",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -30,11 +33,14 @@
      "is_subagent": false,
      "l_end": 3,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/sessions/rollout-nested.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "src-demo",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:nested1",
      "stop_anomalies": 0,
@@ -43,10 +49,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "f379c1c4adca9a11",
+  "sha256": "da6dc20de1a006f7",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 1,
@@ -56,12 +64,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

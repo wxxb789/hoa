@@ -11,6 +11,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "project": "work-demo",
      "providers": [
@@ -36,6 +37,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl.zst",
      "project": "work-demo",
      "providers": [
@@ -89,6 +91,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "pivot_kinds": [
       "settlement"
@@ -115,6 +118,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl.zst",
      "pivot_kinds": [
       "settlement"
@@ -155,10 +159,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "60a34b0924880ff4",
+  "sha256": "a9f823e16d79034d",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 3,
@@ -168,12 +174,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 3,
    "span_count": 3
   }
@@ -181,11 +191,11 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "bf62d2be5a46b5f0",
+  "sha256": "a499001799649202",
   "stderr": "",
   "stdout": {
-   "bytes": 1452,
-   "sha256": "c5520eb0b8f8eb07"
+   "bytes": 1510,
+   "sha256": "5ac0c8dbe5e6c50a"
   }
  }
 ]

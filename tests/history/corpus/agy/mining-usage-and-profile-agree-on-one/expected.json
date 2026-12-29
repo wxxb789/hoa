@@ -11,8 +11,10 @@
      "models": [
       "example-model"
      ],
+     "parent_session": null,
      "path": "{root}/agy-session/brain/example-conversation-0001/.system_generated/logs/transcript_full.jsonl",
      "project": "agy-session",
+     "providers": [],
      "raw_lines": 10,
      "runtime": "agy",
      "stop_anomalies": 0,
@@ -39,8 +41,10 @@
      "models": [
       "example-model"
      ],
+     "parent_session": null,
      "path": "{root}/agy-session/brain/example-conversation-0001/.system_generated/logs/transcript_full.jsonl",
      "project": "agy-session",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:example-conversation-0001",
      "stop_anomalies": 0,
@@ -53,7 +57,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "ae6203d8a366b5d3",
+  "sha256": "cc90e16501471bfc",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -67,12 +71,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -80,21 +90,21 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "eebbc363a1bdc919",
+  "sha256": "7987716c132972af",
   "stderr": "",
   "stdout": {
-   "bytes": 1491,
-   "sha256": "e73031a05d1a67e2"
+   "bytes": 1543,
+   "sha256": "a131381d92a2154f"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "6fdbd015aea361ce",
+  "sha256": "37d70906684147e9",
   "stderr": "",
   "stdout": {
-   "bytes": 1924,
-   "sha256": "823260b19bb3f2ce"
+   "bytes": 1938,
+   "sha256": "f742f6be1b277e76"
   }
  }
 ]

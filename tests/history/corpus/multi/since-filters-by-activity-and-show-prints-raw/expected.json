@@ -8,8 +8,11 @@
      "hook_errors": 0,
      "id": "claude:new",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/C--repos-demo/new.jsonl",
      "project": "C--repos-demo",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "claude-code",
      "stop_anomalies": 0,
@@ -27,8 +30,11 @@
      "hook_errors": 0,
      "id": "codex:fresh",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex/thread_history_1.sqlite#thread=fresh",
      "project": "C-repos-demo",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -49,8 +55,11 @@
      "is_subagent": false,
      "l_end": 3,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/C--repos-demo/new.jsonl",
      "project": "C--repos-demo",
+     "providers": [],
      "runtime": "claude-code",
      "session_id": "claude:new",
      "stop_anomalies": 0,
@@ -66,8 +75,11 @@
      "is_subagent": false,
      "l_end": 2,
      "l_start": 0,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex/thread_history_1.sqlite#thread=fresh",
      "project": "C-repos-demo",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:fresh",
      "stop_anomalies": 0,
@@ -76,10 +88,11 @@
    ]
   },
   "rc": 0,
-  "sha256": "17e037f4b363b4a4",
+  "sha256": "2d047fbcba6cd44e",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -97,8 +110,11 @@
       "sqlite_backed": 1,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,

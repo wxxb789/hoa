@@ -2,13 +2,15 @@
  {
   "files": {
    "bytes": 195,
-   "sha256": "3f8780187f38b119"
+   "sha256": "316a5e7f966e04d9"
   },
   "rc": 0,
-  "sha256": "ee7fa971acc0753f",
+  "sha256": "dab0ad76a954e6db",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 4,
@@ -18,12 +20,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 3,
+   "since": null,
    "skeleton_count": 4,
    "span_count": 4
   }
@@ -31,11 +37,11 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "4629430148f49cc2",
+  "sha256": "a4aa4e1708270c72",
   "stderr": "",
   "stdout": {
-   "bytes": 1560,
-   "sha256": "3aeb5e8445c7bf97"
+   "bytes": 1618,
+   "sha256": "b269d8cb2e5791ce"
   }
  }
 ]

@@ -7,8 +7,11 @@
      "hook_errors": 0,
      "id": "agy:conv-status-only",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/status-only-store/conversation_summaries.db#conversation=conv-status-only",
      "project": "repos-status-app",
+     "providers": [],
      "raw_lines": 1,
      "runtime": "agy",
      "stop_anomalies": 1,
@@ -28,8 +31,11 @@
      "is_subagent": false,
      "l_end": 0,
      "l_start": 0,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/status-only-store/conversation_summaries.db#conversation=conv-status-only",
      "project": "repos-status-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-status-only",
      "stop_anomalies": 1,
@@ -38,7 +44,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "07ca7f7808df11f2",
+  "sha256": "46c11a1d5426db19",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -52,12 +58,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

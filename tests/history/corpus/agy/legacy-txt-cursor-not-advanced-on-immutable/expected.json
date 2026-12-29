@@ -7,7 +7,7 @@
    "{root}/out1/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "b83967544c3e1981",
+  "sha256": "38470b855d27e570",
   "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
   "stdout": {
    "coverage": {
@@ -22,7 +22,11 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_watermark_held": true,
    "cursor_written": "2026-12-05T00:00:00+00:00",
@@ -45,8 +49,11 @@
      "hook_errors": 0,
      "id": "agy:conv-wal-missed",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/legacy-wal-store/conversation_summaries.db#conversation=conv-wal-missed",
      "project": "repos-legacy-app",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "agy",
      "stop_anomalies": 0,
@@ -66,11 +73,14 @@
      "is_subagent": false,
      "l_end": 1,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/legacy-wal-store/conversation_summaries.db#conversation=conv-wal-missed",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "repos-legacy-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-wal-missed",
      "stop_anomalies": 0,
@@ -79,7 +89,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "bd050023418cf2ee",
+  "sha256": "d225b6377789b765",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -93,7 +103,11 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_written": "<now>",
    "deduped_span_count": 0,
@@ -112,7 +126,7 @@
    "{root}/out3/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "31ccc82369f93f7f",
+  "sha256": "0d6ee012463b7a32",
   "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
   "stdout": {
    "coverage": {
@@ -127,9 +141,14 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_watermark_held": true,
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
@@ -147,7 +166,7 @@
    "{root}/out4/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "dee158efb842f5aa",
+  "sha256": "4245e9230fc97198",
   "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
   "stdout": {
    "coverage": {
@@ -162,7 +181,11 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_watermark_held": true,
    "cursor_written": "2026-12-05T00:00:00+00:00",
@@ -182,7 +205,7 @@
    "{root}/out5/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "47da38bcd70930a9",
+  "sha256": "67b350e92c770081",
   "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
   "stdout": {
    "coverage": {
@@ -197,9 +220,14 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_watermark_held": true,
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
@@ -212,6 +240,8 @@
  {
   "files": {
    "{root}/fresh-cursor.json": {
+    "files": {},
+    "last_run_at": null,
     "version": 3
    },
    "{root}/out6/extract-manifest.json": "=stdout",
@@ -219,7 +249,7 @@
    "{root}/out6/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "36781a2daae3b780",
+  "sha256": "ceba2bc85b15be21",
   "stderr": "agy: {root}/agy-sessions/legacy-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
   "stdout": {
    "coverage": {
@@ -234,11 +264,16 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_last_run_at": "2026-12-08T00:00:00+00:00",
    "cursor_version": 3,
    "cursor_watermark_held": true,
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,

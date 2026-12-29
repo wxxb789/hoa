@@ -28,8 +28,11 @@
      "hook_errors": 0,
      "id": "claude:cstream",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/proj/cstream.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 41,
      "runtime": "claude-code",
      "stop_anomalies": 0,
@@ -47,8 +50,11 @@
      "hook_errors": 0,
      "id": "omp:stream1",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/stream.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 42,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -69,8 +75,11 @@
      "is_subagent": false,
      "l_end": 41,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/proj/cstream.jsonl",
      "project": "proj",
+     "providers": [],
      "runtime": "claude-code",
      "session_id": "claude:cstream",
      "stop_anomalies": 0,
@@ -82,8 +91,11 @@
      "is_subagent": false,
      "l_end": 42,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/stream.jsonl",
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:stream1",
      "stop_anomalies": 0,
@@ -92,10 +104,11 @@
    ]
   },
   "rc": 0,
-  "sha256": "0fea3e11f56953e7",
+  "sha256": "19cd8ff4b36533b1",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -104,6 +117,7 @@
       "status": "available"
      }
     ],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -111,14 +125,17 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_last_run_at": null,
    "cursor_version": 3,
    "cursor_written": "<now>",
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }
@@ -152,8 +169,11 @@
      "hook_errors": 0,
      "id": "claude:cstream",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/proj/cstream.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 47,
      "runtime": "claude-code",
      "stop_anomalies": 0,
@@ -171,8 +191,11 @@
      "hook_errors": 0,
      "id": "omp:stream1",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/stream.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 48,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -193,8 +216,11 @@
      "is_subagent": false,
      "l_end": 47,
      "l_start": 43,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/proj/cstream.jsonl",
      "project": "proj",
+     "providers": [],
      "runtime": "claude-code",
      "session_id": "claude:cstream",
      "stop_anomalies": 0,
@@ -206,8 +232,11 @@
      "is_subagent": false,
      "l_end": 48,
      "l_start": 44,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/stream.jsonl",
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:stream1",
      "stop_anomalies": 0,
@@ -216,10 +245,11 @@
    ]
   },
   "rc": 0,
-  "sha256": "f0a48ba704eed49f",
+  "sha256": "a00292f8690d5431",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -228,6 +258,7 @@
       "status": "available"
      }
     ],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -235,7 +266,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -244,6 +276,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 0,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }
@@ -277,8 +310,11 @@
      "hook_errors": 0,
      "id": "claude:cstream",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/proj/cstream.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 51,
      "runtime": "claude-code",
      "stop_anomalies": 0,
@@ -296,8 +332,11 @@
      "hook_errors": 0,
      "id": "omp:stream1",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/stream.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 52,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -318,11 +357,14 @@
      "is_subagent": false,
      "l_end": 51,
      "l_start": 49,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/claude/proj/cstream.jsonl",
      "pivot_kinds": [
       "long_read_streak"
      ],
      "project": "proj",
+     "providers": [],
      "runtime": "claude-code",
      "session_id": "claude:cstream",
      "stop_anomalies": 0,
@@ -334,11 +376,14 @@
      "is_subagent": false,
      "l_end": 52,
      "l_start": 50,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/stream.jsonl",
      "pivot_kinds": [
       "long_read_streak"
      ],
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:stream1",
      "stop_anomalies": 0,
@@ -347,10 +392,11 @@
    ]
   },
   "rc": 0,
-  "sha256": "603f61579ce2ba97",
+  "sha256": "7165db90f4481555",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -359,6 +405,7 @@
       "status": "available"
      }
     ],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -366,7 +413,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -375,6 +423,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }

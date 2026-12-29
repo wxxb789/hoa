@@ -11,6 +11,7 @@
      "models": [
       "claude-x"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -36,6 +37,7 @@
      "models": [
       "codex-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex/rollout-one.jsonl",
      "project": "work-demo",
      "providers": [
@@ -64,6 +66,7 @@
      "models": [
       "claude-x"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -83,6 +86,7 @@
      "models": [
       "codex-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex/rollout-one.jsonl",
      "project": "work-demo",
      "providers": [
@@ -96,10 +100,11 @@
    ]
   },
   "rc": 0,
-  "sha256": "4ad526b15a2634cb",
+  "sha256": "70ada1076ec5f960",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -117,12 +122,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }
@@ -139,6 +148,7 @@
      "models": [
       "db-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex_db/thread_history_1.sqlite#thread=sub-aborted",
      "project": "work-demo",
      "providers": [
@@ -167,6 +177,7 @@
      "models": [
       "db-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex_db/thread_history_1.sqlite#thread=sub-aborted",
      "project": "work-demo",
      "providers": [
@@ -180,10 +191,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "19840bbd19835a69",
+  "sha256": "eee95f02c78e01cd",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 1,
@@ -193,12 +206,16 @@
       "sqlite_backed": 1,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

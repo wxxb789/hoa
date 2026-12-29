@@ -13,12 +13,15 @@
      ],
      "omp_eval_telemetry": {
       "bash_inline_bypass_calls": 0,
+      "eval_bypass_ratio": null,
       "eval_calls": 0,
       "eval_commit_calls": 0,
       "eval_ptc_calls": 0,
       "ptc_adoption": 0.0,
+      "ptc_eval_share": null,
       "total_tool_calls": 2
      },
+     "parent_session": null,
      "path": "{root}/omp/proj-zero/s1.jsonl",
      "project": "proj-zero",
      "providers": [
@@ -41,15 +44,21 @@
      "hook_errors": 0,
      "id": "omp:z2",
      "is_subagent": false,
+     "models": [],
      "omp_eval_telemetry": {
       "bash_inline_bypass_calls": 0,
+      "eval_bypass_ratio": null,
       "eval_calls": 0,
       "eval_commit_calls": 0,
       "eval_ptc_calls": 0,
+      "ptc_adoption": null,
+      "ptc_eval_share": null,
       "total_tool_calls": 0
      },
+     "parent_session": null,
      "path": "{root}/omp/proj-zero/s2.jsonl",
      "project": "proj-zero",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -73,6 +82,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj-zero/s1.jsonl",
      "project": "proj-zero",
      "providers": [
@@ -89,11 +99,14 @@
      "is_subagent": false,
      "l_end": 3,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj-zero/s2.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "proj-zero",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:z2",
      "stop_anomalies": 0,
@@ -102,10 +115,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "78388bd2d0fe8b08",
+  "sha256": "d9d95fa5f60fe149",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -113,21 +129,26 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "omp_eval_telemetry": {
     "bash_inline_bypass_calls": 0,
+    "eval_bypass_ratio": null,
     "eval_calls": 0,
     "eval_commit_calls": 0,
     "eval_ptc_calls": 0,
     "omp_sessions": 2,
     "ptc_adoption": 0.0,
+    "ptc_eval_share": null,
     "total_tool_calls": 2
    },
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }

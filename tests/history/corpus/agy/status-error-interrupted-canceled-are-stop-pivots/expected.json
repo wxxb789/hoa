@@ -8,8 +8,11 @@
      "hook_errors": 0,
      "id": "agy:conv-status",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy/brain/conv-status/.system_generated/logs/transcript_full.jsonl",
      "project": "agy",
+     "providers": [],
      "raw_lines": 5,
      "runtime": "agy",
      "stop_anomalies": 3,
@@ -33,8 +36,11 @@
      "is_subagent": false,
      "l_end": 4,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy/brain/conv-status/.system_generated/logs/transcript_full.jsonl",
      "project": "agy",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-status",
      "stop_anomalies": 3,
@@ -47,7 +53,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "6fefd8350031425f",
+  "sha256": "364b9907dcd896e1",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -61,12 +67,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

@@ -405,10 +405,10 @@ def _hash(value: object) -> str:
 
 
 def _canonical(value: object) -> object:
-    """Drop prose keys and absent values; everything left is what the case decides."""
+    """Drop prose keys; keep every other field, empty or null, since a field's presence is
+    part of the contract (an opt-in extension must leave no key behind when off)."""
     if isinstance(value, dict):
-        kept = {k: _canonical(v) for k, v in value.items() if k not in PROSE_KEYS}
-        return {k: v for k, v in kept.items() if v not in (None, "", [], {})}
+        return {k: _canonical(v) for k, v in value.items() if k not in PROSE_KEYS}
     if isinstance(value, list):
         return [_canonical(v) for v in value]
     return value

@@ -2,6 +2,7 @@
  {
   "files": {
    "{root}/cursor.json": {
+    "files": {},
     "last_run_at": "2026-12-01T00:00:00+00:00",
     "version": 3
    },
@@ -10,7 +11,7 @@
    "{root}/out1/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "80a0b76435231ac8",
+  "sha256": "318e9778bca2393d",
   "stderr": "agy: {root}/agy-sessions/backfill-wal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
   "stdout": {
    "coverage": {
@@ -25,7 +26,11 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_last_run_at": "2026-12-01T00:00:00+00:00",
    "cursor_version": 3,
@@ -43,6 +48,7 @@
  {
   "files": {
    "{root}/cursor.json": {
+    "files": {},
     "last_run_at": "<now>",
     "version": 3
    },
@@ -53,8 +59,11 @@
      "hook_errors": 0,
      "id": "agy:conv-wal-between",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/backfill-wal-store/conversation_summaries.db#conversation=conv-wal-between",
      "project": "repos-backfill-app",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "agy",
      "stop_anomalies": 0,
@@ -74,11 +83,14 @@
      "is_subagent": false,
      "l_end": 1,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/backfill-wal-store/conversation_summaries.db#conversation=conv-wal-between",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "repos-backfill-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-wal-between",
      "stop_anomalies": 0,
@@ -87,7 +99,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "c8557022e3f8093c",
+  "sha256": "9add7a41a59b77c4",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -101,7 +113,11 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_last_run_at": "2026-12-01T00:00:00+00:00",
    "cursor_version": 3,
@@ -110,6 +126,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

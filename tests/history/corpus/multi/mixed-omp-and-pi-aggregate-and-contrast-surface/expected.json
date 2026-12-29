@@ -21,6 +21,7 @@
       "ptc_eval_share": 1.0,
       "total_tool_calls": 3
      },
+     "parent_session": null,
      "path": "{root}/omp/proj/o1.jsonl",
      "project": "proj",
      "providers": [
@@ -46,6 +47,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/pi/proj/p1.jsonl",
      "project": "proj",
      "providers": [
@@ -74,6 +76,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/o1.jsonl",
      "project": "proj",
      "providers": [
@@ -93,6 +96,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/pi/proj/p1.jsonl",
      "project": "proj",
      "providers": [
@@ -106,10 +110,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "fb03ca393729948a",
+  "sha256": "6e4f92e6becbafb8",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -127,6 +134,7 @@
      }
     ]
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
@@ -142,6 +150,7 @@
     "total_tool_calls": 3
    },
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }
@@ -158,6 +167,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/pi/proj/p1.jsonl",
      "project": "proj",
      "providers": [
@@ -186,6 +196,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/pi/proj/p1.jsonl",
      "project": "proj",
      "providers": [
@@ -199,10 +210,14 @@
    ]
   },
   "rc": 0,
-  "sha256": "a6db70b44e6d5572",
+  "sha256": "731dbe68a6faf9c0",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
+    "omp": [],
     "pi": [
      {
       "included_dirs": 1,
@@ -212,10 +227,12 @@
      }
     ]
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -223,7 +240,7 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "d3ec0e3bd4aab194",
+  "sha256": "b985ff0f3984ed0a",
   "stderr": "",
   "stdout": {
    "buckets": [
@@ -256,12 +273,16 @@
     "control": {
      "scored_rows": 1,
      "sessions": 1,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "focal": {
      "scored_rows": 1,
      "sessions": 2,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "turns_available": false
    },
@@ -296,6 +317,7 @@
     "min_support": 3,
     "positive_field": "anomaly_probe",
     "positive_mode": "field_threshold",
+    "routine_labels": [],
     "threshold": 0.5
    }
   }
@@ -333,12 +355,16 @@
      "control": {
       "scored_rows": 1,
       "sessions": 1,
-      "sessions_basis": "manifest"
+      "sessions_basis": "manifest",
+      "turns": null,
+      "turns_basis": null
      },
      "focal": {
       "scored_rows": 1,
       "sessions": 2,
-      "sessions_basis": "manifest"
+      "sessions_basis": "manifest",
+      "turns": null,
+      "turns_basis": null
      },
      "turns_available": false
     },
@@ -373,24 +399,29 @@
      "min_support": 3,
      "positive_field": "anomaly_probe",
      "positive_mode": "field_threshold",
+     "routine_labels": [],
      "threshold": 0.5
     }
    }
   },
   "rc": 0,
-  "sha256": "7a7d6a1845a03adf",
+  "sha256": "02d53fe76424a185",
   "stderr": "",
   "stdout": {
    "denominators": {
     "control": {
      "scored_rows": 1,
      "sessions": 1,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "focal": {
      "scored_rows": 1,
      "sessions": 2,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "turns_available": false
    },

@@ -11,6 +11,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "project": "work-demo",
      "providers": [
@@ -36,6 +37,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl",
      "project": "work-demo",
      "providers": [
@@ -89,6 +91,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "pivot_kinds": [
       "settlement"
@@ -115,6 +118,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl",
      "pivot_kinds": [
       "settlement"
@@ -155,10 +159,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "0b320eae34bb2491",
+  "sha256": "faba6cf55fecd250",
   "stderr": "codex: skipped rollout-2026-12-01T12-00-00-thread-bad.jsonl.zst: unreadable zstd (Unable to decompress Zstandard data: Unsupported frame parameter)\n",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 3,
@@ -168,12 +174,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 3,
    "span_count": 3
   }
@@ -181,11 +191,11 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "290447f96a3d1b56",
+  "sha256": "feb0693502eb4e24",
   "stderr": "",
   "stdout": {
-   "bytes": 1514,
-   "sha256": "3a8dad924bafb1d9"
+   "bytes": 1684,
+   "sha256": "80d176578071c841"
   }
  }
 ]

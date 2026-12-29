@@ -8,8 +8,11 @@
      "hook_errors": 0,
      "id": "agy:conv-min",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/minimal-store/conversation_summaries.db#conversation=conv-min",
      "project": "repos-min-app",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "agy",
      "stop_anomalies": 1,
@@ -29,8 +32,11 @@
      "is_subagent": false,
      "l_end": 1,
      "l_start": 0,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/minimal-store/conversation_summaries.db#conversation=conv-min",
      "project": "repos-min-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-min",
      "stop_anomalies": 1,
@@ -39,7 +45,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "3e4303100d5d32b6",
+  "sha256": "2d92965a73ce61b9",
   "stderr": "agy: {root}/agy-sessions/minimal-store/conversation_summaries.db: using immutable read-only view; recent WAL changes may be unavailable\n",
   "stdout": {
    "coverage": {
@@ -54,12 +60,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

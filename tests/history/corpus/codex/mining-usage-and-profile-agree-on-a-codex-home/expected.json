@@ -11,6 +11,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-session/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "project": "work-demo",
      "providers": [
@@ -36,6 +37,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-session/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl",
      "project": "work-demo",
      "providers": [
@@ -89,6 +91,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-session/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "pivot_kinds": [
       "settlement"
@@ -115,6 +118,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-session/sessions/2026/12/01/rollout-2026-12-01T10-00-00-thread-main.jsonl",
      "pivot_kinds": [
       "settlement"
@@ -155,10 +159,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "aa669dc17dbc623f",
+  "sha256": "991aa052ed4f55b6",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 3,
@@ -168,12 +174,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 3,
    "span_count": 3
   }
@@ -181,41 +191,41 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "8704ea7dfa7ebcdd",
+  "sha256": "5b179a39d438b4cc",
   "stderr": "",
   "stdout": {
-   "bytes": 1455,
-   "sha256": "532b2b17498d135d"
+   "bytes": 1513,
+   "sha256": "9d8ec256b7b6757d"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "fdf8c3a96de7ec7a",
+  "sha256": "fef715d5bef73ddd",
   "stderr": "",
   "stdout": {
-   "bytes": 922,
-   "sha256": "9d5c0f489e02d9a2"
+   "bytes": 959,
+   "sha256": "93e8d5b9bdb4c748"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "df820b7ccb320d18",
+  "sha256": "0cbc037cf0f8e6fd",
   "stderr": "",
   "stdout": {
-   "bytes": 927,
-   "sha256": "870ad21f78559e27"
+   "bytes": 964,
+   "sha256": "6dd36d7f01f239f4"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "d08959c9b84a1495",
+  "sha256": "25a0740e081b0657",
   "stderr": "",
   "stdout": {
-   "bytes": 929,
-   "sha256": "275f14add84d148e"
+   "bytes": 966,
+   "sha256": "4fef93a3a51b8fd9"
   }
  }
 ]

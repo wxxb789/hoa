@@ -7,8 +7,11 @@
      "hook_errors": 0,
      "id": "codex:preferred",
      "is_subagent": true,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex#history/rollout-preferred.jsonl",
      "project": "C-src-Demo",
+     "providers": [],
      "raw_lines": 1,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -25,8 +28,11 @@
      "hook_errors": 0,
      "id": "codex:failed-explorer",
      "is_subagent": true,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex#history/thread_history_1.sqlite#thread=failed-explorer",
      "project": "C-src-Demo",
+     "providers": [],
      "raw_lines": 1,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -44,8 +50,11 @@
      "hook_errors": 0,
      "id": "codex:pruned",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex#history/thread_history_1.sqlite#thread=pruned",
      "project": "C-src-Demo",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -66,11 +75,14 @@
      "is_subagent": true,
      "l_end": 1,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex#history/rollout-preferred.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "C-src-Demo",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:preferred",
      "stop_anomalies": 0,
@@ -82,8 +94,11 @@
      "is_subagent": true,
      "l_end": 0,
      "l_start": 0,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex#history/thread_history_1.sqlite#thread=failed-explorer",
      "project": "C-src-Demo",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:failed-explorer",
      "stop_anomalies": 0,
@@ -95,8 +110,11 @@
      "is_subagent": false,
      "l_end": 1,
      "l_start": 0,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex#history/thread_history_1.sqlite#thread=pruned",
      "project": "C-src-Demo",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:pruned",
      "stop_anomalies": 0,
@@ -105,10 +123,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "7be737a128b9acfb",
+  "sha256": "3fe8d1e2a29549f7",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 3,
@@ -118,12 +138,16 @@
       "sqlite_backed": 2,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 3,
+   "since": null,
    "skeleton_count": 3,
    "span_count": 3
   }

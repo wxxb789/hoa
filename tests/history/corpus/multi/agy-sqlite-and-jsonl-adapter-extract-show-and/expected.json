@@ -11,6 +11,7 @@
      "models": [
       "gemini-pro"
      ],
+     "parent_session": null,
      "path": "{root}/agy-sessions/sess-hash-01/brain/conv-jsonl-1/.system_generated/logs/transcript_full.jsonl",
      "project": "repos-demo-app",
      "providers": [
@@ -36,9 +37,11 @@
      "hook_errors": 0,
      "id": "agy:conv-sqlite-2",
      "is_subagent": true,
+     "models": [],
      "parent_session": "agy:conv-jsonl-1",
      "path": "{root}/agy-sessions/sess-hash-01/conversation_summaries.db#conversation=conv-sqlite-2",
      "project": "repos-demo-app",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "agy",
      "stop_anomalies": 0,
@@ -61,6 +64,7 @@
      "models": [
       "gemini-pro"
      ],
+     "parent_session": null,
      "path": "{root}/agy-sessions/sess-hash-01/brain/conv-jsonl-1/.system_generated/logs/transcript_full.jsonl",
      "pivot_kinds": [
       "settlement"
@@ -84,12 +88,14 @@
      "is_subagent": true,
      "l_end": 1,
      "l_start": 1,
+     "models": [],
      "parent_session": "agy:conv-jsonl-1",
      "path": "{root}/agy-sessions/sess-hash-01/conversation_summaries.db#conversation=conv-sqlite-2",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "repos-demo-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-sqlite-2",
      "stop_anomalies": 0,
@@ -98,7 +104,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "94ab5c5a6ce8a593",
+  "sha256": "66ad1a98ffd2b8c9",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -112,12 +118,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }

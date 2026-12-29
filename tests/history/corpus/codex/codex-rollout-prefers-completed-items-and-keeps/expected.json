@@ -8,8 +8,11 @@
      "hook_errors": 0,
      "id": "codex:r1",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/sessions/2026/rollout-r1.jsonl",
      "project": "C-src-Demo",
+     "providers": [],
      "raw_lines": 6,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -30,11 +33,14 @@
      "is_subagent": false,
      "l_end": 6,
      "l_start": 3,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/sessions/2026/rollout-r1.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "C-src-Demo",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:r1",
      "stop_anomalies": 0,
@@ -43,10 +49,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "23b5a9e8f5278522",
+  "sha256": "5c229895bef62875",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 1,
@@ -56,12 +64,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

@@ -63,6 +63,7 @@
      "models": [
       "example-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp-pi-session/omp/project/main.jsonl",
      "project": "project",
      "providers": [
@@ -131,6 +132,7 @@
      "models": [
       "example-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp-pi-session/omp/project/main.jsonl",
      "project": "project",
      "providers": [
@@ -148,10 +150,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "d772920f41f493e8",
+  "sha256": "0cc47b270f46abdb",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -159,12 +164,15 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 3,
+   "since": null,
    "skeleton_count": 3,
    "span_count": 3
   }
@@ -172,782 +180,41 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "56cc41f6111aa3a0",
+  "sha256": "12c5135ca832c616",
   "stderr": "",
   "stdout": {
-   "bytes": 1460,
-   "sha256": "4afce7a60ac61d7b"
+   "bytes": 1516,
+   "sha256": "0fd131871e4542a6"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "be88aa5a5f3987cf",
+  "sha256": "31c388da186303e5",
   "stderr": "",
   "stdout": {
-   "data_origin": "synthetic",
-   "proof": {
-    "context_tax": {
-     "catalog": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     },
-     "injected": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     }
-    },
-    "pareto": {
-     "objectives": {
-      "quality": "maximize",
-      "spend_usd": "minimize",
-      "tokens": "minimize"
-     }
-    },
-    "recurrence": {
-     "unit": "session"
-    },
-    "review_rounds": {
-     "1": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "2": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "3+": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     }
-    },
-    "rework": {
-     "first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "first_pass_reference": {
-      "total_tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "not_first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown_first_pass": {
-      "sessions": 1,
-      "tokens": {
-       "eligible": 1,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 1,
-       "observed": 0
-      }
-     }
-    },
-    "session_observations": [
-     {
-      "complete": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/omp-pi-session/omp/project/main.jsonl",
-        "source": "omp/pi",
-        "summary": "Usage for omp:omp-main"
-       }
-      ],
-      "metrics": {
-       "input_tokens": 480,
-       "output_tokens": 64,
-       "tool_calls": 3,
-       "tool_errors": 2,
-       "total_tokens": 544,
-       "turns": 4,
-       "user_turns": 1
-      },
-      "session_id": "omp:omp-main"
-     }
-    ],
-    "spend": {
-     "eligible": 1,
-     "observed": 0,
-     "rate_table": {
-      "effective_date": "2026-12-21",
-      "path": "{package}/data/mirror_rates.json",
-      "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
-      "unit": "per_million_tokens"
-     },
-     "unit": "USD"
-    },
-    "time": {
-     "autonomous_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "human_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "wall_seconds": {
-      "eligible": 1,
-      "observed": 0
-     }
-    }
-   },
-   "sources": [
-    {
-     "data_origin": "synthetic",
-     "path": "{root}/omp-pi-session/omp/project/main.jsonl",
-     "records": 4,
-     "source": "omp/pi",
-     "status": "read"
-    }
-   ],
-   "triage": {
-    "counts": {
-     "delegable": 0,
-     "missing-evidence": 1,
-     "needs-owner": 0,
-     "progressing": 0
-    },
-    "items": [
-     {
-      "can_proceed": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/omp-pi-session/omp/project/main.jsonl",
-        "source": "omp/pi",
-        "summary": "Usage for omp:omp-main"
-       }
-      ],
-      "id": "omp:omp-main",
-      "rationale": "No recorded routing decision, owner handoff, or dispatched next action.",
-      "state": "missing-evidence"
-     }
-    ]
-   }
+   "bytes": 677,
+   "sha256": "0bbf0028a6b4ae78"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "a1a237c5312ab139",
+  "sha256": "8bac675c577d5a8a",
   "stderr": "",
   "stdout": {
-   "data_origin": "synthetic",
-   "proof": {
-    "context_tax": {
-     "catalog": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     },
-     "injected": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     }
-    },
-    "pareto": {
-     "objectives": {
-      "quality": "maximize",
-      "spend_usd": "minimize",
-      "tokens": "minimize"
-     }
-    },
-    "recurrence": {
-     "unit": "session"
-    },
-    "review_rounds": {
-     "1": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "2": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "3+": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     }
-    },
-    "rework": {
-     "first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "first_pass_reference": {
-      "total_tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "not_first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown_first_pass": {
-      "sessions": 1,
-      "tokens": {
-       "eligible": 1,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 1,
-       "observed": 0
-      }
-     }
-    },
-    "session_observations": [
-     {
-      "complete": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/omp-pi-session/omp/project/fork.jsonl",
-        "source": "omp/pi",
-        "summary": "Usage for omp:omp-fork"
-       }
-      ],
-      "metrics": {
-       "input_tokens": 150,
-       "output_tokens": 20,
-       "tool_calls": 1,
-       "tool_errors": 0,
-       "total_tokens": 170,
-       "turns": 1,
-       "user_turns": 1
-      },
-      "session_id": "omp:omp-fork"
-     }
-    ],
-    "spend": {
-     "eligible": 1,
-     "observed": 0,
-     "rate_table": {
-      "effective_date": "2026-12-21",
-      "path": "{package}/data/mirror_rates.json",
-      "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
-      "unit": "per_million_tokens"
-     },
-     "unit": "USD"
-    },
-    "time": {
-     "autonomous_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "human_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "wall_seconds": {
-      "eligible": 1,
-      "observed": 0
-     }
-    }
-   },
-   "sources": [
-    {
-     "data_origin": "synthetic",
-     "path": "{root}/omp-pi-session/omp/project/fork.jsonl",
-     "records": 1,
-     "source": "omp/pi",
-     "status": "read"
-    }
-   ],
-   "triage": {
-    "counts": {
-     "delegable": 0,
-     "missing-evidence": 1,
-     "needs-owner": 0,
-     "progressing": 0
-    },
-    "items": [
-     {
-      "can_proceed": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/omp-pi-session/omp/project/fork.jsonl",
-        "source": "omp/pi",
-        "summary": "Usage for omp:omp-fork"
-       }
-      ],
-      "id": "omp:omp-fork",
-      "rationale": "No recorded routing decision, owner handoff, or dispatched next action.",
-      "state": "missing-evidence"
-     }
-    ]
-   }
+   "bytes": 677,
+   "sha256": "a1dcb0203052d866"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "4a68963e2b846a26",
+  "sha256": "ff9bfdf07435b519",
   "stderr": "",
   "stdout": {
-   "data_origin": "synthetic",
-   "proof": {
-    "context_tax": {
-     "catalog": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     },
-     "injected": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     }
-    },
-    "pareto": {
-     "objectives": {
-      "quality": "maximize",
-      "spend_usd": "minimize",
-      "tokens": "minimize"
-     }
-    },
-    "recurrence": {
-     "unit": "session"
-    },
-    "review_rounds": {
-     "1": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "2": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "3+": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     }
-    },
-    "rework": {
-     "first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "first_pass_reference": {
-      "total_tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "not_first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown_first_pass": {
-      "sessions": 1,
-      "tokens": {
-       "eligible": 1,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 1,
-       "observed": 0
-      }
-     }
-    },
-    "session_observations": [
-     {
-      "complete": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/omp-pi-session/omp/project/main/worker.jsonl",
-        "source": "omp/pi",
-        "summary": "Usage for omp:omp-worker"
-       }
-      ],
-      "metrics": {
-       "input_tokens": 150,
-       "output_tokens": 20,
-       "tool_calls": 1,
-       "tool_errors": 0,
-       "total_tokens": 170,
-       "turns": 1,
-       "user_turns": 1
-      },
-      "session_id": "omp:omp-worker"
-     }
-    ],
-    "spend": {
-     "eligible": 1,
-     "observed": 0,
-     "rate_table": {
-      "effective_date": "2026-12-21",
-      "path": "{package}/data/mirror_rates.json",
-      "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
-      "unit": "per_million_tokens"
-     },
-     "unit": "USD"
-    },
-    "time": {
-     "autonomous_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "human_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "wall_seconds": {
-      "eligible": 1,
-      "observed": 0
-     }
-    }
-   },
-   "sources": [
-    {
-     "data_origin": "synthetic",
-     "path": "{root}/omp-pi-session/omp/project/main/worker.jsonl",
-     "records": 1,
-     "source": "omp/pi",
-     "status": "read"
-    }
-   ],
-   "triage": {
-    "counts": {
-     "delegable": 0,
-     "missing-evidence": 1,
-     "needs-owner": 0,
-     "progressing": 0
-    },
-    "items": [
-     {
-      "can_proceed": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/omp-pi-session/omp/project/main/worker.jsonl",
-        "source": "omp/pi",
-        "summary": "Usage for omp:omp-worker"
-       }
-      ],
-      "id": "omp:omp-worker",
-      "rationale": "No recorded routing decision, owner handoff, or dispatched next action.",
-      "state": "missing-evidence"
-     }
-    ]
-   }
+   "bytes": 695,
+   "sha256": "ac3232a5d923346f"
   }
  }
 ]

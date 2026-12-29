@@ -21,8 +21,11 @@
      "hook_errors": 0,
      "id": "omp:err-reset",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/session.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 7,
      "runtime": "omp",
      "stop_anomalies": 1,
@@ -43,8 +46,11 @@
      "is_subagent": false,
      "l_end": 7,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/session.jsonl",
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:err-reset",
      "stop_anomalies": 1,
@@ -53,10 +59,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "d8bbac0ffe8115d3",
+  "sha256": "4313fdce9c1aceaa",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -64,14 +73,17 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_last_run_at": null,
    "cursor_version": 3,
    "cursor_written": "<now>",
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -98,8 +110,11 @@
      "hook_errors": 0,
      "id": "omp:err-reset",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/session.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 12,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -120,11 +135,14 @@
      "is_subagent": false,
      "l_end": 12,
      "l_start": 9,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/session.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:err-reset",
      "stop_anomalies": 0,
@@ -133,10 +151,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "6ef00a286d2f661a",
+  "sha256": "e21d6cd106aa9227",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -144,7 +165,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -153,6 +175,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

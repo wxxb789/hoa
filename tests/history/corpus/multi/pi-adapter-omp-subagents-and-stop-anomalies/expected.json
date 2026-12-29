@@ -2,13 +2,16 @@
  {
   "files": {
    "bytes": 195,
-   "sha256": "0f287ae4dc197609"
+   "sha256": "9e2aeb9f1a4960c0"
   },
   "rc": 0,
-  "sha256": "fe18d617ff5211c2",
+  "sha256": "7510cee79aad85d0",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -26,10 +29,12 @@
      }
     ]
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 4,
+   "since": null,
    "skeleton_count": 4,
    "span_count": 4
   }

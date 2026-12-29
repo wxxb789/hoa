@@ -31,8 +31,10 @@
       "eval_commit_calls": 0,
       "eval_ptc_calls": 0,
       "ptc_adoption": 0.0,
+      "ptc_eval_share": null,
       "total_tool_calls": 1
      },
+     "parent_session": null,
      "path": "{root}/omp/proj/inc.jsonl",
      "project": "proj",
      "providers": [
@@ -61,6 +63,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/inc.jsonl",
      "project": "proj",
      "providers": [
@@ -74,10 +77,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "461846b9328d15ae",
+  "sha256": "ea8a9855b0a8f310",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -85,8 +91,10 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_last_run_at": null,
    "cursor_version": 3,
    "cursor_written": "<now>",
    "deduped_span_count": 0,
@@ -100,9 +108,11 @@
     "eval_ptc_calls": 0,
     "omp_sessions": 1,
     "ptc_adoption": 0.0,
+    "ptc_eval_share": null,
     "total_tool_calls": 1
    },
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -142,6 +152,7 @@
       "ptc_eval_share": 1.0,
       "total_tool_calls": 1
      },
+     "parent_session": null,
      "path": "{root}/omp/proj/inc.jsonl",
      "project": "proj",
      "providers": [
@@ -170,6 +181,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/inc.jsonl",
      "project": "proj",
      "providers": [
@@ -183,10 +195,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "b6b3fc09a0dae0db",
+  "sha256": "9fcde03f1775bd48",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -194,7 +209,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -214,6 +230,7 @@
     "total_tool_calls": 1
    },
    "pivot_span_count": 0,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

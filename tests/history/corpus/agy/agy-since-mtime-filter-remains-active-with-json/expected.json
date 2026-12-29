@@ -21,8 +21,11 @@
      "hook_errors": 0,
      "id": "agy:conv-fresh",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/since-store/brain/conv-fresh/.system_generated/logs/transcript_full.jsonl",
      "project": "repos-demo-app",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "agy",
      "stop_anomalies": 0,
@@ -46,11 +49,14 @@
      "is_subagent": false,
      "l_end": 2,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/since-store/brain/conv-fresh/.system_generated/logs/transcript_full.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "repos-demo-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-fresh",
      "stop_anomalies": 0,
@@ -59,7 +65,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "eb6bec6e5c8d20e2",
+  "sha256": "5cdca6d74d0e6d89",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -73,7 +79,11 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_last_run_at": "2026-01-01T00:00:00",
    "cursor_version": 3,

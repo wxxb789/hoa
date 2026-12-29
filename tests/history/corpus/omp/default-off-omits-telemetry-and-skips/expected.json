@@ -11,6 +11,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj-default/sess1.jsonl",
      "project": "proj-default",
      "providers": [
@@ -39,6 +40,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj-default/sess1.jsonl",
      "project": "proj-default",
      "providers": [
@@ -52,10 +54,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "398a5059291813c0",
+  "sha256": "0bd3a83bb64e1f49",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -63,12 +68,15 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -76,7 +84,7 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "378e2ab2fb9087f3",
+  "sha256": "819e6445fbc5e0e5",
   "stderr": "",
   "stdout": {
    "buckets": [
@@ -109,12 +117,16 @@
     "control": {
      "scored_rows": 1,
      "sessions": 1,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "focal": {
      "scored_rows": 1,
      "sessions": 1,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "turns_available": false
    },
@@ -136,6 +148,7 @@
     "min_support": 3,
     "positive_field": "anomaly_probe",
     "positive_mode": "field_threshold",
+    "routine_labels": [],
     "threshold": 0.5
    }
   }
@@ -173,12 +186,16 @@
      "control": {
       "scored_rows": 1,
       "sessions": 1,
-      "sessions_basis": "manifest"
+      "sessions_basis": "manifest",
+      "turns": null,
+      "turns_basis": null
      },
      "focal": {
       "scored_rows": 1,
       "sessions": 1,
-      "sessions_basis": "manifest"
+      "sessions_basis": "manifest",
+      "turns": null,
+      "turns_basis": null
      },
      "turns_available": false
     },
@@ -200,24 +217,29 @@
      "min_support": 3,
      "positive_field": "anomaly_probe",
      "positive_mode": "field_threshold",
+     "routine_labels": [],
      "threshold": 0.5
     }
    }
   },
   "rc": 0,
-  "sha256": "3dc6f115a412332b",
+  "sha256": "7695e59c9eaf75fd",
   "stderr": "",
   "stdout": {
    "denominators": {
     "control": {
      "scored_rows": 1,
      "sessions": 1,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "focal": {
      "scored_rows": 1,
      "sessions": 1,
-     "sessions_basis": "manifest"
+     "sessions_basis": "manifest",
+     "turns": null,
+     "turns_basis": null
     },
     "turns_available": false
    },

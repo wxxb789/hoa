@@ -21,6 +21,7 @@
       "ptc_eval_share": 0.5714,
       "total_tool_calls": 16
      },
+     "parent_session": null,
      "path": "{root}/omp/proj-a/sess1.jsonl",
      "project": "proj-a",
      "providers": [
@@ -49,6 +50,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj-a/sess1.jsonl",
      "project": "proj-a",
      "providers": [
@@ -62,10 +64,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "fb7c7fabcd20c980",
+  "sha256": "a539a63db42bc525",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -73,8 +78,10 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
@@ -90,6 +97,7 @@
     "total_tool_calls": 16
    },
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

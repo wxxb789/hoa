@@ -24,6 +24,7 @@
      "models": [
       "fast-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "project": "proj",
      "providers": [
@@ -52,6 +53,7 @@
      "models": [
       "fast-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "pivot_kinds": [
       "settlement"
@@ -72,10 +74,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "d8bbac0ffe8115d3",
+  "sha256": "4313fdce9c1aceaa",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -83,14 +88,17 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
+   "cursor_last_run_at": null,
    "cursor_version": 3,
    "cursor_written": "<now>",
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -124,8 +132,11 @@
      "hook_errors": 0,
      "id": "omp:growing",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/growing.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 4,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -146,11 +157,14 @@
      "is_subagent": false,
      "l_end": 4,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/growing.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:growing",
      "stop_anomalies": 0,
@@ -159,10 +173,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "6ef00a286d2f661a",
+  "sha256": "e21d6cd106aa9227",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -170,7 +187,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -179,6 +197,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -215,6 +234,7 @@
      "models": [
       "fast-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "project": "proj",
      "providers": [
@@ -243,6 +263,7 @@
      "models": [
       "fast-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "pivot_kinds": [
       "settlement"
@@ -263,10 +284,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "34012b3487e08c1f",
+  "sha256": "a544c7b9dbf6fe98",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -274,7 +298,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -283,6 +308,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -319,6 +345,7 @@
      "models": [
       "fast-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "project": "proj",
      "providers": [
@@ -347,6 +374,7 @@
      "models": [
       "fast-model"
      ],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "pivot_kinds": [
       "settlement"
@@ -363,10 +391,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "f6457fe604c621e1",
+  "sha256": "5669946b5006941b",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -374,7 +405,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -383,6 +415,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -416,8 +449,11 @@
      "hook_errors": 0,
      "id": "omp:resumed-rotated",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -438,11 +474,14 @@
      "is_subagent": false,
      "l_end": 3,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:resumed-rotated",
      "stop_anomalies": 0,
@@ -451,10 +490,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "efc0eac1444bdadf",
+  "sha256": "3684e383adc1e482",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -462,7 +504,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -471,6 +514,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -511,8 +555,11 @@
      "hook_errors": 0,
      "id": "omp:growing",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/growing.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 4,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -530,8 +577,11 @@
      "hook_errors": 0,
      "id": "omp:resumed-rotated",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "project": "proj",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "omp",
      "stop_anomalies": 0,
@@ -552,11 +602,14 @@
      "is_subagent": false,
      "l_end": 4,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/growing.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:growing",
      "stop_anomalies": 0,
@@ -568,11 +621,14 @@
      "is_subagent": false,
      "l_end": 3,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/omp/proj/resumed.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "proj",
+     "providers": [],
      "runtime": "omp",
      "session_id": "omp:resumed-rotated",
      "stop_anomalies": 0,
@@ -581,10 +637,13 @@
    ]
   },
   "rc": 0,
-  "sha256": "f8f23551af20d309",
+  "sha256": "d3895f9955623fc3",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
+    "codex": [],
     "omp": [
      {
       "included_dirs": 1,
@@ -592,7 +651,8 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "pi": []
    },
    "cursor_last_run_at": "2025-01-01T00:00:00+00:00",
    "cursor_version": 3,
@@ -601,6 +661,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }

@@ -7,8 +7,11 @@
      "hook_errors": 0,
      "id": "agy:conv-strip-only-user",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-only-user",
      "project": "repos-strip-app",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "agy",
      "stop_anomalies": 1,
@@ -24,8 +27,11 @@
      "hook_errors": 0,
      "id": "agy:conv-strip-user-with-agent",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-user-with-agent",
      "project": "repos-strip-app",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "agy",
      "stop_anomalies": 1,
@@ -45,8 +51,11 @@
      "is_subagent": false,
      "l_end": 1,
      "l_start": 1,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-only-user",
      "project": "repos-strip-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-strip-only-user",
      "stop_anomalies": 1,
@@ -58,8 +67,11 @@
      "is_subagent": false,
      "l_end": 2,
      "l_start": 0,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/agy-sessions/strip-store/conversation_summaries.db#conversation=conv-strip-user-with-agent",
      "project": "repos-strip-app",
+     "providers": [],
      "runtime": "agy",
      "session_id": "agy:conv-strip-user-with-agent",
      "stop_anomalies": 1,
@@ -68,7 +80,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "ecd05c40343ca481",
+  "sha256": "b2584afcd573fada",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -82,12 +94,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }

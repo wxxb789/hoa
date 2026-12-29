@@ -36,6 +36,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "project": "work-demo",
      "providers": [
@@ -84,6 +85,7 @@
      "models": [
       "fixture-model"
      ],
+     "parent_session": null,
      "path": "{root}/codex-home/sessions/2026/12/01/rollout-2026-12-01T09-00-00-thread-old.jsonl.zst",
      "pivot_kinds": [
       "settlement"
@@ -104,10 +106,12 @@
    ]
   },
   "rc": 0,
-  "sha256": "11a1f1245e6c6186",
+  "sha256": "2e6ede74defccd19",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
+    "claude": [],
     "codex": [
      {
       "included_threads": 2,
@@ -117,12 +121,16 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }

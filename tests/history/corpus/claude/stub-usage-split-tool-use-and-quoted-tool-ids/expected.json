@@ -11,8 +11,10 @@
      "models": [
       "example-model"
      ],
+     "parent_session": null,
      "path": "{root}/project/s2.jsonl",
      "project": "project",
+     "providers": [],
      "raw_lines": 5,
      "runtime": "claude-code",
      "stop_anomalies": 1,
@@ -36,6 +38,7 @@
      "parent_session": "claude:s2",
      "path": "{root}/project/s2/subagents/agent-0.jsonl",
      "project": "project",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "claude-subagent",
      "stop_anomalies": 0,
@@ -59,6 +62,7 @@
      "parent_session": "claude:s2",
      "path": "{root}/project/s2/subagents/agent-a.jsonl",
      "project": "project",
+     "providers": [],
      "raw_lines": 2,
      "runtime": "claude-subagent",
      "stop_anomalies": 0,
@@ -82,8 +86,10 @@
      "models": [
       "example-model"
      ],
+     "parent_session": null,
      "path": "{root}/project/s2.jsonl",
      "project": "project",
+     "providers": [],
      "runtime": "claude-code",
      "session_id": "claude:s2",
      "stop_anomalies": 1,
@@ -108,6 +114,7 @@
       "settlement"
      ],
      "project": "project",
+     "providers": [],
      "runtime": "claude-subagent",
      "session_id": "claude:s2:agent:0",
      "stop_anomalies": 0,
@@ -128,6 +135,7 @@
       "settlement"
      ],
      "project": "project",
+     "providers": [],
      "runtime": "claude-subagent",
      "session_id": "claude:s2:agent:a",
      "stop_anomalies": 0,
@@ -136,10 +144,11 @@
    ]
   },
   "rc": 0,
-  "sha256": "e4245d603afd63b0",
+  "sha256": "f69d042d9f1b6972",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 2,
@@ -147,12 +156,17 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 3,
+   "since": null,
    "skeleton_count": 3,
    "span_count": 3
   }
@@ -160,515 +174,21 @@
  {
   "files": {},
   "rc": 0,
-  "sha256": "3cca6297398d43a4",
+  "sha256": "cc9ac322719d2430",
   "stderr": "",
   "stdout": {
-   "data_origin": "synthetic",
-   "proof": {
-    "context_tax": {
-     "catalog": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     },
-     "injected": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     }
-    },
-    "pareto": {
-     "objectives": {
-      "quality": "maximize",
-      "spend_usd": "minimize",
-      "tokens": "minimize"
-     }
-    },
-    "recurrence": {
-     "unit": "session"
-    },
-    "review_rounds": {
-     "1": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "2": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "3+": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     }
-    },
-    "rework": {
-     "first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "first_pass_reference": {
-      "total_tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "not_first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown_first_pass": {
-      "sessions": 1,
-      "tokens": {
-       "eligible": 1,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 1,
-       "observed": 0
-      }
-     }
-    },
-    "session_observations": [
-     {
-      "complete": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/project/s2.jsonl",
-        "source": "claude",
-        "summary": "Usage for claude:s2"
-       }
-      ],
-      "metrics": {
-       "input_tokens": 50,
-       "output_tokens": 10,
-       "tool_calls": 1,
-       "tool_errors": 0,
-       "total_tokens": 60,
-       "turns": 2,
-       "user_turns": 1
-      },
-      "session_id": "claude:s2"
-     }
-    ],
-    "spend": {
-     "eligible": 1,
-     "observed": 0,
-     "rate_table": {
-      "effective_date": "2026-12-21",
-      "path": "{package}/data/mirror_rates.json",
-      "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
-      "unit": "per_million_tokens"
-     },
-     "unit": "USD"
-    },
-    "time": {
-     "autonomous_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "human_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "wall_seconds": {
-      "eligible": 1,
-      "observed": 0
-     }
-    }
-   },
-   "sources": [
-    {
-     "data_origin": "synthetic",
-     "path": "{root}/project/s2.jsonl",
-     "records": 2,
-     "source": "claude",
-     "status": "read"
-    }
-   ],
-   "triage": {
-    "counts": {
-     "delegable": 0,
-     "missing-evidence": 1,
-     "needs-owner": 0,
-     "progressing": 0
-    },
-    "items": [
-     {
-      "can_proceed": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/project/s2.jsonl",
-        "source": "claude",
-        "summary": "Usage for claude:s2"
-       }
-      ],
-      "id": "claude:s2",
-      "rationale": "No recorded routing decision, owner handoff, or dispatched next action.",
-      "state": "missing-evidence"
-     }
-    ]
-   }
+   "bytes": 629,
+   "sha256": "a64226af1ba66276"
   }
  },
  {
   "files": {},
   "rc": 0,
-  "sha256": "cc98cc55ec6c7bd5",
+  "sha256": "201f0a81e5823be8",
   "stderr": "",
   "stdout": {
-   "data_origin": "synthetic",
-   "proof": {
-    "context_tax": {
-     "catalog": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     },
-     "injected": {
-      "eligible_sessions": 1,
-      "paired_sessions": 0
-     }
-    },
-    "pareto": {
-     "objectives": {
-      "quality": "maximize",
-      "spend_usd": "minimize",
-      "tokens": "minimize"
-     }
-    },
-    "recurrence": {
-     "unit": "session"
-    },
-    "review_rounds": {
-     "1": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "2": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "3+": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown": {
-      "findings_per_1000_tokens": {
-       "paired_rounds": 0
-      },
-      "findings_per_usd": {
-       "paired_rounds": 0
-      },
-      "independent_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "recorded_findings": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "rounds": 0,
-      "spend_usd": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      }
-     }
-    },
-    "rework": {
-     "first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "first_pass_reference": {
-      "total_tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "not_first_pass_accepted": {
-      "sessions": 0,
-      "tokens": {
-       "eligible": 0,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 0,
-       "observed": 0
-      }
-     },
-     "unknown_first_pass": {
-      "sessions": 1,
-      "tokens": {
-       "eligible": 1,
-       "observed": 0
-      },
-      "turns": {
-       "eligible": 1,
-       "observed": 0
-      }
-     }
-    },
-    "session_observations": [
-     {
-      "complete": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/project/s2/subagents/agent-a.jsonl",
-        "source": "claude",
-        "summary": "Usage for claude:s2:agent:a"
-       }
-      ],
-      "metrics": {
-       "input_tokens": 7,
-       "output_tokens": 2,
-       "tool_calls": 0,
-       "tool_errors": 0,
-       "total_tokens": 9,
-       "turns": 1,
-       "user_turns": 1
-      },
-      "session_id": "claude:s2:agent:a"
-     }
-    ],
-    "spend": {
-     "eligible": 1,
-     "observed": 0,
-     "rate_table": {
-      "effective_date": "2026-12-21",
-      "path": "{package}/data/mirror_rates.json",
-      "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
-      "unit": "per_million_tokens"
-     },
-     "unit": "USD"
-    },
-    "time": {
-     "autonomous_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "human_seconds": {
-      "eligible": 1,
-      "observed": 0
-     },
-     "wall_seconds": {
-      "eligible": 1,
-      "observed": 0
-     }
-    }
-   },
-   "sources": [
-    {
-     "data_origin": "synthetic",
-     "path": "{root}/project/s2/subagents/agent-a.jsonl",
-     "records": 1,
-     "source": "claude",
-     "status": "read"
-    }
-   ],
-   "triage": {
-    "counts": {
-     "delegable": 0,
-     "missing-evidence": 1,
-     "needs-owner": 0,
-     "progressing": 0
-    },
-    "items": [
-     {
-      "can_proceed": false,
-      "evidence_refs": [
-       {
-        "ref": "{root}/project/s2/subagents/agent-a.jsonl",
-        "source": "claude",
-        "summary": "Usage for claude:s2:agent:a"
-       }
-      ],
-      "id": "claude:s2:agent:a",
-      "rationale": "No recorded routing decision, owner handoff, or dispatched next action.",
-      "state": "missing-evidence"
-     }
-    ]
-   }
+   "bytes": 681,
+   "sha256": "0e0acf56e8341c7f"
   }
  }
 ]

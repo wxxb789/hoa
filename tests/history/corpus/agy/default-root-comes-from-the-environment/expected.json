@@ -6,7 +6,7 @@
    "{root}/out/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "128c231299b47de3",
+  "sha256": "e8d1d6e0baa013e9",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -20,12 +20,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 0,
+   "since": null,
    "skeleton_count": 0,
    "span_count": 0
   }
@@ -37,7 +43,7 @@
    "{root}/out-home/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "fe8ecd4108884b07",
+  "sha256": "9ef4ef6e9bd8ed23",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -51,12 +57,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 0,
+   "since": null,
    "skeleton_count": 0,
    "span_count": 0
   }

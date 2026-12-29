@@ -11,6 +11,7 @@
      "models": [
       "gemini-pro"
      ],
+     "parent_session": null,
      "path": "{root}/agy-store/brain/conv-readable/.system_generated/logs/transcript_full.jsonl",
      "project": "repos-demo",
      "providers": [
@@ -42,6 +43,7 @@
      "models": [
       "gemini-pro"
      ],
+     "parent_session": null,
      "path": "{root}/agy-store/brain/conv-readable/.system_generated/logs/transcript_full.jsonl",
      "project": "repos-demo",
      "providers": [
@@ -59,7 +61,7 @@
    ]
   },
   "rc": 0,
-  "sha256": "15b2a0229b2d734c",
+  "sha256": "b812d28fab343f55",
   "stderr": "",
   "stdout": {
    "coverage": {
@@ -73,12 +75,18 @@
       "status": "available",
       "stores": 1
      }
-    ]
+    ],
+    "claude": [],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
+   "cursor_written": null,
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }

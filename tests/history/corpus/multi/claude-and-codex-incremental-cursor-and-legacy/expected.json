@@ -11,6 +11,7 @@
      "models": [
       "claude-fast"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -33,8 +34,11 @@
      "hook_errors": 0,
      "id": "codex:ok1",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex/rollout-ok.jsonl",
      "project": "repos-public",
+     "providers": [],
      "raw_lines": 3,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -58,6 +62,7 @@
      "models": [
       "claude-fast"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -74,11 +79,14 @@
      "is_subagent": false,
      "l_end": 3,
      "l_start": 2,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex/rollout-ok.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "repos-public",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:ok1",
      "stop_anomalies": 0,
@@ -107,10 +115,11 @@
    }
   },
   "rc": 0,
-  "sha256": "3ef8b3cc38a1e047",
+  "sha256": "2eef02bf0f42dc20",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -128,14 +137,18 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
+   "cursor_last_run_at": null,
    "cursor_version": 3,
    "cursor_written": "<now>",
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }
@@ -152,6 +165,7 @@
      "models": [
       "claude-fast"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -174,8 +188,11 @@
      "hook_errors": 0,
      "id": "codex:ok1",
      "is_subagent": false,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex/rollout-ok.jsonl",
      "project": "repos-public",
+     "providers": [],
      "raw_lines": 4,
      "runtime": "codex",
      "stop_anomalies": 0,
@@ -199,6 +216,7 @@
      "models": [
       "claude-fast"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -215,11 +233,14 @@
      "is_subagent": false,
      "l_end": 4,
      "l_start": 4,
+     "models": [],
+     "parent_session": null,
      "path": "{root}/codex/rollout-ok.jsonl",
      "pivot_kinds": [
       "settlement"
      ],
      "project": "repos-public",
+     "providers": [],
      "runtime": "codex",
      "session_id": "codex:ok1",
      "stop_anomalies": 0,
@@ -248,10 +269,11 @@
    }
   },
   "rc": 0,
-  "sha256": "190123bc9c72c37b",
+  "sha256": "3bfa423cb4f8aa6a",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -269,7 +291,9 @@
       "sqlite_backed": 0,
       "status": "available"
      }
-    ]
+    ],
+    "omp": [],
+    "pi": []
    },
    "cursor_last_run_at": "<now>",
    "cursor_version": 3,
@@ -278,6 +302,7 @@
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 2,
+   "since": null,
    "skeleton_count": 2,
    "span_count": 2
   }
@@ -295,6 +320,7 @@
      "models": [
       "claude-fast"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -323,6 +349,7 @@
      "models": [
       "claude-fast"
      ],
+     "parent_session": null,
      "path": "{root}/claude/proj/c1.jsonl",
      "project": "proj",
      "providers": [
@@ -336,10 +363,11 @@
    ]
   },
   "rc": 0,
-  "sha256": "dd3ab0ca4bd5dcb8",
+  "sha256": "033371132dbb9d72",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -347,13 +375,17 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_written": "<now>",
    "deduped_span_count": 0,
    "filtered_session_count": 0,
    "memory_count": 0,
    "pivot_span_count": 1,
+   "since": null,
    "skeleton_count": 1,
    "span_count": 1
   }
@@ -366,10 +398,11 @@
    "{root}/out_txt2/spans.jsonl": []
   },
   "rc": 0,
-  "sha256": "bcec48416289345d",
+  "sha256": "00479620a2e7fccb",
   "stderr": "",
   "stdout": {
    "coverage": {
+    "agy": [],
     "claude": [
      {
       "included_dirs": 1,
@@ -377,7 +410,10 @@
       "skipped_dirs": 0,
       "status": "available"
      }
-    ]
+    ],
+    "codex": [],
+    "omp": [],
+    "pi": []
    },
    "cursor_written": "<now>",
    "deduped_span_count": 0,
