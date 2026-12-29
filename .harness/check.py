@@ -880,7 +880,8 @@ def main(
 
     fast = None if full else Fast.start(ctx.root)
     ok, setup_error, partial, executed = execute_checks(selected, ctx, fast=fast)
-    stored = fast.commit() if fast is not None and ok else None
+    # Each stored pass stands on its own inputs, so one failing check does not hold back the rest.
+    stored = fast.commit() if fast is not None else None
     if args.json:
         print(_render_json(ok, partial, executed))
     else:

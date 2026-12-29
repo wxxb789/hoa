@@ -148,6 +148,10 @@ def test_untracked_and_staged_changes_count_and_failures_are_never_stored(repo: 
     (repo / "pkg" / "mod.py").write_bytes(b"def value() -> int:\n    return 2\n")
     failed = gate(repo, runs)
     assert failed["tests"]["status"] == "FAIL"
+    assert "1 of 2 test files affected" not in str(failed["tests"]["detail"])
+    runs.clear()
+    gate(repo, runs)
+    assert runs == ["impure"], "passes recorded during a failing run are reused"
     again = gate(repo, runs)
     assert again["tests"]["status"] == "FAIL", "a failing test file is never reused as passing"
 
