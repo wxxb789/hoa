@@ -89,13 +89,16 @@ def logs(box: cr.Sandbox) -> list[Path]:
 
 @pytest.mark.parametrize("case", CURSORLESS, ids=case_id)
 def test_a_second_extract_rewrites_the_same_files(case: Path, tmp_path: Path) -> None:
-    """Re-running over the same tree, under a root with a space in it, writes what the first
-    run wrote. (Relocation is the golden replay's job: each run gets a fresh root.)"""
+    """Re-running over the same tree, under a root with a space in it, ends with the same exit
+    code and writes every output the first run wrote, byte for byte. Only SQLite sidecars the
+    first run created may be absent."""
+    step = cr.load(case)["steps"][0]
     box, first = first_step(case, tmp_path / "deeper path")
-    again = observe(box, cr.load(case)["steps"][0])
-    assert again["files"] == {
-        k: v for k, v in first["files"].items() if k in again["files"]
-    }
+    again = observe(box, step)
+    assert again["rc"] == first["rc"] == step["rc"], again["stderr"]
+    outputs = {k: v for k, v in first["files"].items() if v != "<created>"}
+    assert outputs, "an extract step writes its outputs"
+    assert {k: again["files"].get(k) for k in outputs} == outputs
 
 
 @pytest.mark.parametrize("case", CURSORLESS, ids=case_id)

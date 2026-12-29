@@ -276,6 +276,14 @@ def _field(key: str, value: object, clock: Clock) -> object:
     return _normalize(value, clock)
 
 
+# argparse's usage block lists every command; a golden keeps only the ``error:`` line.
+_USAGE = re.compile(r"^usage: .*?(?=^\S+: error: )", re.MULTILINE | re.DOTALL)
+
+
+def _without_usage(err: str) -> str:
+    return _USAGE.sub("", err)
+
+
 def _decode(box: Sandbox, text: str, clock: Clock, *, rows: bool = False) -> object:
     """JSON as data, JSON Lines (``rows``) as a list of records, anything else as text."""
     text = box.collapse(text)
@@ -340,7 +348,7 @@ def observe(
     return {
         "rc": rc,
         "stdout": _decode(box, out, clock),
-        "stderr": box.collapse(err),
+        "stderr": _without_usage(box.collapse(err)),
         "files": files,
     }
 

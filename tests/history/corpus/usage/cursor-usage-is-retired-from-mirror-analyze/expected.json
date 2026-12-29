@@ -3,7 +3,7 @@
   "files": {},
   "rc": 2,
   "sha256": "a683096011db3975",
-  "stderr": "usage: hoa [-h] [--version]\n           {decide,deps,harness,history,mirror,mine,hillclimb,personal,reflex,spec} ...\nhoa: error: unrecognized arguments: --cursor-root {root}/cohort/cursor\n",
+  "stderr": "hoa: error: unrecognized arguments: --cursor-root {root}/cohort/cursor\n",
   "stdout": []
  },
  {
