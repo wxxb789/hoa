@@ -7,6 +7,8 @@ what comes out with the untouched replay. A new corpus case is covered by every 
 
 from __future__ import annotations
 
+import os
+
 
 from pathlib import Path
 
@@ -40,8 +42,6 @@ def first_step(
     box.lay_out(case / "input")
     run = step or cr.load(case)["steps"][0]
     for placeholder, ns in run.get("mtime_ns", {}).items():
-        import os
-
         os.utime(box.path(placeholder), ns=(ns, ns))
     return box, observe(box, run)
 
@@ -103,7 +103,7 @@ def test_a_cursor_resume_at_every_record_equals_one_full_scan(
     case: Path, tmp_path: Path
 ) -> None:
     """Grow every log under a JSON cursor and resume after each growth: the sessions the runs
-    report together equal one full scan. Logs grow one record at a time; a log longer than
+    report together are exactly the sessions of one full scan, with no cursorless run to fill gaps. Logs grow one record at a time; a log longer than
     ``MAX_RESUMES`` records grows in that many even chunks so every split shape is still hit."""
     step = cr.load(case)["steps"][0]
     _, full = first_step(case, tmp_path / "full")
@@ -125,24 +125,16 @@ def test_a_cursor_resume_at_every_record_equals_one_full_scan(
     for n in cuts:
         for path, lines in tails.items():
             path.write_bytes(b"".join(lines[:n]))
+        for placeholder, ns in step.get("mtime_ns", {}).items():
+            os.utime(
+                box.path(placeholder), ns=(ns, ns)
+            )  # growth keeps the case's clock
         argv[out_at] = f"{{root}}/grow-{n}"
         run = observe(box, {**step, "argv": list(argv)})
         assert run["rc"] == step["rc"], run["stderr"]
         for sid, facts in sessions(run).items():
             seen.setdefault(sid, facts)
-    final = observe(
-        box,
-        {
-            **step,
-            "argv": [
-                *step["argv"][:out_at],
-                "{root}/final",
-                *step["argv"][out_at + 1 :],
-            ],
-        },
-    )
-    assert set(seen) <= set(sessions(full)) | set(sessions(final))
-    assert set(sessions(full)) <= set(seen) | set(sessions(final))
+    assert set(seen) == set(sessions(full))
 
 
 def _damage(kind: str, data: bytes) -> bytes:
