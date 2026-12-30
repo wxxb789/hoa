@@ -174,12 +174,22 @@ def _referenced_sibling_names(skill_dir: Path) -> set[str]:
     return names
 
 
-def _declared_sibling_names(skill_dir: Path) -> set[str]:
+def _declared_sibling_names(
+    skill_dir: Path, catalog: dict[str, CatalogSkill]
+) -> set[str]:
+    """Declared sibling skills, each required to exist in the source catalog."""
     try:
         dependencies = read_dependencies(skill_dir)
     except ValueError as error:
         raise PersonalError(str(error)) from error
-    return {dependency.skill for dependency in dependencies or ()}
+    names = {dependency.skill for dependency in dependencies or ()}
+    missing = sorted(names - catalog.keys())
+    if missing:
+        raise PersonalError(
+            f"{skill_dir / 'skill-dependencies.toml'}: declared dependencies "
+            f"missing from the source catalog: {', '.join(missing)}"
+        )
+    return names
 
 
 def _closure_names(
@@ -201,7 +211,7 @@ def _closure_names(
         ordered.append(name)
         skill_dir = catalog[name].path
         linked = _referenced_sibling_names(skill_dir)
-        siblings = linked | _declared_sibling_names(skill_dir)
+        siblings = linked | _declared_sibling_names(skill_dir, catalog)
         for referenced in sorted(siblings):
             if referenced in catalog and referenced not in seen:
                 pending.append(referenced)
