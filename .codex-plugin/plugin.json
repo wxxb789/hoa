@@ -35,10 +35,10 @@
     "./skills/engineering/upstream-tree-carry",
     "./skills/engineering/verification-probes",
     "./skills/engineering/web-perf-audit",
-    "./skills/gdd/core-design",
     "./skills/gdd/define-goal",
     "./skills/gdd/gdd",
     "./skills/gdd/gdd-consolidate",
+    "./skills/gdd/north-star",
     "./skills/productivity/agent-contract",
     "./skills/productivity/exact-deliverable",
     "./skills/productivity/harness-parity",
@@ -67,7 +67,7 @@
   "interface": {
     "displayName": "HOA",
     "shortDescription": "Portable engineering, research, and goal-driven delivery (GDD) skills.",
-    "longDescription": "HOA ships a default-lean six-skill personal base (core-design, define-goal, gdd, hoa-skill-create, spec-convergence, verification-probes) with composed user entry skills and hidden on-demand capabilities for zero unconditional prompt injection.",
+    "longDescription": "HOA ships a default-lean six-skill personal base (north-star, define-goal, gdd, hoa-skill-create, spec-convergence, verification-probes) with composed user entry skills and hidden on-demand capabilities for zero unconditional prompt injection.",
     "developerName": "wxxb789",
     "category": "Coding",
     "capabilities": [
@@ -77,7 +77,7 @@
     ],
     "websiteURL": "https://github.com/wxxb789/hoa",
     "defaultPrompt": [
-      "Use core-design to challenge this product problem and iterate on a concrete prototype.",
+      "Use north-star to turn this idea into a short design doc and the first goals.",
       "Use spec-convergence to turn this brief into a testable spec.",
       "Use define-goal to draft a numbered GDD goal contract."
     ]

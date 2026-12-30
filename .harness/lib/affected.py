@@ -274,7 +274,7 @@ SCANS: dict[str, tuple[str, ...]] = {
         "pyproject.toml",
         "src/hoa_cli/**",
         "skills/engineering/verification-probes/**",
-        "skills/gdd/core-design/**",
+        "skills/gdd/north-star/**",
         "skills/gdd/define-goal/**",
         "skills/gdd/gdd/**",
         "skills/productivity/spec-convergence/**",
@@ -296,7 +296,7 @@ SCANS: dict[str, tuple[str, ...]] = {
     "tests/hoa_cli/test_personal.py": ("skills/**",),
     "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
     "tests/hoa_cli/test_personal_third_party.py": (
-        "skills/gdd/core-design/**",
+        "skills/gdd/north-star/**",
         "skills/gdd/define-goal/**",
         "skills/gdd/gdd-consolidate/**",
     ),

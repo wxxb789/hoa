@@ -54,7 +54,7 @@ Each scenario ran both baseline (`f5c2ada` skill or no-skill control) and candid
 
 ## 5. Isolated Install Smoke Test
 
-Reproducible command: `python -m pytest tests/test_core_design_gdd_trials.py` (executes in a clean temporary directory outside the repository under a scrubbed environment stripping `GDD_*`, `GIT_*`, `XDG_*`, and `HOA_*`):
+Reproducible command: `python -m pytest tests/test_north_star_gdd_install.py` (named `test_core_design_gdd_trials.py` when this was recorded) (executes in a clean temporary directory outside the repository under a scrubbed environment stripping `GDD_*`, `GIT_*`, `XDG_*`, and `HOA_*`):
 1. Runs `hoa personal init --name smoke-workflow --dest <tmp>/installed-skills --source <repo>/skills --capability core-design --capability define-goal --capability gdd` (exits `0`).
 2. Verifies flat sibling layout (`['core-design', 'define-goal', 'gdd', 'smoke-workflow']`) with bundled reference files (`prototyping-and-spikes.md`, `cycle-calibration.md`, `modes-and-signals.md`).
 3. Runs `hoa personal check --dest <tmp>/installed-skills --json` (exits `0`, `findings: []`, 4 visible skills, all 3 sibling references `status: "ok"`).

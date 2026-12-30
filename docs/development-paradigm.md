@@ -60,8 +60,8 @@ Key invariants:
 - **Workspace hygiene guard**: `gdd.py commit` rejects forbidden repo-internal scratch/temp/worktree
   directories introduced into the working tree and prints the resolved legal path.
 - **Evidence-Driven Modes (`Explore`, `Design`, `Deliver`, `Learn`)**: replace fixed calendar
-  cadences with transitions driven by uncertainty and signals — `core-design` for active problem
-  challenging and low-cost prototypes/spikes (`Explore`/`Design`), `define-goal` for
+  cadences with transitions driven by uncertainty and signals — `north-star` for a project's
+  starting point, problem challenging and low-cost prototypes/spikes (`Explore`/`Design`), `define-goal` for
   verification-first rolling-wave decomposition (`Design`), `gdd` for strict exact-head delivery
   (`Deliver`), and evidence-triggered `gdd-consolidate` / `reverse-align` / `Reflect` (`Learn`)
   only when shared churn, recurring defect families, LOC growth, or disproved assumptions warrant.

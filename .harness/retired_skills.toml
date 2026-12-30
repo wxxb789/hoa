@@ -24,6 +24,10 @@ reason = "older name of the same skill (2026-11-13)"
 replacement = "codebase-design"
 reason = "retired a description-only stub in favor of a dedicated interface design workflow (2026-11-18)"
 
+[retired.core-design]
+replacement = "north-star"
+reason = "merged into north-star, which turns a vague idea into a design doc and first goals for any project (2026-12-30)"
+
 [retired.arch-improvement-plan]
 replacement = "define-goal"
 reason = "retired a description-only stub in favor of structured implementation planning (2026-11-18)"

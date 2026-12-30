@@ -25,7 +25,7 @@ sources:
       blast-radius: "Map downstream impact before modifying shared interfaces."
       correct: "Encode repeat mistakes into architecture, types, lints, or tests and delete prose."
       create-formal-verification-skill: "Generate formal verification skills for high-stakes invariants."
-      create-verification-skill: "Turn repository checks into a reusable single-entry verification skill."
+      create-verification-skill: "Generate a project-local skill that drives the app the way a user does, to prove UI, CLI or service behavior."
       figure-it-out: "Autonomous root-cause investigation without blocking on the human."
       how: "Document how a subsystem actually works grounded in live code."
       in-your-own-words: "Verify deep comprehension by reconstructing intent without parroting."

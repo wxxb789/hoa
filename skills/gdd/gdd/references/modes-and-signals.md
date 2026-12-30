@@ -11,12 +11,12 @@ calendar schedule (such as "every 1–2 days") or a forced sequential ceremony:
 
 | Mode | Enter When | Primary Output | Typical Owners |
 |---|---|---|---|
-| **Explore** | Problem framing, user pain, feasibility, or technical risk is unknown | Evidence, reframing, disposable prototype/spike, or "do not build" ruling | `core-design` (prototypes/spikes), `verification-probes` |
-| **Design** | Problem is real; invariants, interfaces, alternatives, or next verifiable cut need convergence | Living Core Design (`docs/core-design.md`), narrow spec (`spec-convergence`), or verification-first rolling-wave Goals (`define-goal`) | `core-design`, `spec-convergence`, `codebase-design`, `define-goal` |
+| **Explore** | Problem framing, user pain, feasibility, or technical risk is unknown | Evidence, reframing, disposable prototype/spike, or "do not build" ruling | `north-star` (prototypes/spikes), `verification-probes` |
+| **Design** | Problem is real; invariants, interfaces, alternatives, or next verifiable cut need convergence | Living Core Design (`docs/core-design.md`), narrow spec (`spec-convergence`), or verification-first rolling-wave Goals (`define-goal`) | `north-star`, `spec-convergence`, `codebase-design`, `define-goal` |
 | **Deliver** | A `ready` `<= 1 day` Goal has positive + must-fail proofs and zero blocking unknowns | Merged, gate-verified, exact-head reviewed increment | `gdd` strict stage pipeline (`contract -> implement -> verify -> [simplify -> apply] -> review -> fix -> gates -> PR -> babysit -> merge -> reset`) |
 | **Learn** | An increment lands, a signal fires, a premise breaks, or recurring friction/churn accumulates | Updated living Core Design reality, resliced Goals, targeted consolidation/deletion, or distilled lessons | `gdd-consolidate` (evidence-triggered consolidation), `reverse-align`, `Reflect` (`hoa mirror` / `hoa-retro`) |
 
-Simple, obvious fixes stay direct — never route a one-line bugfix through `core-design`,
+Simple, obvious fixes stay direct — never route a one-line bugfix through `north-star`,
 `define-goal`, or `gdd`.
 
 ## 2. Natural Checkpoints, Signals & Three Interrupt Levels
@@ -53,7 +53,7 @@ Every review finding or failure belongs to one of four classes:
 as `repeated_failure`, `fixes_not_converging`, `diff_growth`, or `frozen_oracle_drift`), **do not
 reset the counter by switching agents, worktrees, or sessions.** Analyze the defect family, root
 cause, and evidence matrix, then make one explicit decision within authority:
-- **Redesign** (re-enter `Design` / `core-design` if a premise broke),
+- **Redesign** (re-enter `Design` / `north-star` if a premise broke),
 - **Reslice** (narrow into smaller verifiable Goals while preserving acceptance/evidence),
 - **Clarify** (settle a `missing_contract` gap with the owner),
 - **Justified retry** (explicitly change mechanism/model/oracle epoch via audited `oracle-reopen` or
@@ -64,7 +64,7 @@ cause, and evidence matrix, then make one explicit decision within authority:
 
 | Skill / Capability | Owns | Distinct Standalone Use Preserved |
 |---|---|---|
-| `core-design` | Active product & engineering design partner: challenging framing, disposable prototypes/spikes, living Core Design | Green/brownfield product & architectural design |
+| `north-star` | Project starting point: a design doc and first goals that meet an outcome checklist; evolves a living Core Design; disposable prototypes/spikes | Vague ideas for any project; green/brownfield product & architectural design |
 | `grilling` | Relentless Q&A design-tree stress-testing on an already-framed decision | Fast adversarial interrogation without prototypes or living-doc maintenance |
 | `spec-convergence` | Locking local scope boundaries, `AC-*`, and one testing seam via capped fact-backed rounds | Pre-implementation boundary spec when product shape is settled |
 | `codebase-design` | Deep-module vocabulary (`module`, `interface`, `depth`, `seam`, `adapter`) | Code-level module/interface design anywhere |

@@ -45,10 +45,10 @@
         "./engineering/upstream-tree-carry",
         "./engineering/verification-probes",
         "./engineering/web-perf-audit",
-        "./gdd/core-design",
         "./gdd/define-goal",
         "./gdd/gdd",
         "./gdd/gdd-consolidate",
+        "./gdd/north-star",
         "./productivity/agent-contract",
         "./productivity/exact-deliverable",
         "./productivity/harness-parity",
@@ -79,7 +79,7 @@
       "name": "hoa-gdd",
       "source": "./skills/gdd",
       "version": "0.1.0",
-      "description": "Goal-driven delivery: active product/engineering design (core-design), verification-first goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and architectural consolidation (gdd-consolidate).",
+      "description": "Goal-driven delivery: project starting points, a design doc and first goals for any project (north-star), verification-first goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and architectural consolidation (gdd-consolidate).",
       "author": {
         "name": "wxxb789",
         "url": "https://github.com/wxxb789"
@@ -94,10 +94,10 @@
         "agent-skills"
       ],
       "skills": [
-        "./core-design",
         "./define-goal",
         "./gdd",
-        "./gdd-consolidate"
+        "./gdd-consolidate",
+        "./north-star"
       ]
     },
     {

@@ -17,10 +17,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "hoa.proposal.v1.json"
 BASE_SKILLS = (
-    "core-design",
     "define-goal",
     "gdd",
     "hoa-skill-create",
+    "north-star",
     "spec-convergence",
     "verification-probes",
 )

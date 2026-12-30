@@ -1,4 +1,4 @@
-"""Hermetic isolated install smoke test for core-design, define-goal, and gdd."""
+"""Hermetic isolated install smoke test for north-star, define-goal, and gdd."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import sys
 import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,7 +45,9 @@ def _clean_env(tmp_dir: Path) -> dict[str, str]:
     return env
 
 
-def test_isolated_install_smoke_flat_layout_and_cycle_guards(monkeypatch) -> None:
+def test_isolated_install_smoke_flat_layout_and_cycle_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from hoa_cli.cli import main as hoa_main
 
     with tempfile.TemporaryDirectory(prefix="hoa-isolated-smoke-") as td:
@@ -69,7 +73,7 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards(monkeypatch) -> Non
                     "--source",
                     str(ROOT / "skills"),
                     "--capability",
-                    "core-design",
+                    "north-star",
                     "--capability",
                     "define-goal",
                     "--capability",
@@ -78,13 +82,13 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards(monkeypatch) -> Non
             )
         assert rc_init == 0
         assert sorted(p.name for p in skills_root.iterdir() if p.is_dir()) == [
-            "core-design",
             "define-goal",
             "gdd",
+            "north-star",
             "smoke-workflow",
         ]
         assert (
-            skills_root / "core-design" / "references" / "prototyping-and-spikes.md"
+            skills_root / "north-star" / "references" / "prototyping-and-spikes.md"
         ).is_file()
         assert (
             skills_root / "define-goal" / "references" / "cycle-calibration.md"
@@ -103,13 +107,13 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards(monkeypatch) -> Non
             item["name"] for item in check_payload["skills"] if not item["hidden"]
         )
         assert visible_skills == [
-            "core-design",
             "define-goal",
             "gdd",
+            "north-star",
             "smoke-workflow",
         ]
         refs = check_payload["references"]
-        assert {ref["target"] for ref in refs} == {"core-design", "define-goal", "gdd"}
+        assert {ref["target"] for ref in refs} == {"north-star", "define-goal", "gdd"}
         assert all(ref["status"] == "ok" for ref in refs)
 
         sample_repo = td_path / "sample-repo"
