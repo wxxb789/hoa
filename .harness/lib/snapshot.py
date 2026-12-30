@@ -60,14 +60,16 @@ class Snapshot:
         if not index.is_absolute():
             index = root / index
         with tempfile.TemporaryDirectory(prefix="hoa-snapshot-") as tmp:
-            scratch = Path(tmp) / "index"
+            copy, scratch = Path(tmp) / "staged", Path(tmp) / "tree"
             if index.is_file():
-                # Starting from the real index reuses its stat cache, so unchanged files are not hashed.
-                shutil.copyfile(index, scratch)
-            env = {**os.environ, "GIT_INDEX_FILE": str(scratch)}
-            # The copy is untouched so far: its tree is exactly what is staged.
+                shutil.copyfile(index, copy)
+            # The tree of an untouched copy of the real index is exactly what is staged.
+            env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
             staged = git(root, "write-tree", env=env).decode().strip()
-            git(root, "add", "--all", "--", ".", env=env)
+            # An empty index has no stat cache, so every file is hashed from its bytes: an edit that
+            # keeps a file's size and modification time still changes its id.
+            env = {**os.environ, "GIT_INDEX_FILE": str(scratch)}
+            git(root, "-c", "core.autocrlf=false", "add", "--all", "--", ".", env=env)
             tree = git(root, "write-tree", env=env).decode().strip()
         try:
             head = (

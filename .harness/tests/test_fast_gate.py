@@ -23,6 +23,8 @@ if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
 import check  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+
+import affected  # noqa: E402  # the module object the gate reads, on the path check.py sets
 from lib.result import CheckContext, CheckResult, CheckSpec  # noqa: E402
 
 FILES = {
@@ -50,7 +52,16 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     git(root, "init", "-q", "--template=")
     git(root, "config", "core.autocrlf", "false")
     git(root, "add", "-A")
-    git(root, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
+    git(
+        root,
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-qm",
+        "init",
+    )
     for name in ("CI", "GITHUB_EVENT_NAME", "PR_BASE_SHA", "PR_HEAD_SHA"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOA_CHECK_CACHE_DIR", str(tmp_path / "cache"))
@@ -72,9 +83,17 @@ def registry(runs: list[str]) -> tuple[CheckSpec, ...]:
 
     return (
         CheckSpec("pure", "Pure", "core", counted, pure=True),
-        CheckSpec("entry", "Entry", "core", docs_only, pure=True, entry=("pkg/other.py",)),
+        CheckSpec(
+            "entry", "Entry", "core", docs_only, pure=True, entry=("pkg/other.py",)
+        ),
         CheckSpec("impure", "Impure", "core", impure),
-        CheckSpec("tests", "Tests", "core", check._pytest(("tests",), parallel=False), tests=("tests",)),
+        CheckSpec(
+            "tests",
+            "Tests",
+            "core",
+            check._pytest(("tests",), parallel=False),
+            tests=("tests",),
+        ),
         CheckSpec("ci-only", "CI only", "core", impure, scope="ci", ci_reason="slow"),
     )
 
@@ -120,6 +139,8 @@ def test_warm_run_reuses_every_pass_and_runs_only_impure_checks(repo: Path) -> N
         ("docs/notes.md", {"pure", "impure"}, None),
         # A test file: only that test.
         ("tests/test_other.py", {"pure", "impure", "tests"}, "1 of 2"),
+        # pytest's configuration: every test below it.
+        ("pytest.ini", {"pure", "impure", "tests"}, "2 of 2"),
     ],
 )
 def test_an_edit_reruns_exactly_the_entries_whose_inputs_include_it(
@@ -139,7 +160,9 @@ def test_an_edit_reruns_exactly_the_entries_whose_inputs_include_it(
     assert ran(gate(repo, runs)) == {"impure"}
 
 
-def test_untracked_and_staged_changes_count_and_failures_are_never_stored(repo: Path) -> None:
+def test_untracked_and_staged_changes_count_and_failures_are_never_stored(
+    repo: Path,
+) -> None:
     runs: list[str] = []
     target = repo / "pkg" / "mod.py"
     # A `.pyc` is accepted while its source keeps the same size and whole-second mtime, so the edit
@@ -149,9 +172,13 @@ def test_untracked_and_staged_changes_count_and_failures_are_never_stored(repo: 
     gate(repo, runs)
     (repo / "pkg" / "new.py").write_bytes(b"X = 1\n")  # untracked, not ignored
     assert "pure" in ran(gate(repo, runs))
-    git(repo, "add", "pkg/new.py")  # staging alone changes the index the EOL check reads
+    git(
+        repo, "add", "pkg/new.py"
+    )  # staging alone changes the index the EOL check reads
     assert "pure" in ran(gate(repo, runs))
-    target.write_bytes(b"def value() -> int:\n    return 2\n")  # same size as the first body
+    target.write_bytes(
+        b"def value() -> int:\n    return 2\n"
+    )  # same size as the first body
     os.utime(target, (stamp, stamp))
     failed = gate(repo, runs)
     assert failed["tests"]["status"] == "FAIL"
@@ -160,14 +187,68 @@ def test_untracked_and_staged_changes_count_and_failures_are_never_stored(repo: 
     gate(repo, runs)
     assert runs == ["impure"], "passes recorded during a failing run are reused"
     again = gate(repo, runs)
-    assert again["tests"]["status"] == "FAIL", "a failing test file is never reused as passing"
+    assert again["tests"]["status"] == "FAIL", (
+        "a failing test file is never reused as passing"
+    )
+
+
+def test_a_same_size_rewrite_within_the_same_second_runs_the_new_bytes(
+    repo: Path,
+) -> None:
+    gate(repo, [])  # the pytest child compiles pkg/mod.py
+    path = repo / "pkg" / "mod.py"
+    before = path.stat()
+    path.write_bytes(path.read_bytes().replace(b"return 1", b"return 2"))
+    # Same size and modification time: a bytecode cache would still match the old source.
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert gate(repo, [])["tests"]["status"] == "FAIL"
+
+
+def test_environment_that_steers_pytest_is_part_of_the_key(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = b"\n\ndef test_broken() -> None:\n    assert False\n"
+    path = repo / "tests" / "test_other.py"
+    path.write_bytes(path.read_bytes() + broken)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k 'not broken'")
+    assert gate(repo, [])["tests"]["status"] == "PASS"
+    monkeypatch.delenv("PYTEST_ADDOPTS")
+    assert gate(repo, [])["tests"]["status"] == "FAIL"
+
+
+@pytest.mark.parametrize(
+    ("table", "owner", "pattern", "change", "reruns"),
+    [
+        # A file in a test's closure reads a tree: editing a file in it re-runs the test.
+        ("SCANS", "pkg/other.py", "docs/**", "docs/notes.md", True),
+        # A test lists a tree: adding a file re-runs it, editing one does not.
+        ("LISTS", "tests/test_other.py", "docs/*", "docs/new.md", True),
+        ("LISTS", "tests/test_other.py", "docs/*", "docs/notes.md", False),
+    ],
+)
+def test_trees_a_test_reads_or_lists_are_inputs(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    table: str,
+    owner: str,
+    pattern: str,
+    change: str,
+    reruns: bool,
+) -> None:
+    monkeypatch.setitem(getattr(affected, table), owner, (pattern,))
+    gate(repo, [])
+    (repo / change).write_bytes(b"changed\n")
+    detail = str(gate(repo, [])["tests"]["detail"])
+    assert ("1 of 2 test files affected" in detail) is reruns
 
 
 def test_editing_a_checker_reruns_its_entries(repo: Path) -> None:
     runs: list[str] = []
     gate(repo, runs)
     (repo / ".harness").mkdir()
-    (repo / ".harness" / "check.py").write_bytes(b"# the runner is an input of entry-keyed checks\n")
+    (repo / ".harness" / "check.py").write_bytes(
+        b"# the runner is an input of entry-keyed checks\n"
+    )
     assert ran(gate(repo, runs)) >= {"pure", "entry"}
 
 

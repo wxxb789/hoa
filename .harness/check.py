@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sys
 import tempfile
 import time
@@ -65,7 +64,7 @@ from lib.result import (  # noqa: E402
     on_pull_request,
     outcome_to_result as _outcome_to_result,
 )
-from lib.fastgate import Fast, passed_files  # noqa: E402
+from lib.fastgate import Fast, fresh_bytecode, passed_files  # noqa: E402
 
 SCHEMA_VERSION = 1
 MAX_TOTAL_FAILURE_LINES = 120
@@ -200,22 +199,6 @@ def _run_py_script(
         return CheckResult("FAIL", f"missing script: {rel_path}", setup_error=True)
     outcome = _run_cmd([sys.executable, str(script), *args], cwd=root, timeout=timeout)
     return _outcome_to_result(outcome, ok_fallback=ok_fallback, tail=tail)
-
-
-def _drop_bytecode(root: Path) -> None:
-    """Remove the repository's compiled bytecode before a run whose verdict may be stored.
-
-    CPython accepts a `.pyc` whose header matches its source's size and whole-second mtime, so an
-    edit that keeps both (a literal `1` to `2`) runs the old bytecode. These caches are git-ignored
-    and rebuilt on demand; installed packages keep theirs, which the key already covers by version.
-    """
-    for base, subdirs, _files in os.walk(root):
-        for skip in (".git", ".venv", "node_modules"):
-            if skip in subdirs:
-                subdirs.remove(skip)
-        if "__pycache__" in subdirs:
-            subdirs.remove("__pycache__")
-            shutil.rmtree(Path(base) / "__pycache__", ignore_errors=True)
 
 
 def _py_script_check(
@@ -906,12 +889,11 @@ def main(
                 print(f"{c.id}\t{c.group}\t{req}\t{c.title}")
         return 0
 
-    fast = None if full else Fast.start(ctx.root)
-    if fast is not None:
-        _drop_bytecode(ctx.root)
-    ok, setup_error, partial, executed = execute_checks(selected, ctx, fast=fast)
-    # Each stored pass stands on its own inputs, so one failing check does not hold back the rest.
-    stored = fast.commit() if fast is not None else None
+    with fresh_bytecode():
+        fast = None if full else Fast.start(ctx.root)
+        ok, setup_error, partial, executed = execute_checks(selected, ctx, fast=fast)
+        # Each stored pass stands on its own inputs, so one failing check does not hold back the rest.
+        stored = fast.commit() if fast is not None else None
     if args.json:
         print(_render_json(ok, partial, executed))
     else:

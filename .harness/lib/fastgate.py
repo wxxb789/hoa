@@ -2,15 +2,15 @@
 
 `check.py` without `--full`, outside CI, starts a `Fast` session:
 
-1. `Snapshot.take` gives every file in the working tree a content id (one `git add` into a scratch
-   index, so unchanged files are not re-hashed).
+1. `Snapshot.take` gives every file in the working tree a content id (one `git add` into an empty
+   scratch index hashes every file's bytes; no size or modification time is trusted).
 2. `affected.build` parses only Python files whose blob is not in the parse memo, so a warm run
    re-parses just the files that changed.
 3. A pure check is keyed by the whole tree and the real index, or, when it declares `entry`
    scripts, by the content of everything those scripts can reach; a test file is keyed by the
-   content of every file it can reach (`affected.inputs`). Every key also carries the interpreter,
-   the installed distributions, the keyed environment, and the private denylist the privacy check
-   reads. A pass stored under the same key is reused; anything else runs.
+   content of every file it can reach and the names of every path it can list (`affected.inputs`).
+   Every key also carries the interpreter, the installed distributions, the keyed environment, and
+   the private denylist the privacy check reads. A pass stored under the same key is reused; anything else runs.
 4. Passes are stored only if a second snapshot after the run equals the first, so an edit made while
    the gate ran can never be recorded as passing.
 
@@ -19,13 +19,15 @@ CI and `--full` never start a session: they run every check and every test file.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.metadata
 import os
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ElementTree
-from collections.abc import Iterable, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +46,30 @@ from hoa_cli.harness.git_evidence import GitEvidenceError, batch_read_blobs  # n
 RUNNER = (".harness/check.py", ".harness/lib/")
 DENYLIST_ENV = "HOA_PRIVACY_DENYLIST_FILE"
 DEFAULT_DENYLIST = ".harness/local-privacy-denylist.txt"
+
+
+@contextlib.contextmanager
+def fresh_bytecode() -> Generator[None]:
+    """Compile every module the gate run imports from the bytes on disk, here and in child processes.
+
+    Python and pytest reuse a `.pyc` while its source keeps the size and the modification second it
+    was compiled from, so a same-size edit within that second runs the old code, and a pass would be
+    stored under the new bytes. The run reads and writes bytecode in an empty directory instead.
+    (Modules imported before the run, such as the checkers, are already loaded.)
+    """
+    saved = sys.pycache_prefix, os.environ.get(gate_cache.PYCACHE_ENV)
+    with tempfile.TemporaryDirectory(
+        prefix="hoa-pyc-", ignore_cleanup_errors=True
+    ) as prefix:
+        sys.pycache_prefix = os.environ[gate_cache.PYCACHE_ENV] = prefix
+        try:
+            yield
+        finally:
+            sys.pycache_prefix = saved[0]
+            if saved[1] is None:
+                os.environ.pop(gate_cache.PYCACHE_ENV, None)
+            else:
+                os.environ[gate_cache.PYCACHE_ENV] = saved[1]
 
 
 def _file_digest(path: Path) -> str:
@@ -116,8 +142,16 @@ class Fast:
         )
 
     def test_key(self, test: str) -> str:
-        inputs = affected.inputs(self.graph, test)
-        return digest([self.env, "test", test, blobs_key(self.snapshot.blobs, inputs)])
+        read, listed = affected.inputs(self.graph, test)
+        return digest(
+            [
+                self.env,
+                "test",
+                test,
+                blobs_key(self.snapshot.blobs, read),
+                digest(sorted(listed)),
+            ]
+        )
 
     def lookup(self, key: str, label: str) -> str | None:
         detail = self.cache.passed(key)

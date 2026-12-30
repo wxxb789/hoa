@@ -10,9 +10,9 @@ the script writes as one it reads, and following those chains makes every file d
 other. Every test also depends on the `conftest.py` and pytest configuration files above it.
 
 The graph errs toward too much: a name that matches several files depends on the nearest ones, and
-a file the graph cannot parse makes `closure` include every file. Tests that assert over whole
-directory trees (a scan of every skill, every tracked code file) cannot be seen this way; the
-caller keys them by the whole tree.
+a file the graph cannot parse makes `closure` include every file. Code that reads or lists whole
+directory trees (a scan of every skill, a glob for extension routes) cannot be seen this way:
+`SCANS` and `LISTS` name those reads.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import PurePosixPath
+from typing import NamedTuple
 
 TEST_FILE = re.compile(r"(^|/)test_[^/]*\.py$")
 NAMED_FILE = re.compile(
@@ -184,6 +185,8 @@ class Graph:
             self.mentions[path] = {
                 t for t in named - imported if t != path and not TEST_FILE.search(t)
             }
+        self.paths = sorted({*self.files, *directories})
+        self._matches: dict[tuple[str, bool], frozenset[str]] = {}
         configs = [f for f in self.files if PurePosixPath(f).name in PYTEST_FILES]
         for test in self.tests:
             parents = set(PurePosixPath(test).parents)
@@ -220,6 +223,19 @@ class Graph:
                     stack.append(nxt)
         return seen
 
+    def matching(self, globs: Iterable[str], *, directories: bool = False) -> set[str]:
+        """Files matching any of `globs`; with `directories`, the directories above files too."""
+        found: set[str] = set()
+        for pattern in set(globs):
+            key = (pattern, directories)
+            if key not in self._matches:
+                pool = self.paths if directories else self.files
+                self._matches[key] = frozenset(
+                    p for p in pool if PurePosixPath(p).full_match(pattern)
+                )
+            found |= self._matches[key]
+        return found
+
     def closure(self, start: str) -> set[str]:
         """What `start` imports, the files that set names, and theirs; every file if any source fails to parse."""
         if self.unparsable:
@@ -233,11 +249,12 @@ class Graph:
         )
 
 
-# Test files that assert over whole directory trees the graph cannot name: the real repository's
-# catalog, every tracked code file, every gdd script. Each maps to the globs it reads beyond its
-# closure. Measured, not guessed: a full-suite run that logged every file each test opened
-# (`sys.addaudithook` "open") found exactly these reads outside the graph. A new scanning test that
-# is missing here is still covered by CI, which always runs the whole suite.
+# Files whose code reads whole directory trees the graph cannot name: the real repository's catalog,
+# every tracked code file, every gdd script, extension routes found by glob. Each maps to the globs
+# whose file contents it reads; a test reads the globs of every file it can reach. Measured, not
+# guessed: full-suite runs with an audit hook on "open", "os.listdir" and "os.scandir" found exactly
+# these reads outside the graph. A new scanning file that is missing here is still covered by CI,
+# which always runs the whole suite.
 SCANS: dict[str, tuple[str, ...]] = {
     ".harness/tests/test_check_file_size.py": (
         ".harness/**",
@@ -251,6 +268,7 @@ SCANS: dict[str, tuple[str, ...]] = {
     # It lists `.github/workflows/` and asserts over every workflow in it.
     ".harness/tests/test_ci_parity.py": (".github/workflows/**",),
     ".harness/tests/test_generate_manifests.py": ("skills/**",),
+    "evals/test_necessity_eval.py": ("skills/*/report-claim-audit/**",),
     "evals/test_judge_trigger_evals.py": (
         "agents/**",
         "orchestration/**",
@@ -259,10 +277,10 @@ SCANS: dict[str, tuple[str, ...]] = {
         "skills/**",
         "workflows/**",
     ),
-    "skills/gdd/gdd/scripts/tests/test_no_window.py": (
-        "skills/gdd/gdd/**",
-        "skills/gdd/gdd-consolidate/**",
-    ),
+    "evals/tests/test_next_change_eval.py": ("evals/_*.py",),
+    # `discover_routes` loads every `gdd-route-*/scripts/route.py` beside the gdd package.
+    "skills/gdd/gdd/scripts/agent_run.py": ("skills/gdd/gdd-route-*/**",),
+    "skills/gdd/gdd/scripts/tests/test_no_window.py": ("skills/gdd/gdd*/**",),
     "tests/hoa_cli/test_personal.py": ("skills/**",),
     "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
     "tests/hoa_cli/test_personal_third_party.py": (
@@ -273,15 +291,33 @@ SCANS: dict[str, tuple[str, ...]] = {
 }
 
 
-def inputs(graph: Graph, test: str) -> set[str]:
-    """Every file `test` can read: its closure and the globs it scans."""
-    found = graph.closure(test)
-    globs = SCANS.get(test, ())
-    if globs:
-        found.update(
-            f for f in graph.files if any(PurePosixPath(f).full_match(g) for g in globs)
-        )
-    return found
+# Test files that list directories of the real repository: each maps to globs of the paths (files
+# and the directories above them) whose presence it observes. Such a test depends on which paths
+# match, not on their bytes: adding, removing or renaming a match re-runs it, editing one does not
+# (what it reads is in its closure or SCANS). Measured with the same audit hook as SCANS.
+LISTS: dict[str, tuple[str, ...]] = {
+    # `catalog_skill` finds a task's package among `skills/<category>/<name>`.
+    "evals/test_necessity_eval.py": ("skills/*/*",),
+    "evals/test_wsl_pi.py": ("skills/*/*",),
+    # omp's `_find_skill_in_root` looks for `<category>/<name>/SKILL.md`.
+    "skills/gdd/gdd/scripts/tests/test_gdd_config_and_omp_skills.py": (
+        "skills/*/*/SKILL.md",
+    ),
+}
+
+
+class Inputs(NamedTuple):
+    """What a test can observe: file contents it can read, and paths whose presence it can see."""
+
+    read: set[str]
+    listed: set[str]
+
+
+def inputs(graph: Graph, test: str) -> Inputs:
+    """The closure of `test` with the SCANS of every file in it, and the paths `test` LISTS."""
+    read = graph.closure(test)
+    read |= graph.matching(g for f in list(read) for g in SCANS.get(f, ()))
+    return Inputs(read, graph.matching(LISTS.get(test, ()), directories=True))
 
 
 def build(

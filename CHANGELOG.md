@@ -14,6 +14,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   checked against a full-suite run that logged every file each test opened (zero misses). Checks run
   concurrently. The runner uses `argparse` and one declarative registry; `--full` and CI run every
   check and every test with no cache, as before. Locally, `secrets` (gitleaks) is CI-only.
+  - A stored pass always comes from the bytes on disk. Neither git's index stat cache nor
+    Python's bytecode cache trusts a file by its size and whole-second modification time: the
+    scratch index starts empty, so every file is hashed, and each run compiles into its own
+    `PYTHONPYCACHEPREFIX`. Before this, a same-size edit within one second could run the old
+    code and store its pass under the new bytes.
+  - Keys also cover pytest's configuration files above each test, and every `PYTHON*`,
+    `PYTEST_*`, `XDG_*`, `HOA_*` and `GDD_*` variable (plus `PATH`, `HOME`, `USERPROFILE`), so
+    `PYTEST_ADDOPTS` selecting a subset never counts as the full run. Code that reads or lists
+    whole directory trees is registered in `affected.SCANS` and `affected.LISTS`.
 - **gdd CLI tests run `gdd.py` and `delivery-state.py` in-process:** `GddCase.run_tool`, the
   nonconvergence `gdd()` helper and the commit tests' CLI calls go through `run_python_cli`, which runs
   the script's real `__main__` path with the same argv, environment, working directory, exit code and

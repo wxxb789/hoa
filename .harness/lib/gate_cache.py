@@ -3,9 +3,10 @@
 A result is reused only when every input it can read is byte-identical to a run that passed. Keys
 are content ids from `snapshot.Snapshot`: a check is keyed by the whole working tree and the real
 index (or by the blobs under its declared `inputs`), a test file by the blobs of every file it can
-reach (`affected.Graph.closure`). The checkers' own sources are files in the tree, so editing a
-checker changes every key that covers it. The interpreter and the environment variables the checks
-read are part of every key. Nothing expires by time.
+reach and the names of every path it can list (`affected.inputs`). The checkers' own sources are
+files in the tree, so editing a checker changes every key that covers it. The interpreter and the
+environment that steers Python, pytest and this repository's code are part of every key. Nothing
+expires by time.
 
 Only passes are stored: a failure always re-runs, so a fixed file is seen at once and a cache hit can
 never hide a finding. CI and `check.py --full` never read or write the cache.
@@ -27,10 +28,11 @@ from pathlib import Path
 from affected import Refs
 
 CACHE_ENV = "HOA_CHECK_CACHE_DIR"
-# Environment the checks and tests read. A change to any of them is a new key: these names, plus
-# every variable in the namespaces that steer the interpreter (`PYTHON*`), pytest (`PYTEST_*`) and
-# this repository's own code (`HOA_*`, `GDD_*`), so `PYTEST_ADDOPTS` selecting a subset of cases is
-# a different key from the plain run. The cache directory only decides where results live.
+PYCACHE_ENV = "PYTHONPYCACHEPREFIX"
+# Environment the checks and tests read; a change to any of it is a new key. These names, and every
+# variable in the namespaces that steer the interpreter (`PYTHONPATH`, `PYTHONWARNINGS`), pytest
+# (`PYTEST_ADDOPTS`, `PYTEST_PLUGINS`), config lookup (`XDG_CONFIG_HOME`) and this repository's code
+# (`HOA_*`, `GDD_*`). Where results and bytecode are stored changes no outcome and is not keyed.
 KEYED_ENV = (
     "CI",
     "GITHUB_EVENT_NAME",
@@ -39,8 +41,12 @@ KEYED_ENV = (
     "PUSH_BEFORE",
     "PUSH_AFTER",
     "CARGO_TARGET_DIR",
+    "PATH",
+    "HOME",
+    "USERPROFILE",
 )
-KEYED_PREFIXES = ("HOA_", "GDD_", "PYTHON", "PYTEST_")
+KEYED_PREFIXES = ("PYTHON", "PYTEST_", "XDG_", "HOA_", "GDD_")
+UNKEYED_ENV = (CACHE_ENV, PYCACHE_ENV)
 REFS_FILE = "refs-v1.json"
 
 
@@ -68,7 +74,8 @@ def environment_key(env: Mapping[str, str] | None = None) -> str:
     keyed = sorted(
         f"{name}={value}"
         for name, value in environ.items()
-        if name != CACHE_ENV and (name in KEYED_ENV or name.startswith(KEYED_PREFIXES))
+        if name not in UNKEYED_ENV
+        and (name in KEYED_ENV or name.startswith(KEYED_PREFIXES))
     )
     return digest([sys.executable, sys.version, *keyed])
 
