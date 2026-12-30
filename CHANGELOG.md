@@ -7,7 +7,7 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 ## 2026-12-29
 
 - **`check.py` runs only what changed:** outside CI and without `--full`, the gate keys every result
-  by git blob ids of its inputs (one `git add` into a scratch index addresses the whole working tree)
+  by git blob ids of its inputs (one `git hash-object --no-filters` addresses the whole working tree)
   and reuses a pass for byte-identical inputs. Test files re-run only when a file they can reach
   changed, from a dependency graph over imports, named files, `sys.path`-loaded modules and
   `conftest.py`; tests that scan whole directories are listed with the globs they read. The graph was
@@ -15,12 +15,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   concurrently. The runner uses `argparse` and one declarative registry; `--full` and CI run every
   check and every test with no cache, as before. Locally, `secrets` (gitleaks) is CI-only.
   - A stored pass always comes from the bytes on disk. Neither git's index stat cache nor
-    Python's bytecode cache trusts a file by its size and whole-second modification time: the
-    scratch index starts empty, so every file is hashed, and each run, including the gate's own
-    imports of its checkers, compiles into its own `PYTHONPYCACHEPREFIX`. Before this, a same-size
-    edit within one second could run the old code and store its pass under the new bytes.
+    Python's bytecode cache trusts a file by its size and whole-second modification time, and no
+    git attribute conversion or clean filter applies: every file is hashed raw, and each run,
+    including the gate's own imports of its checkers, compiles into its own `PYTHONPYCACHEPREFIX`.
+    Before this, a same-size edit within one second could run the old code and store its pass
+    under the new bytes.
   - A test check stores passes for its affected files only when the whole narrowed run passed: a
     failing run can stop early (`-x`) and its report credits an inherited case to the defining file.
+    A run with history bounds (`PR_BASE_SHA`, `PUSH_BEFORE`, ...) keys on the commits they resolve
+    to, so a commit that adds and then removes a leak is scanned.
   - Keys also cover pytest's configuration files above each test, and every `PYTHON*`,
     `PYTEST_*`, `XDG_*`, `HOA_*` and `GDD_*` variable (plus `PATH`, `HOME`, `USERPROFILE`), so
     `PYTEST_ADDOPTS` selecting a subset never counts as the full run. Code that reads or lists

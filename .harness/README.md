@@ -20,8 +20,9 @@ uv run --locked python .harness/check.py --full                 # every check an
 
 Outside CI and without `--full`, the gate does only the work the working tree needs:
 
-- **Content addresses.** One `git add` into a scratch index gives every tracked and untracked,
-  non-ignored file a blob id (the real index and the tree are untouched). Keys are built from blob
+- **Content addresses.** A scratch index lists every tracked and untracked, non-ignored file, and one
+  `git hash-object --no-filters` gives each the blob id of its bytes on disk, with no end-of-line
+  conversion or clean filter (the real index and the tree are untouched). Keys are built from blob
   ids, so invalidation is exact: the same bytes give the same key, any edited byte gives a new one,
   and nothing expires by time.
 - **Pure checks** (`pure=True` in the registry) read only the working tree and the real index. A pass
@@ -40,7 +41,8 @@ Outside CI and without `--full`, the gate does only the work the working tree ne
   (zero misses) and against per-test coverage.
 - **Checks run concurrently**; results print in registry order.
 - Only passes are stored, and only when a second snapshot after the run equals the first, so an
-  edit made during a run is never recorded as passing.
+  edit or commit made during a run is never recorded as passing. A run that sets history bounds
+  (`PR_BASE_SHA`, `PUSH_BEFORE`, ...) also keys on the commits they and HEAD resolve to.
 
 Not cached (always run): `pep723-imports` (reads the native parser outside the tree) and
 `skill-revisions` (compares with `origin/main`). CI-only locally: `secrets` (gitleaks; CI requires it

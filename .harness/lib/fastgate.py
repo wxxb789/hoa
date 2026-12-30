@@ -2,17 +2,19 @@
 
 `check.py` without `--full`, outside CI, starts a `Fast` session:
 
-1. `Snapshot.take` gives every file in the working tree a content id (one `git add` into an empty
-   scratch index hashes every file's bytes; no size or modification time is trusted).
+1. `Snapshot.take` gives every file in the working tree the content id of its bytes on disk (one
+   `git hash-object --no-filters` over every file; no size, modification time or git attribute
+   conversion is trusted).
 2. `affected.build` parses only Python files whose blob is not in the parse memo, so a warm run
    re-parses just the files that changed.
 3. A pure check is keyed by the whole tree and the real index, or, when it declares `entry`
    scripts, by the content of everything those scripts can reach; a test file is keyed by the
    content of every file it can reach and the names of every path it can list (`affected.inputs`).
-   Every key also carries the interpreter, the installed distributions, the keyed environment, and
-   the private denylist the privacy check reads. A pass stored under the same key is reused; anything else runs.
-4. Passes are stored only if a second snapshot after the run equals the first, so an edit made while
-   the gate ran can never be recorded as passing.
+   Every key also carries the interpreter, the installed distributions, the keyed environment, the
+   private denylist the privacy check reads, and, when the run sets history bounds, the commits they
+   resolve to. A pass stored under the same key is reused; anything else runs.
+4. Passes are stored only if a second snapshot after the run equals the first, so an edit or commit
+   made while the gate ran can never be recorded as passing.
 
 CI and `--full` never start a session: they run every check and every test file.
 """
@@ -33,7 +35,7 @@ from pathlib import Path
 import affected
 import gate_cache
 from gate_cache import GateCache, blobs_key, digest
-from snapshot import Snapshot, SnapshotError
+from snapshot import Snapshot, SnapshotError, git
 
 _SRC = str(Path(__file__).resolve().parents[2] / "src")
 if _SRC not in sys.path:
@@ -45,6 +47,8 @@ from hoa_cli.harness.git_evidence import GitEvidenceError, batch_read_blobs  # n
 RUNNER = (".harness/check.py", ".harness/lib/")
 DENYLIST_ENV = "HOA_PRIVACY_DENYLIST_FILE"
 DEFAULT_DENYLIST = ".harness/local-privacy-denylist.txt"
+# The history bounds the privacy and annotation-debt checks read; HEAD is the default upper bound.
+HISTORY_ENV = ("PR_BASE_SHA", "PR_HEAD_SHA", "PUSH_BEFORE", "PUSH_AFTER")
 
 
 @contextlib.contextmanager
@@ -78,8 +82,28 @@ def _file_digest(path: Path) -> str:
         return "-"
 
 
-def environment(root: Path) -> str:
-    """What every key shares: interpreter, installed distributions, keyed environment, denylist."""
+def history(root: Path, head: str) -> list[str]:
+    """The commits this run's history bounds resolve to; nothing when it sets none (the usual case).
+
+    The bounds' values are keyed with the environment, but a ref name moves, and the upper bound
+    defaults to HEAD: the same tree can sit on new commits whose added blobs the privacy check scans.
+    """
+    bounds = {name: os.environ.get(name, "").strip() for name in HISTORY_ENV}
+    if not any(bounds.values()):
+        return []
+    resolved = [f"HEAD={head}"]
+    for name, rev in bounds.items():
+        if rev:
+            try:
+                oid = git(root, "rev-parse", "--verify", "-q", f"{rev}^{{commit}}")
+            except SnapshotError:
+                oid = b"-"
+            resolved.append(f"{name}={oid.decode().strip()}")
+    return resolved
+
+
+def environment(root: Path, head: str) -> str:
+    """What every key shares: interpreter, distributions, keyed environment, denylist, history."""
     dists = sorted(
         f"{d.metadata['Name']}=={d.version}" for d in importlib.metadata.distributions()
     )
@@ -89,7 +113,12 @@ def environment(root: Path) -> str:
     if not denylist.is_absolute():
         denylist = root / denylist
     return digest(
-        [gate_cache.environment_key(), *dists, f"denylist={_file_digest(denylist)}"]
+        [
+            gate_cache.environment_key(),
+            *dists,
+            f"denylist={_file_digest(denylist)}",
+            *history(root, head),
+        ]
     )
 
 
@@ -123,7 +152,7 @@ class Fast:
                 cache.save_refs({key: memo[key] for key in wanted})
         except SnapshotError, GitEvidenceError, OSError, subprocess.TimeoutExpired:
             return None
-        return cls(root, snap, cache, environment(root), graph)
+        return cls(root, snap, cache, environment(root, snap.head), graph)
 
     def check_key(self, check_id: str, entry: Sequence[str]) -> str:
         if not entry:
@@ -174,12 +203,17 @@ class Fast:
             self.passed(self.test_key(test), "pytest passed")
 
     def commit(self) -> bool:
-        """Store the run's passes if the tree did not change while it ran; False if it did."""
+        """Store the run's passes if the tree, index and HEAD did not change while it ran."""
         try:
             after = Snapshot.take(self.root)
         except SnapshotError, OSError, subprocess.TimeoutExpired:
             return False
-        if (after.tree, after.staged) != (self.snapshot.tree, self.snapshot.staged):
+        before = self.snapshot
+        if (after.tree, after.staged, after.head) != (
+            before.tree,
+            before.staged,
+            before.head,
+        ):
             return False
         for key, detail in self.pending:
             self.cache.record(key, detail)

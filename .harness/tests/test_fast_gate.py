@@ -336,6 +336,47 @@ def test_full_and_ci_run_everything_and_never_touch_the_cache(
     assert ran(gate(repo, runs)) == {"pure", "entry", "impure", "tests"}
 
 
+def test_a_file_id_is_its_bytes_on_disk_whatever_git_attributes_would_convert(
+    repo: Path,
+) -> None:
+    (repo / ".gitattributes").write_bytes(b"*.py text eol=lf\n")
+    path = repo / "pkg" / "mod.py"
+    before = Snapshot.take(repo).blobs["pkg/mod.py"]
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    assert Snapshot.take(repo).blobs["pkg/mod.py"] != before
+
+
+def test_a_run_that_scans_history_keys_on_the_commits_it_scans(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("PR_BASE_SHA", base)
+    runs: list[str] = []
+    gate(repo, runs)
+    # Add a file in one commit and remove it in the next: the tree and the index are as they were,
+    # but the history the privacy check scans now holds the file.
+    leak = repo / "docs" / "leak.md"
+    leak.write_bytes(b"token\n")
+    for argv in (("add", "docs/leak.md"), ("rm", "-q", "docs/leak.md")):
+        git(repo, *argv)
+        git(
+            repo,
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "step",
+        )
+    runs.clear()
+    gate(repo, runs)
+    assert "pure" in runs
+
+
 def test_a_tracked_file_an_ignore_rule_matches_stays_in_the_snapshot(
     repo: Path,
 ) -> None:
