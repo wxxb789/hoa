@@ -319,8 +319,12 @@ def _pytest(
         if not selected:
             return CheckResult("PASS", "no affected test files")
         workers = "4" if sys.platform == "win32" else "auto"
+        # A full run spreads across workers however its targets are spelled; a narrowed run keeps
+        # its few files in one process, where worker start-up would cost more than it saves.
         spread = (
-            ["-n", workers, "--dist", "load"] if parallel and len(selected) > 1 else []
+            ["-n", workers, "--dist", "load"]
+            if parallel and (ctx.only is None or len(selected) > 1)
+            else []
         )
         report = (
             []

@@ -208,4 +208,8 @@ def passed_files(report: Path, files: Iterable[str], *, run_passed: bool) -> lis
             bad.add(name)
     if run_passed:
         return [f for f in files if f not in bad]
+    # pytest names the file that defines a case, which is not always the file that ran it (an
+    # inherited `test_*` method). A failure outside `files` cannot be attributed, so nothing passes.
+    if bad - set(files):
+        return []
     return [f for f in files if f in ran and f not in bad]

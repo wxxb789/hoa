@@ -106,6 +106,9 @@ class CheckRunnerTests(unittest.TestCase):
                 str(HARNESS_DIR),
             ],
             cwd=tempfile.gettempdir(),
+            # The default cache directory would start a fast session on the real repository from
+            # inside the suite; this case is about the runner, not the gate.
+            env={**os.environ, "HOA_CHECK_CACHE_DIR": ""},
             capture_output=True,
             text=True,
             encoding="utf-8",
