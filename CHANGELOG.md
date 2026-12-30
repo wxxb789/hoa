@@ -82,7 +82,6 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   - Over 1,000 seeded mutants the new suite kills 818 (the old one 760, none lost); it catches
     all ten review-fix regressions replayed from recent history (the old suite caught six).
   - `compile_patterns` no longer accepts `None`: its only caller passes a tuple.
-||||||| ee2e3baa
 
 - **One Session identity; schema-only tool errors (Goal 0021):** mining span ids, usage records,
   `mirror analyze` task sessions, Mirror profile evidence, and the rubric bridge all name a
