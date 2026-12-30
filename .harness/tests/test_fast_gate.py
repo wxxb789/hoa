@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -140,12 +141,18 @@ def test_an_edit_reruns_exactly_the_entries_whose_inputs_include_it(
 
 def test_untracked_and_staged_changes_count_and_failures_are_never_stored(repo: Path) -> None:
     runs: list[str] = []
+    target = repo / "pkg" / "mod.py"
+    # A `.pyc` is accepted while its source keeps the same size and whole-second mtime, so the edit
+    # below would run the old bytecode from the first run unless the gate compiles from the source.
+    stamp = int(time.time()) - 60
+    os.utime(target, (stamp, stamp))
     gate(repo, runs)
     (repo / "pkg" / "new.py").write_bytes(b"X = 1\n")  # untracked, not ignored
     assert "pure" in ran(gate(repo, runs))
     git(repo, "add", "pkg/new.py")  # staging alone changes the index the EOL check reads
     assert "pure" in ran(gate(repo, runs))
-    (repo / "pkg" / "mod.py").write_bytes(b"def value() -> int:\n    return 2\n")
+    target.write_bytes(b"def value() -> int:\n    return 2\n")  # same size as the first body
+    os.utime(target, (stamp, stamp))
     failed = gate(repo, runs)
     assert failed["tests"]["status"] == "FAIL"
     assert "1 of 2 test files affected" not in str(failed["tests"]["detail"])

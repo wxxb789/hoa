@@ -27,7 +27,10 @@ from pathlib import Path
 from affected import Refs
 
 CACHE_ENV = "HOA_CHECK_CACHE_DIR"
-# Environment the checks and tests read. A change to any of them is a new key.
+# Environment the checks and tests read. A change to any of them is a new key: these names, plus
+# every variable in the namespaces that steer the interpreter (`PYTHON*`), pytest (`PYTEST_*`) and
+# this repository's own code (`HOA_*`, `GDD_*`), so `PYTEST_ADDOPTS` selecting a subset of cases is
+# a different key from the plain run. The cache directory only decides where results live.
 KEYED_ENV = (
     "CI",
     "GITHUB_EVENT_NAME",
@@ -35,10 +38,9 @@ KEYED_ENV = (
     "PR_HEAD_SHA",
     "PUSH_BEFORE",
     "PUSH_AFTER",
-    "HOA_PRIVACY_DENYLIST_FILE",
     "CARGO_TARGET_DIR",
-    "PYTHONPATH",
 )
+KEYED_PREFIXES = ("HOA_", "GDD_", "PYTHON", "PYTEST_")
 REFS_FILE = "refs-v1.json"
 
 
@@ -63,9 +65,12 @@ def digest(parts: Iterable[str]) -> str:
 def environment_key(env: Mapping[str, str] | None = None) -> str:
     """The interpreter and the keyed environment: shared by every key of one run."""
     environ = os.environ if env is None else env
-    return digest(
-        [sys.executable, sys.version, *(f"{k}={environ.get(k, '')}" for k in KEYED_ENV)]
+    keyed = sorted(
+        f"{name}={value}"
+        for name, value in environ.items()
+        if name != CACHE_ENV and (name in KEYED_ENV or name.startswith(KEYED_PREFIXES))
     )
+    return digest([sys.executable, sys.version, *keyed])
 
 
 def blobs_key(blobs: Mapping[str, str], paths: Iterable[str]) -> str:

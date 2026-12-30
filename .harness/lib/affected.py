@@ -7,7 +7,7 @@ parent (`SCRIPT_DIR / "routes"`, every file under it). Import edges are followed
 imported code runs with the importer. A named file is executed or read, so its own imports and the
 files it names count too, but only one mention deep: a literal two scripts away is as likely a file
 the script writes as one it reads, and following those chains makes every file depend on every
-other. Every test also depends on the `conftest.py` files above it.
+other. Every test also depends on the `conftest.py` and pytest configuration files above it.
 
 The graph errs toward too much: a name that matches several files depends on the nearest ones, and
 a file the graph cannot parse makes `closure` include every file. Tests that assert over whole
@@ -41,6 +41,20 @@ DIRECTORY_REACH = 2
 # A file name shared by more files than this (`SKILL.md`, `README.md`, `openai.yaml`) names a kind
 # of file a walker looks for, not one file a test reads; tests that walk them are listed in SCANS.
 GENERIC_NAME = 3
+# The files pytest reads while it decides what to collect and how to run it, in a test's directory
+# and every directory above it.
+PYTEST_FILES = frozenset(
+    {
+        "conftest.py",
+        "pytest.toml",
+        ".pytest.toml",
+        "pytest.ini",
+        ".pytest.ini",
+        "pyproject.toml",
+        "tox.ini",
+        "setup.cfg",
+    }
+)
 
 # (module names imported, literals mentioned) for one source file. Mentions carry a one-character
 # kind: "/" a bare word that may name a directory, "~" a bare identifier that may name a module,
@@ -170,11 +184,11 @@ class Graph:
             self.mentions[path] = {
                 t for t in named - imported if t != path and not TEST_FILE.search(t)
             }
-        conftests = [f for f in self.files if PurePosixPath(f).name == "conftest.py"]
+        configs = [f for f in self.files if PurePosixPath(f).name in PYTEST_FILES]
         for test in self.tests:
             parents = set(PurePosixPath(test).parents)
             self.imports.setdefault(test, set()).update(
-                c for c in conftests if PurePosixPath(c).parent in parents
+                c for c in configs if PurePosixPath(c).parent in parents
             )
 
     @staticmethod
@@ -234,6 +248,8 @@ SCANS: dict[str, tuple[str, ...]] = {
     ),
     ".harness/tests/test_check_runner.py": ("skills/**",),
     ".harness/tests/test_check_skill_hygiene.py": ("skills/**",),
+    # It lists `.github/workflows/` and asserts over every workflow in it.
+    ".harness/tests/test_ci_parity.py": (".github/workflows/**",),
     ".harness/tests/test_generate_manifests.py": ("skills/**",),
     "evals/test_judge_trigger_evals.py": (
         "agents/**",
