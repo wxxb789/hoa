@@ -14,6 +14,11 @@ The agent's report is a claim, never evidence:
 - Read model and provider metadata from `state.json` (`observed_provider`, `observed_model`); when the
   run record says `model: null`, cite the CLI config's default as config default, never as the run's fact.
 - Run the repo's gates yourself and read real exit codes.
+- **Generated evidence stays outside the branch.** Mutation logs, coverage dumps and similar
+  generated evidence are produced and verified by the gate authority — CI, or `gdd.py commit` when CI
+  is only a light cross-OS check — and kept as CI artifacts or state under the gdd state root, not
+  committed by default. The repository keeps the command and the verdict; retention — how long the
+  artifacts live and where the verdict is recorded — is the project profile's evidence conventions.
 - **Exit 0 means the process ended, not that the phase finished.** Require terminal gate results
   for the observed tree; `answer.md` can explain a missing result but cannot supply it. Reconcile
   partial work first (phase 7) and run the remaining gates yourself. A further `gdd.py stage`

@@ -70,10 +70,10 @@
 ## Pitfalls this phase answers
 
 - **Never run the full gate chain twice on one commit.** If CI runs the whole chain, give
-  `gdd.py commit` only the fast pre-push gate and let CI print the full chain on the pushed commit; if
-  CI is only a light cross-OS check and the real gates live in the build harness, pass the full chain
-  to `gdd.py commit`, whose gate record is then the only full-chain evidence. One of them is the
-  authority.
+  `gdd.py commit` only the fast pre-push gate — passing on the tree being pushed is the condition
+  for the push — and let CI print the full chain on the pushed commit; if CI is only a light
+  cross-OS check and the real gates live in the build harness, pass the full chain to `gdd.py
+  commit`, whose gate record is then the only full-chain evidence. One of them is the authority.
 - **Re-measure the goal record's numbers on the final tree.** Fix rounds applied after the record was
   written leave it certifying an earlier tree — pass counts, bytes and digests all drift — so refresh
   them as the last step before landing.

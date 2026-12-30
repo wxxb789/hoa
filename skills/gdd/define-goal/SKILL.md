@@ -5,7 +5,7 @@ description: >-
   full cycle with mechanical Done-when and must-fail proofs, without dictating implementation. Not
   for problem/product design (north-star), narrow specs (spec-convergence), or running goals (gdd).
 metadata:
-  revision: "14"
+  revision: "15"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verification-first rolling-wave decomposition into smallest independently verifiable <=1-day GDD goals with positive and must-fail proofs"
@@ -118,6 +118,11 @@ completed contracts in `docs/goals/archive/`, sortable numeric prefix `0001-<sho
      invariant is broken or deleted;
   4. **Stop & report rules** — stop immediately if user-only input is missing, a premise breaks, or
      active work hits 24h; report elapsed active time vs external wait separately.
+
+Each `ready` Goal's contract ships in the pull request that implements it and gets that PR's review —
+not a separate contract review with its own CI cycle, and not a cap on that PR's review rounds. A
+separate contract PR needs a named risk, such as an interface that must be settled before any code
+exists.
 
 Keep Goal files free of task checklists, unrequested implementation plans, hardcoded machine paths,
 and harness/model flags. Return file paths in numeric order with prerequisites, readiness states,

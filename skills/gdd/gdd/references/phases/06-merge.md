@@ -4,6 +4,12 @@
 uv run <gdd-skill>/scripts/pr-merge-check.py <pr> --repo <path> --verified-head <sha> --gates-rc <rc> --auto [--marker TEXT]
 ```
 
+**Red main stops the line.** Read the required CI workflow's newest completed push run on the base
+branch (`gh run list --workflow <ci-workflow> --event push --branch <base> --limit 1
+--status completed --json conclusion,databaseId`): while it is red, fix main before merging anything
+else — a merge onto red main multiplies the failed runs and hides which change broke it. The landing
+queue is no exception: do not drain it while main is red.
+
 Run the merge-time version precondition below first. Only pass `--auto` with merge authorization:
 it can land immediately. Omit it for a read-only manual verdict. Exit 0 means `MERGE-QUEUED`
 (request submitted) or `MERGE-OK` (manual gate passed); exit 1 blocks and exit 2 is an error.
@@ -158,9 +164,9 @@ Invocation/evidence/readback commands, finding dispositions, thread ids, and ret
 
 ## Serial landing queue (`scripts/land-queue.py`)
 
-When multiple PRs are ready to land against the same base branch, serialize them through
-`scripts/land-queue.py` (`enqueue`, `status`, `drain [--once] [--dry-run] [--auto]`) instead of
-racing parallel merges:
+More than one active lane makes the landing queue the default, not an option: with more than one
+lane active, PRs ready to land against the same base go through `scripts/land-queue.py` (`enqueue`,
+`status`, `drain [--once] [--dry-run] [--auto]`) instead of racing parallel merges:
 
 - `enqueue` validates preconditions up front (`--worktree` matches a registered root in
   `git worktree list --porcelain`, review report is non-empty and free of raw `\uXXXX` escapes,

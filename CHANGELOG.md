@@ -53,6 +53,18 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
     composition. `hoa personal init` and `update` now also follow declared dependencies when
     staging a capability's closure; before, they followed only Read links. The shared declaration
     reader is vendored into `src/hoa_cli/`.
+- **gdd and define-goal cut delivery overhead (#341):** a goal chain starts by pricing the delivery
+  pipeline — recent CI durations and the failed + cancelled share against `ci_budget` (default 30m)
+  and `ci_waste` (default 30%) — and fixes CI before feature goals when either is over; generated
+  evidence (mutation logs and similar) is produced and verified by the gate authority — CI, or
+  `gdd.py commit` when CI is light — and kept outside the branch, while the repo keeps the command
+  and the verdict and retention lives in the profile's evidence conventions; a goal contract ships
+  with its implementation and gets that PR's review, a separate contract PR needing a named risk;
+  red main stops the line before any other merge; `land-queue.py` is the default once more than one
+  lane is active; and the cheap pre-push gate passing on the tree is the condition for a push. The
+  contract-with-implementation rule names the snapshot-first order that avoids `BASELINE_MISMATCH`
+  and the in-place close that avoids same-range archive drift. gdd revision 89, define-goal
+  revision 15.
 
 ## 2026-12-29
 

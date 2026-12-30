@@ -32,10 +32,13 @@ contract is satisfied and the gates have actually run.
    delivery evidence; an untested invariant counts as unsatisfied. Before removing any "redundant"
    check, verify an explicit input-class matrix (missing, regular file, dangling symlink, permission
    error) shows identical old vs. new behavior on every row.
-3. **Then implement**: source, tests, docs, evidence record, examples, and any baseline/manifest
-   updates the repo requires.
+3. **Then implement**: source, tests, docs, evidence record (the command and its verdict — generated
+   logs stay outside the branch, per phase 2), examples, and any baseline/manifest updates the repo
+   requires.
 4. **Close the increment** the way this repo closes one (archive/move the contract file unchanged,
-   update its index, reconcile any contract/grammar/stability document the change makes stale).
+   update its index, reconcile any contract/grammar/stability document the change makes stale). When
+   this branch adds the contract, set its `Status:` to `completed` in place instead — a same-range
+   move is refused as scope drift.
 5. **Run the gates yourself** and record real output:
    `${GATES}`
    When the repo supports it, `${GATES}` is one runnable command with an explicit working directory
