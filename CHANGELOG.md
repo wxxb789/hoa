@@ -47,6 +47,12 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   - `core-design` is retired (`.harness/retired_skills.toml`); its living-design and prototyping
     references moved into `north-star`, and the challenge reference was dropped (the checklist's
     reuse and open-decision items cover it). The default visible base is still six skills.
+  - `north-star` declares `define-goal` in `skill-dependencies.toml`, so its generated
+    `npx skills add` row installs both. It names `define-goal` instead of Read-linking it,
+    because a Read link from a capability that a personal entry loads breaks one-level
+    composition. `hoa personal init` and `update` now also follow declared dependencies when
+    staging a capability's closure; before, they followed only Read links. The shared declaration
+    reader is vendored into `src/hoa_cli/`.
 
 ## 2026-12-29
 

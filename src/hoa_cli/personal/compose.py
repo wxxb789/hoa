@@ -11,6 +11,7 @@ from typing import Any, Callable, Sequence
 
 import yaml
 
+from ..skill_dependencies import read_dependencies
 from ..skill_rules import composition_lines
 from . import HOSTS
 from .entry import entry_config, render_entry, render_sidecar, update_entry
@@ -173,6 +174,14 @@ def _referenced_sibling_names(skill_dir: Path) -> set[str]:
     return names
 
 
+def _declared_sibling_names(skill_dir: Path) -> set[str]:
+    try:
+        dependencies = read_dependencies(skill_dir)
+    except ValueError as error:
+        raise PersonalError(str(error)) from error
+    return {dependency.skill for dependency in dependencies or ()}
+
+
 def _closure_names(
     catalog: dict[str, CatalogSkill],
     requested: Sequence[str],
@@ -190,7 +199,10 @@ def _closure_names(
             )
         seen.add(name)
         ordered.append(name)
-        for referenced in sorted(_referenced_sibling_names(catalog[name].path)):
+        skill_dir = catalog[name].path
+        linked = _referenced_sibling_names(skill_dir)
+        siblings = linked | _declared_sibling_names(skill_dir)
+        for referenced in sorted(siblings):
             if referenced in catalog and referenced not in seen:
                 pending.append(referenced)
     return ordered

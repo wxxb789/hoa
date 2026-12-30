@@ -100,6 +100,7 @@ command below. A skill without a row has no dependencies: `npx skills add wxxb78
 |---|---|---|
 | hoa-retro | hoa-mine | `npx skills add wxxb789/hoa -g -s hoa-retro -s hoa-mine -y` |
 | hoa-skill-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-audit -s hoa-skill-create -y` |
+| north-star | define-goal | `npx skills add wxxb789/hoa -g -s north-star -s define-goal -y` |
 | sourced-analysis | claim-boundary | `npx skills add wxxb789/hoa -g -s sourced-analysis -s claim-boundary -y` |
 
 After a release that renames or retires skills, remove the names this repo no longer ships

@@ -98,6 +98,7 @@ targets:  runtime-agnostic | repo-only |
 |---|---|---|
 | hoa-retro | hoa-mine | `npx skills add wxxb789/hoa -g -s hoa-retro -s hoa-mine -y` |
 | hoa-skill-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-audit -s hoa-skill-create -y` |
+| north-star | define-goal | `npx skills add wxxb789/hoa -g -s north-star -s define-goal -y` |
 | sourced-analysis | claim-boundary | `npx skills add wxxb789/hoa -g -s sourced-analysis -s claim-boundary -y` |
 
 某次发布改名或退役了 skill 时：移除本仓库已不再提供的名称（由 `.harness/retired_skills.toml`

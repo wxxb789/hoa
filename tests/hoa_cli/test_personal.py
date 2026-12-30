@@ -737,6 +737,21 @@ def test_add_capability_validates_projected_graph(tmp_path: Path, defect: str) -
         assert not (host / "beta-cap").exists()
 
 
+def test_init_installs_a_declared_sibling_that_no_markdown_links(tmp_path: Path) -> None:
+    source = _source(tmp_path, "alpha-cap", "dep")
+    (next(source.glob("skills/*/alpha-cap")) / "skill-dependencies.toml").write_text(
+        '[[dependencies]]\nskill = "dep"\npath = "SKILL.md"\n', encoding="utf-8"
+    )
+    host = tmp_path / "host"
+    code, out, err = _run_cli(
+        "personal", "init", "--name", "my-flow", "--dest", host,
+        "--source", source, "--capability", "alpha-cap", "--json",
+    )
+    assert code == 0, err
+    assert json.loads(out)["capabilities_closure"] == ["alpha-cap", "dep"]
+    assert (host / "dep" / "SKILL.md").is_file()
+
+
 def test_personal_update_preview_failure_reports_json(tmp_path: Path) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     before = _tree_hash(host)
