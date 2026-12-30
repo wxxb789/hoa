@@ -26,6 +26,7 @@ import check  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 
 import affected  # noqa: E402  # the module object the gate reads, on the path check.py sets
 from lib.result import CheckContext, CheckResult, CheckSpec  # noqa: E402
+from lib.snapshot import Snapshot  # noqa: E402
 
 FILES = {
     "pkg/mod.py": "def value() -> int:\n    return 1\n",
@@ -264,3 +265,28 @@ def test_full_and_ci_run_everything_and_never_touch_the_cache(
     monkeypatch.delenv("CI")
     monkeypatch.setenv("HOA_CHECK_CACHE_DIR", "")
     assert ran(gate(repo, runs)) == {"pure", "entry", "impure", "tests"}
+
+
+def test_a_tracked_file_an_ignore_rule_matches_stays_in_the_snapshot(
+    repo: Path,
+) -> None:
+    hidden = repo / "tests" / "test_hidden.py"
+    hidden.write_bytes(b"def test_hidden() -> None:\n    assert True\n")
+    (repo / ".gitignore").write_bytes(b"tests/test_hidden.py\n")
+    git(repo, "add", "--force", "tests/test_hidden.py", ".gitignore")
+    before = Snapshot.take(repo).blobs
+    assert "tests/test_hidden.py" in before
+    hidden.write_bytes(b"def test_hidden() -> None:\n    assert False\n")
+    assert (
+        Snapshot.take(repo).blobs["tests/test_hidden.py"]
+        != before["tests/test_hidden.py"]
+    )
+    (repo / "tests" / "untracked.py").write_bytes(b"X = 1\n")
+    (repo / ".gitignore").write_bytes(b"tests/test_hidden.py\ntests/untracked.py\n")
+    assert "tests/untracked.py" not in Snapshot.take(repo).blobs
+
+
+def test_the_wheel_test_reads_the_package_and_the_bundled_base_skills() -> None:
+    reads = affected.SCANS[".harness/tests/test_wheel_packaging.py"]
+    for path in ("pyproject.toml", "src/hoa_cli/cli.py", "skills/gdd/gdd/SKILL.md"):
+        assert any(Path(path).full_match(glob) for glob in reads), path

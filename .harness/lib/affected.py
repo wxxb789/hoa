@@ -268,6 +268,18 @@ SCANS: dict[str, tuple[str, ...]] = {
     # It lists `.github/workflows/` and asserts over every workflow in it.
     ".harness/tests/test_ci_parity.py": (".github/workflows/**",),
     ".harness/tests/test_generate_manifests.py": ("skills/**",),
+    # It builds and installs the wheel from `pyproject.toml`'s `only-include` trees, then runs
+    # the installed CLI: what it observes is the package sources and the bundled base skills.
+    ".harness/tests/test_wheel_packaging.py": (
+        "pyproject.toml",
+        "src/hoa_cli/**",
+        "skills/engineering/verification-probes/**",
+        "skills/gdd/core-design/**",
+        "skills/gdd/define-goal/**",
+        "skills/gdd/gdd/**",
+        "skills/productivity/spec-convergence/**",
+        "skills/skill-authoring/hoa-skill-create/**",
+    ),
     "evals/test_necessity_eval.py": ("skills/*/report-claim-audit/**",),
     "evals/test_judge_trigger_evals.py": (
         "agents/**",

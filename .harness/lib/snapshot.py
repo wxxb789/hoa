@@ -70,6 +70,24 @@ class Snapshot:
             # keeps a file's size and modification time still changes its id.
             env = {**os.environ, "GIT_INDEX_FILE": str(scratch)}
             git(root, "-c", "core.autocrlf=false", "add", "--all", "--", ".", env=env)
+            # An ignore rule hides a path from `add --all` even when the real index tracks it;
+            # those stay in the tree, hashed from their bytes like every other file.
+            hidden = git(
+                root, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard"
+            )
+            for raw in filter(None, hidden.split(b"\0")):
+                path = os.fsdecode(raw)
+                if (root / path).is_file():
+                    git(
+                        root,
+                        "-c",
+                        "core.autocrlf=false",
+                        "add",
+                        "--force",
+                        "--",
+                        path,
+                        env=env,
+                    )
             tree = git(root, "write-tree", env=env).decode().strip()
         try:
             head = (
