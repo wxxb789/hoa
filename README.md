@@ -10,9 +10,9 @@
 ## Why HOA? Two Engineering Modes + Zero-Overhead Guarantee
 
 1. **Semi-Auto (Daily Interactive Engineering).** Composable, harness-agnostic skills for the hard parts of real software engineering: hermetic verification probes (`verification-probes`), fail-closed gate design (`mechanical-gate-design`), LLM & browser latency attribution (`inference-latency`, `web-perf-audit`), pre-commit/post-incident secret-leak audits (`secret-leak-audit`), spec convergence (`spec-convergence`), and reverse-alignment checkpoints (`reverse-align`) — paired with curated external packs (`ce-*`, `mattpocock/skills`, `backnotprop/pstack`) installed in one command via `hoa deps install`.
-2. **Full-Auto GDD (Mode-Driven Goal Delivery: `Explore` / `Design` / `Deliver` / `Learn`).** Pair active product/engineering design ([`core-design`](skills/gdd/core-design/SKILL.md)) and verification-first rolling-wave Goals ([`define-goal`](skills/gdd/define-goal/SKILL.md), `<= 1 day` max full cycle) with [`gdd`](docs/gdd.md) for staged autonomous runs, operator-run gates, and head-pinned scripted PR merges — triggering [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md) on measured churn/duplication evidence rather than a fixed calendar.
+2. **Full-Auto GDD (Mode-Driven Goal Delivery: `Explore` / `Design` / `Deliver` / `Learn`).** Pair a project starting point, a design doc and first goals for any project ([`north-star`](skills/gdd/north-star/SKILL.md)), with verification-first rolling-wave Goals ([`define-goal`](skills/gdd/define-goal/SKILL.md), `<= 1 day` max full cycle) with [`gdd`](docs/gdd.md) for staged autonomous runs, operator-run gates, and head-pinned scripted PR merges — triggering [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md) on measured churn/duplication evidence rather than a fixed calendar.
 3. **C++ Zero-Overhead Guarantee.** You pay **zero** prompt tokens, runtime latency, or schema noise for anything you do not enable:
-   - **Default-lean base:** only six entry skills (`core-design`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`) are model-visible out of 44; the other 38 HOA skills are hidden (`disable-model-invocation: true` + Codex sidecar) yet remain explicitly invocable by name and readable on demand via `Read ../<skill>/SKILL.md`.
+   - **Default-lean base:** only six entry skills (`north-star`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`) are model-visible out of 44; the other 38 HOA skills are hidden (`disable-model-invocation: true` + Codex sidecar) yet remain explicitly invocable by name and readable on demand via `Read ../<skill>/SKILL.md`.
    - Install the full general catalog (`hoa`) or a single category pack (`hoa-gdd`, `hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`) so unused packs cost **0 listing bytes**.
    - Zero unconditional context-file injection (no root `GEMINI.md` / `contextFileName`).
    - Orchestrators ([Orca](skills/gdd/gdd/scripts/adapters/orca-run.py), [Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)) and decision rubrics (`hoa decide`) are strictly opt-in.
@@ -152,7 +152,7 @@ Optional decision-model setup (only needed for `hoa decide` / `rubric-judge` / `
 
 ## Personal Skill Base & Default-Lean Discovery
 
-The default model-visible HOA base is six entry skills: `core-design`, `define-goal`, `gdd`,
+The default model-visible HOA base is six entry skills: `north-star`, `define-goal`, `gdd`,
 `hoa-skill-create`, `spec-convergence`, and `verification-probes` (6 visible skills out of 44).
 All other 38 HOA skills carry
 `disable-model-invocation: true` plus `agents/openai.yaml`
@@ -249,7 +249,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 Browse the full generated catalog and sibling install commands in [`index.md`](index.md).
 [`llms.txt`](llms.txt) lists core guides and the six default-visible skills, not the full catalog.
 
-- **`hoa-gdd` (`skills/gdd/`)** — Active Core Design and Goal-Driven Delivery (`core-design`, `define-goal`, `gdd` with all 8 CLI routes built in, `gdd-consolidate`).
+- **`hoa-gdd` (`skills/gdd/`)** — Project starting points and Goal-Driven Delivery (`north-star`, `define-goal`, `gdd` with all 8 CLI routes built in, `gdd-consolidate`).
 - **`hoa-engineering` (`skills/engineering/`)** — Fail-closed gates (`mechanical-gate-design`), hermetic probes (`verification-probes`), latency & benchmark attribution (`inference-latency`, `web-perf-audit`, `bench-evidence`), security & release hygiene (`secret-leak-audit`, `ssh-access-forensics`, `release-verify`, `upstream-tree-carry`, `git-auto-sync`, `site-media`), handoff & host ops (`accept-handoff`, `harness-engineering`, `privileged-host-handoff`, `tmux-agent-control`, `dotnet-repo-workflow`).
 - **`hoa-productivity` (`skills/productivity/`)** — Upstream clarity & alignment (`spec-convergence`, `reverse-align`, `exact-deliverable`, `revise-candidate`), cross-harness config & operating contracts (`harness-parity`, `agent-contract`), plus explicit-only decision rubrics and anti-spin controls (`rubric-judge`, `rubric-tune`, `spin-breaker`).
 - **`hoa-research-writing` (`skills/research-writing/`)** — Sourced analytical writing & verification (`sourced-analysis`, `claim-boundary`, `report-claim-audit`, `llm-corpus-structuring`, `merge-research`, `writing`, `ghc-search`).

@@ -140,7 +140,6 @@ mypy-init-return = true
 "tests/hoa_cli/test_reflex_distill_sentinel.py" = ["ANN"]
 "tests/hoa_cli/test_reflex_entrypoint.py" = ["ANN"]
 "tests/test_challenge_engine.py" = ["ANN"]
-"tests/test_core_design_gdd_trials.py" = ["ANN"]
 "tests/test_gdd_gate_evidence.py" = ["ANN"]
 "tests/test_gdd_modes_and_signals.py" = ["ANN"]
 "tests/test_gdd_nonconvergence.py" = ["ANN"]

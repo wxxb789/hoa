@@ -3,9 +3,9 @@ name: define-goal
 description: >-
   Decompose capabilities into verification-first rolling-wave GDD goal files sized to a 1-day max
   full cycle with mechanical Done-when and must-fail proofs, without dictating implementation. Not
-  for problem/product design (core-design), narrow specs (spec-convergence), or running goals (gdd).
+  for problem/product design (north-star), narrow specs (spec-convergence), or running goals (gdd).
 metadata:
-  revision: "13"
+  revision: "14"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verification-first rolling-wave decomposition into smallest independently verifiable <=1-day GDD goals with positive and must-fail proofs"
@@ -31,11 +31,11 @@ weaken final acceptance conditions, or treat elapsed time as completion proof.
 
 ## Boundary & Upstream Ownership
 
-- **Use for:** Turning an aligned Core Design (`core-design`), converged spec (`spec-convergence`),
+- **Use for:** Turning an aligned Core Design (`north-star`), converged spec (`spec-convergence`),
   or clear capability direction into verification-first numbered Goal contracts.
 - **Keep separate:**
-  - `core-design`: challenging the problem, prototyping journeys/spikes, and settling living Core
-    Design invariants when the product or system shape is still open.
+  - `north-star`: turning a vague idea into a design doc and first goals, or rethinking an
+    existing design, when the problem, scope or first step is still open.
   - `spec-convergence`: settling undecided local boundaries, `AC-*`, and one testing seam.
   - `gdd`: executing `ready` Goal contracts through staged delivery, exact-head review, and merge.
   - **Direct fixes:** Small obvious bugs, one-line edits, or subjective taste tweaks stay direct —

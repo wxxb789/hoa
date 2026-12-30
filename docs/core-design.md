@@ -20,10 +20,11 @@ grows depth inside composed user skills, opt-in CLI surfaces, and hidden on-dema
 HOA's delivery workflow operates as **evidence-driven modes (`Explore`, `Design`, `Deliver`, `Learn`)**
 rather than a calendar-driven two-rhythm cadence:
 
-- **`core-design`** is the active AI product and engineering design partner that challenges the
-  problem, uses concrete low-cost prototypes and spikes to surface reactions, and maintains a
-  progressive living Core Design document separating stable principles/invariants from revisable
-  decisions, hypotheses, and shipped reality.
+- **`north-star`** turns a vague idea into a project's starting point, a short design document and
+  the first goals, for any kind of project, against a seven-point outcome checklist (resources, open
+  decisions, fit, reuse, checkable goals, priorities, register); it evolves an existing living Core
+  Design document and uses low-cost prototypes and spikes when they settle a question faster. It
+  replaced `core-design` on 2026-12-30 after a blinded benchmark (see `CHANGELOG.md`).
 - **`define-goal`** performs verification-first rolling-wave decomposition into smallest meaningful,
   independently verifiable, safe-to-merge Goals sized to a **1-day maximum full cycle** (normally
   2–4h; unusual 8–24h justified; predicted >24h work refused as ready).
@@ -36,7 +37,7 @@ rather than a calendar-driven two-rhythm cadence:
 ### 2.1 Zero-Overhead & Default-Lean Discovery
 - **Only a few entry points are discoverable by default** (model-visible): the personal base entry
   points (`<= 6` visible HOA base entry points in default install / catalog profile —
-  `core-design`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`,
+  `north-star`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`,
   `verification-probes` — plus the user's own composed named entry skill when created).
 - **Other HOA skills must not advertise even descriptions or be autonomously selected by default**,
   while remaining **explicitly addressable** by name (`/skill:<name>`, `/<name>`, `$<name>`,
@@ -110,12 +111,14 @@ rather than a calendar-driven two-rhythm cadence:
   the repo already maintains bilingual docs or when requested.
 
 ### 2.5 Mode-Driven GDD, Active Design & Verification-First Sizing
-- **Active design before premature decomposition**: `core-design` challenges problem framing
-  (including reframing or not building), adapts to demonstrated expertise, surfaces concrete
-  artifacts/prototypes for reaction instead of questionnaires, keeps experiments isolated and
-  reversible without silently promoting prototype code, and requires explicit owner opt-in for any
-  independent multi-model design exploration (zero unapproved fanout; mandatory independent delivery
-  review remains non-negotiable).
+- **Active design before premature decomposition**: `north-star` gives the model the outcome a
+  great starting point has (resources known or marked unknown, open decisions labelled with options,
+  a first scope that fits the resources, reuse or not building considered, goals a third party can
+  judge with a counterexample each, ordered priorities, and the person's register) and leaves the
+  method to the model; a blinded benchmark found this beat both prescribed process skills and plain
+  prompting. Prototypes stay isolated and reversible and are never silently promoted, and any
+  independent multi-model design exploration needs explicit owner opt-in (zero unapproved fanout;
+  mandatory independent delivery review remains non-negotiable).
 - **Verification-first rolling-wave Goals**: one ready Goal is the smallest meaningful,
   independently verifiable, safe-to-merge advance with positive and must-fail controls and no
   blocking unknowns. Future capabilities remain `provisional` until revalidated. Maximum full cycle
@@ -131,7 +134,7 @@ rather than a calendar-driven two-rhythm cadence:
   requires root-cause/family classification (implementation defect, missing contract, scope
   expansion, or inherited debt) and an explicit choice (redesign, reslice, clarify, justified retry,
   or abandon within authority). Real regressions are never deferred.
-- **Clear neighbor ownership**: reuse rather than duplicate across `core-design`, `grilling`,
+- **Clear neighbor ownership**: reuse rather than duplicate across `north-star`, `grilling`,
   `spec-convergence`, `codebase-design`, `gdd-consolidate`, `reverse-align`, nonconvergence
   `rethink_premise`, and `Reflect` (`hoa mirror` / `hoa-retro`), preserving each standalone skill's
   distinct job.
@@ -143,8 +146,8 @@ third-party runtime dependencies unless justified and lockfile-verified).
 
 | Contract | Owner Module | Schema / Key Guarantees |
 |---|---|---|
-| **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 6 base entries including `core-design`; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
-| **Active Core Design & Rolling-Wave Goal Pipeline** | `skills/gdd/core-design/`, `skills/gdd/define-goal/`, `skills/gdd/gdd/`, `skills/gdd/gdd-consolidate/` | `core-design` produces the `core-design` artifact (registered as `terminal` in `.harness/contract_graph_registry.yaml` so standalone `define-goal` does not require a `core-design` predecessor); `define-goal` produces verification-first `goal-contract` with 1-day max full cycle and provisional future waves; `gdd` enforces readiness, opt-in cycle-time/external-wait reporting (`GDD_CYCLE_TIMING` / `--cycle-timing`), signal interrupt levels, and root-cause nonconvergence without weakening exact-head merge/review gates. |
+| **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 6 base entries including `north-star`; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
+| **Active Core Design & Rolling-Wave Goal Pipeline** | `skills/gdd/north-star/`, `skills/gdd/define-goal/`, `skills/gdd/gdd/`, `skills/gdd/gdd-consolidate/` | `north-star` produces the `core-design` artifact (registered as `terminal` in `.harness/contract_graph_registry.yaml` so standalone `define-goal` does not require a `north-star` predecessor); `define-goal` produces verification-first `goal-contract` with 1-day max full cycle and provisional future waves; `gdd` enforces readiness, opt-in cycle-time/external-wait reporting (`GDD_CYCLE_TIMING` / `--cycle-timing`), signal interrupt levels, and root-cause nonconvergence without weakening exact-head merge/review gates. |
 | **Passive Cost–Quality Mirror** | `src/hoa_cli/mirror/` (`hoa mirror ...`) + history usage extractors in `src/hoa_cli/history/` | Read-only task/session usage records (`UsageRecord`: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `latency_ms`, `provider`, `model`, `cost_usd`, `cost_provenance` in `{priced, estimated, unknown}`, `snapshot_mode` in `{delta, cumulative_deduped}`). Task rollups link parent + workers + stages + retries + outcomes (`accepted`, `unique_defects_by_severity`, `regressions`, `first_pass`, `rework_count`, `human_interventions`). Tradeoff frontier & selectable preference/budget profiles (`balanced`, `strict-quality`, `budget-capped`, custom). |
 | **Reflection Proposal Record (`hoa.proposal.v1`)** | Shared between `src/hoa_cli/mirror/` / `src/hoa_cli/reflex/` (producers) and `src/hoa_cli/personal/` (validator/consumer) | Exact JSON object schema pinned in Section 3.1 below plus closed bounded preference grammar (`src/hoa_cli/personal/rules.py`) for actionable proposals (`mirror propose`) and non-adoptable `pending_suggestions` for free-text advisory proposals (`mirror compare`, `reflex distill`). Unverified prose never enters active executable instructions; `weakens_gate: false` is mandatory. |
 | **Evidence & Incident Identity** | `src/hoa_cli/rubrics/` + `src/hoa_cli/history/` | Deterministic `incident_id` (normalized mechanism + rule/target + error signature hash), `origin_fingerprint`, single-key `locator`, `evidence_hash`. Shared `decisions.jsonl` feedback schema (`accepted`, `rejected`, `done`, `deferred`, `rolled_back`). Bridge from `hoa mine` signals to `hoa-retro` Retrieval Bundle format. |

@@ -14,9 +14,9 @@
 
 ### Goal-Driven Delivery (GDD)
 
-- [core-design](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/gdd/core-design/SKILL.md): active AI product and engineering design partner: challenge problems, iterate via low-cost prototypes and spikes, and maintain a progressive living Core Design
 - [define-goal](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/gdd/define-goal/SKILL.md): verification-first rolling-wave decomposition into smallest independently verifiable <=1-day GDD goals with positive and must-fail proofs
 - [gdd](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/gdd/gdd/SKILL.md): deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping
+- [north-star](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/gdd/north-star/SKILL.md): turn a vague idea into a project starting point: a short design doc and first goals that meet a seven-point outcome checklist, in the person's register, with GDD goal fields only when GDD runs the goals
 
 ### Engineering
 

@@ -20,7 +20,7 @@ targets:  runtime-agnostic | repo-only |
 
 - 两个轴都**可多值**（逗号分隔）；skill 中的值是 YAML 字符串，不是列表。
 - **type** 从顶层目录推导——不要重复打标。
-- **Visibility** 为 `visible`、`hidden`（仅显式调用与按需 `../` Read），库文件为 `-`。默认模型可见的 HOA 基础 skill 为 6 个（`core-design`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；hidden skill 仍可按名称安装与调用。
+- **Visibility** 为 `visible`、`hidden`（仅显式调用与按需 `../` Read），库文件为 `-`。默认模型可见的 HOA 基础 skill 为 6 个（`north-star`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；hidden skill 仍可按名称安装与调用。
 - 一行对应一个**逻辑** artifact（不为双语文件分别建行）。
 - 暂不设 `status` 轴，等实验 / 废弃状态真的出现再加。
 
@@ -32,7 +32,6 @@ targets:  runtime-agnostic | repo-only |
 | agent-contract | skill | software-development,work-management,self-management | runtime-agnostic | hidden | `skills/productivity/agent-contract/` | 按分层演进 agent 身份文件与操作协议：覆盖标记、行为评测、加载范围探测 |
 | bench-evidence | skill | software-development,work-management | runtime-agnostic | hidden | `skills/engineering/bench-evidence/` | 测量活动：先钉候选身份、串行跑、一致报告集，不让基线伪造延迟对比 |
 | claim-boundary | skill | work-management | runtime-agnostic | hidden | `skills/research-writing/claim-boundary/` | 只陈述有日期的来源所能支持的事实：时态对齐日期、来源标签全链路一致、缺失不升级为不存在 |
-| core-design | skill | software-development,work-management | runtime-agnostic | visible | `skills/gdd/core-design/` | 主动式 AI 产品与工程设计伙伴：质疑原问题、用低成本原型/探针迭代反馈，并维护渐进式活 Core Design |
 | define-goal | skill | self-management,software-development,work-management | runtime-agnostic | visible | `skills/gdd/define-goal/` | 验证优先滚动波拆解：把能力切分为最小可独立验证、<=1天全周期且含正反证明的 GDD goal 文件 |
 | dotnet-repo-workflow | skill | software-development | runtime-agnostic | hidden | `skills/engineering/dotnet-repo-workflow/` | 运行仓库自带的 .NET 门禁，验证 NuGet 锁定还原，诊断 Roslyn 编译引用缺失 |
 | exact-deliverable | skill | work-management,software-development | runtime-agnostic | hidden | `skills/productivity/exact-deliverable/` | 满足可度量契约：冻结证据包、并行起草、按指定词数/字符数装配、用契约自身的度量脚本验收 |
@@ -54,6 +53,7 @@ targets:  runtime-agnostic | repo-only |
 | llm-corpus-structuring | skill | software-development,work-management | runtime-agnostic | hidden | `skills/research-writing/llm-corpus-structuring/` | 扫描/OCR 语料结构化流水线：先识别文档单元结构、按单元调用模型、锚定原文证据并对照下游导入器做机械验证 |
 | mechanical-gate-design | skill | software-development | runtime-agnostic | hidden | `skills/engineering/mechanical-gate-design/` | 设计防退化输入的 fail-closed 门禁：拒绝空集通过、强制分页、解析标识、绑定裁决、纯函数守卫与结构化锚定 |
 | merge-research | skill | work-management | runtime-agnostic | hidden | `skills/research-writing/merge-research/` | 把重复的研究流并成一个项目，并修好绑定旧路径的记录 |
+| north-star | skill | software-development,work-management,self-management | runtime-agnostic | visible | `skills/gdd/north-star/` | 把模糊想法变成项目起点：一份简短设计文档加首批目标，满足七项结果清单，按对方的表达习惯写；只有交给 GDD 执行时才加 GDD 目标字段 |
 | privileged-host-handoff | skill | software-development,work-management | runtime-agnostic | hidden | `skills/engineering/privileged-host-handoff/` | 人工代跑特权主机：先探测能力、钉住要跑的文件、交付自包含带闸门的命令块、先 dry run 再执行、把贴回的输出当证据核对 |
 | release-verify | skill | software-development | runtime-agnostic | hidden | `skills/engineering/release-verify/` | 发版：先补 changelog、同一 commit 的门禁、分派、按版本号核 registry、单独获批的清理 |
 | report-claim-audit | skill | work-management,software-development | runtime-agnostic | hidden | `skills/research-writing/report-claim-audit/` | 审计报告声明和遗漏，或用任务清单、实际发布与部署锁定版本核查阶段收尾 |
@@ -98,6 +98,7 @@ targets:  runtime-agnostic | repo-only |
 |---|---|---|
 | hoa-retro | hoa-mine | `npx skills add wxxb789/hoa -g -s hoa-retro -s hoa-mine -y` |
 | hoa-skill-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-audit -s hoa-skill-create -y` |
+| north-star | define-goal | `npx skills add wxxb789/hoa -g -s north-star -s define-goal -y` |
 | sourced-analysis | claim-boundary | `npx skills add wxxb789/hoa -g -s sourced-analysis -s claim-boundary -y` |
 
 某次发布改名或退役了 skill 时：移除本仓库已不再提供的名称（由 `.harness/retired_skills.toml`
@@ -107,7 +108,7 @@ targets:  runtime-agnostic | repo-only |
 把你从其它来源安装的同名 skill 从命令中去掉：
 
 ```bash
-npx skills remove -g agent-harness-settings-parity agent-operating-contract-evolution ai-coding-agent-delegation arch-improvement-plan contract-bound-deliverables cross-agent-repair-routing delegated-work-acceptance design-an-interface design-md discord-rich-message dsh-headless-gdd evidence-backed-analytical-writing evidence-boundary-discipline find-nearby gdd-route-cc gdd-route-codex gdd-route-copilot gdd-route-dsh gdd-route-omo gdd-route-omp gdd-route-opencode gdd-route-pi generated-runtime-repairs ghc-decisions git-auto-sync-pipelines git-worktree-workflow github-code-review github-repo-management grounded-citations hermes-context-file-loading hermes-kanban hermes-models hermes-models-cutover hermes-ops-claim-verification hermes-runtime-repairs hermes-updates hoa-agent-retrieve hoa-introspect hoa-introspect-distill hoa-practice-mine hoa-practice-retro hoa-repo-reckoning hoa-skill-set-audit hoa-skill-work html-artifact inference-speed-attribution jupyter-live-kernel kanban-workflows m365-copilot-cdp measurement-campaign-evidence microsoft-office my-ado-cppr notes-to-prd ocr-and-documents official-document-verification omp-headless-orchestration ops-claim-verification package-release-verification plan-to-issues project-phase-closeout research-stream-consolidation reverse-alignment-loop review-revision-candidates rss-feeds rubric-hillclimb session-history-mining skill-library-curation skill-porting-and-publishing static-site-media-pipeline structural-validity-gates subagent-driven-development systematic-debugging teams-cdp to-issues to-prd web-performance-attribution whisper writing-plans
+npx skills remove -g agent-harness-settings-parity agent-operating-contract-evolution ai-coding-agent-delegation arch-improvement-plan contract-bound-deliverables core-design cross-agent-repair-routing delegated-work-acceptance design-an-interface design-md discord-rich-message dsh-headless-gdd evidence-backed-analytical-writing evidence-boundary-discipline find-nearby gdd-route-cc gdd-route-codex gdd-route-copilot gdd-route-dsh gdd-route-omo gdd-route-omp gdd-route-opencode gdd-route-pi generated-runtime-repairs ghc-decisions git-auto-sync-pipelines git-worktree-workflow github-code-review github-repo-management grounded-citations hermes-context-file-loading hermes-kanban hermes-models hermes-models-cutover hermes-ops-claim-verification hermes-runtime-repairs hermes-updates hoa-agent-retrieve hoa-introspect hoa-introspect-distill hoa-practice-mine hoa-practice-retro hoa-repo-reckoning hoa-skill-set-audit hoa-skill-work html-artifact inference-speed-attribution jupyter-live-kernel kanban-workflows m365-copilot-cdp measurement-campaign-evidence microsoft-office my-ado-cppr notes-to-prd ocr-and-documents official-document-verification omp-headless-orchestration ops-claim-verification package-release-verification plan-to-issues project-phase-closeout research-stream-consolidation reverse-alignment-loop review-revision-candidates rss-feeds rubric-hillclimb session-history-mining skill-library-curation skill-porting-and-publishing static-site-media-pipeline structural-validity-gates subagent-driven-development systematic-debugging teams-cdp to-issues to-prd web-performance-attribution whisper writing-plans
 ```
 
 > reflections 与 eval 结果属于文章 / 知识类，不在此索引。

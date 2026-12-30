@@ -10,9 +10,9 @@
 ## 为什么选择 HOA？两种工程模式 + 零开销保证
 
 1. **半自动模式（Semi-Auto，日常交互式工程）。** 面向真实软件工程难点的可组合、跨 harness skill：隔离验证探针（`verification-probes`）、fail-closed 机械门禁设计（`mechanical-gate-design`）、LLM 与浏览器延迟归因（`inference-latency`、`web-perf-audit`）、提交前/事故后密钥泄露审计（`secret-leak-audit`）、需求收敛（`spec-convergence`）与反向对齐检查点（`reverse-align`）——并与精选外部 skill 包（`ce-*`、`mattpocock/skills`、`backnotprop/pstack`）配合，通过 `hoa deps install` 一键安装。
-2. **全自动 GDD 模式（证据驱动模式交付：`Explore` / `Design` / `Deliver` / `Learn`）。** 将主动式核心设计（[`core-design`](skills/gdd/core-design/SKILL.md)）与验证优先滚动波目标（[`define-goal`](skills/gdd/define-goal/SKILL.md)，全周期上限 1 天）同 [`gdd`](docs/gdd.zh-CN.md) 的分阶段自治运行、操作者门禁和锁定 head SHA 合并相结合，仅在共享抖动或重复证据累积时触发 [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md)，而非按固定日历执行。
+2. **全自动 GDD 模式（证据驱动模式交付：`Explore` / `Design` / `Deliver` / `Learn`）。** 将项目起点（[`north-star`](skills/gdd/north-star/SKILL.md)：为任何项目写出设计文档和首批目标）与验证优先滚动波目标（[`define-goal`](skills/gdd/define-goal/SKILL.md)，全周期上限 1 天）同 [`gdd`](docs/gdd.zh-CN.md) 的分阶段自治运行、操作者门禁和锁定 head SHA 合并相结合，仅在共享抖动或重复证据累积时触发 [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md)，而非按固定日历执行。
 3. **C++ 零开销保证（Zero-Overhead Guarantee）。** 任何未启用的能力均产生 **0 prompt token、0 运行时延迟、0 schema 噪声**：
-   - **默认精简基座：** 44 个 HOA skill 中仅 6 个入口对模型可见（`core-design`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；其余 38 个通过 `disable-model-invocation: true` 与 Codex 旁路文件隐藏，但仍可按名称显式调用，并可按需通过 `Read ../<skill>/SKILL.md` 读取。
+   - **默认精简基座：** 44 个 HOA skill 中仅 6 个入口对模型可见（`north-star`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；其余 38 个通过 `disable-model-invocation: true` 与 Codex 旁路文件隐藏，但仍可按名称显式调用，并可按需通过 `Read ../<skill>/SKILL.md` 读取。
    - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-gdd`、`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`），未选分类占用 **0 字节 listing 预算**。
    - 零无条件上下文注入（绝不附带根目录 `GEMINI.md` 或 `contextFileName`）。
    - 外部编排器（[Orca](skills/gdd/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)）和决策 rubric（`hoa decide`）均严格按需启用。
@@ -152,7 +152,7 @@ hoa deps install --dry-run  # 仅预览精确的 `npx skills add` 命令
 
 ## 个人 Skill 基座与默认精简发现
 
-默认对模型可见的 HOA 基座是 6 个入口 skill：`core-design`、`define-goal`、`gdd`、
+默认对模型可见的 HOA 基座是 6 个入口 skill：`north-star`、`define-goal`、`gdd`、
 `hoa-skill-create`、`spec-convergence` 与 `verification-probes`（44 个 skill 中 6 个可见）。
 其余 38 个 HOA skill 都带有 `disable-model-invocation: true` 以及
 `agents/openai.yaml` 中的 `policy.allow_implicit_invocation: false`：遵循这些设置的宿主不会将
@@ -213,7 +213,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 完整目录与同级闭包安装命令见 [`index.zh-CN.md`](index.zh-CN.md)。
 [`llms.txt`](llms.txt) 仅列出核心指南与 6 个默认可见 skill，并非完整目录。
 
-- **`hoa-gdd`（`skills/gdd/`）** — 主动式核心设计与目标驱动交付（`core-design`、`define-goal`、内置全部 8 个 CLI 路由的 `gdd`、`gdd-consolidate`）。
+- **`hoa-gdd`（`skills/gdd/`）** — 项目起点与目标驱动交付（`north-star`、`define-goal`、内置全部 8 个 CLI 路由的 `gdd`、`gdd-consolidate`）。
 - **`hoa-engineering`（`skills/engineering/`）** — fail-closed 门禁（`mechanical-gate-design`）、隔离探针（`verification-probes`）、延迟与基准归因（`inference-latency`、`web-perf-audit`、`bench-evidence`）、安全与发布卫生（`secret-leak-audit`、`ssh-access-forensics`、`release-verify`、`upstream-tree-carry`、`git-auto-sync`、`site-media`）、委派验收与主机运维（`accept-handoff`、`harness-engineering`、`privileged-host-handoff`、`tmux-agent-control`、`dotnet-repo-workflow`）。
 - **`hoa-productivity`（`skills/productivity/`）** — 上游需求清晰与对齐（`spec-convergence`、`reverse-align`、`exact-deliverable`、`revise-candidate`）、跨 harness 配置与运行契约（`harness-parity`、`agent-contract`），以及显式调用的决策 rubric 与防空转控制（`rubric-judge`、`rubric-tune`、`spin-breaker`）。
 - **`hoa-research-writing`（`skills/research-writing/`）** — 有据分析写作与核查（`sourced-analysis`、`claim-boundary`、`report-claim-audit`、`llm-corpus-structuring`、`merge-research`、`writing`、`ghc-search`）。

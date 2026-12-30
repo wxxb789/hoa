@@ -22,10 +22,10 @@ from ..skill_rules import PersonalError as PersonalError
 from ..skill_rules import validate_slug as validate_slug
 
 DEFAULT_CAPABILITIES = (
-    "core-design",
     "define-goal",
     "gdd",
     "hoa-skill-create",
+    "north-star",
     "spec-convergence",
     "verification-probes",
 )

@@ -4,6 +4,56 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-30
+
+- **`north-star` replaces `core-design`:** one entry skill turns a vague idea, for any kind of
+  project, into a short design document and the first goals, or rethinks an existing project's
+  design. Instead of prescribing a process, it gives the model the outcome a great starting point
+  has (resources known or marked unknown, open decisions labelled with options, a first scope that
+  fits the resources, reuse or not building considered, goals a third party can judge with a
+  counterexample each, ordered priorities, and the person's register) and leaves the method to it.
+  - Why: a blinded benchmark on 20 simulated users (10 development, 10 sealed held-out cases;
+    any project type; Claude Sonnet 5.6 arms) compared plain prompting, three external
+    brainstorming skill sets, the old `core-design`, and four ways of adding the checklist. Giving
+    the checklist upfront was the only arm above the plain-prompting noise floor: +0.70
+    [+0.30, +1.00] on the sealed cases (GPT 6.3 Astra judge) and +0.72 [+0.33, +1.00] when Gemini 4
+    Carbon re-judged the same comparisons; every other arm, including the old `core-design`
+    (-0.15), stayed within ±0.25 of plain prompting. Its checklist overlaps the judges' rubric, a
+    risk the owner accepted.
+  - The packaged skill matches that arm. On the 10 development cases (20 sessions per arm), the
+    shipped skill scored +0.68 [+0.38, +0.90] against plain prompting. V3, the winning arm, re-run
+    the same day scored +0.53 [+0.10, +0.88]; the paired difference was +0.15 [-0.17, +0.50].
+    Mean session cost was $0.30 for the skill and $0.32 for V3. V3's first development run scored
+    +0.82, so the same arm moves by about 0.3 between runs. The first draft's safe-failure rule
+    said to mark a missing fact as unknown or assumed and never to invent a budget or a deadline.
+    Four of its 20 plans said their scope's fit "cannot be confirmed", and its pass rate on the
+    checklist's fit item was 70% against V3's 95%. The shipped rule asks for a working
+    assumption, labelled as assumed, with the first scope fitted to it; the fit item then passed
+    in 90–95% of plans over two judge passes. One item still passed less often than in V3:
+    open decisions labelled with options, 53% against 72% averaged over two judge passes, a
+    paired difference of -0.20 [-0.45, +0.03].
+  - Routing (`evals/trigger-cases.json`, 27 cases): a whole initiative whose contents and done
+    state are still open now routes to `north-star` (the case was renamed from
+    `route-boundaryless-goal-to-spec-first`). A new case keeps an undecided change to an existing
+    command on `spec-convergence`, with `north-star` as a distractor. The included pstack
+    `create-verification-skill` had a catalog reason that described a different skill. It now
+    states what the skill does: it generates a skill that drives the app the way a user does. With
+    the wrong reason, the judge sent a direct skill-creation request there. With the corrected
+    reason, three judge runs passed 26 of 27 cases. The one miss
+    (`no-trigger-simple-direct-bugfix` → `ce-debug`) also fails on `main`.
+  - Output: the named path, else the project's convention, else `docs/core-design.md` and
+    `docs/goals/0001-*.md` under the project root. GDD's goal fields (`Status:`, `Cycle Budget:`)
+    stay with `define-goal` and are added only when GDD runs the goals.
+  - `core-design` is retired (`.harness/retired_skills.toml`); its living-design and prototyping
+    references moved into `north-star`, and the challenge reference was dropped (the checklist's
+    reuse and open-decision items cover it). The default visible base is still six skills.
+  - `north-star` declares `define-goal` in `skill-dependencies.toml`, so its generated
+    `npx skills add` row installs both. It names `define-goal` instead of Read-linking it,
+    because a Read link from a capability that a personal entry loads breaks one-level
+    composition. `hoa personal init` and `update` now also follow declared dependencies when
+    staging a capability's closure; before, they followed only Read links. The shared declaration
+    reader is vendored into `src/hoa_cli/`.
+
 ## 2026-12-29
 
 - **`check.py` runs only what changed:** outside CI and without `--full`, the gate keys every result

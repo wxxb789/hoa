@@ -158,15 +158,27 @@
       ]
     },
     {
-      "id": "route-boundaryless-goal-to-spec-first",
+      "id": "route-boundaryless-initiative-to-north-star",
       "request": "我想把团队的发布流程改成全自动，目标定大一点，顺便把这季度的计划排出来。但现在连这件事该包含什么、什么算做完了都还没想清楚。",
+      "must_pick": [
+        "north-star"
+      ],
+      "distractors": [
+        "spec-convergence",
+        "define-goal",
+        "gdd"
+      ]
+    },
+    {
+      "id": "route-boundaryless-change-to-spec-first",
+      "request": "我们要给现有的数据导出命令加一个增量模式，但什么算增量、什么结果算导出成功、哪些情况不管，现在都还没定。",
       "must_pick": [
         "spec-convergence"
       ],
       "distractors": [
-        "grilling",
+        "north-star",
         "define-goal",
-        "gdd"
+        "grilling"
       ]
     },
     {
@@ -206,10 +218,10 @@
       ]
     },
     {
-      "id": "route-vague-product-idea-to-core-design",
+      "id": "route-vague-product-idea-to-north-star",
       "request": "I have a rough idea for a team incident triage dashboard, and I am not even sure we should build a new web app vs simplifying our CLI alerts. Challenge my framing, sketch a couple of materially different options with a quick interactive mockup I can react to, and capture the living Core Design.",
       "must_pick": [
-        "core-design"
+        "north-star"
       ],
       "distractors": [
         "spec-convergence",
@@ -218,15 +230,27 @@
       ]
     },
     {
-      "id": "route-brownfield-evolution-to-core-design",
+      "id": "route-brownfield-evolution-to-north-star",
       "request": "Our existing search indexer has accumulated two competing caching layers and users keep hitting stale results. Help me audit the shipped behavior, challenge whether we should consolidate or delete one layer, prototype the migration seam, and update our living Core Design invariants.",
       "must_pick": [
-        "core-design"
+        "north-star"
       ],
       "distractors": [
         "codebase-design",
         "spec-convergence",
         "gdd-consolidate"
+      ]
+    },
+    {
+      "id": "route-non-software-idea-to-north-star",
+      "request": "I keep thinking about turning my grandmother's recipes into a small cookbook for the family, maybe selling a few copies at the market, but I have no idea where to start or how much it would cost.",
+      "must_pick": [
+        "north-star"
+      ],
+      "distractors": [
+        "define-goal",
+        "writing",
+        "spec-convergence"
       ]
     },
     {
@@ -236,7 +260,7 @@
         "none"
       ],
       "distractors": [
-        "core-design",
+        "north-star",
         "define-goal",
         "gdd"
       ]
