@@ -123,8 +123,10 @@ on demand and are not required. There is no release job.
 
 Python 3.14 and the Python harness dependencies are locked in root `pyproject.toml` + `uv.lock`.
 Before running the local gate, [build the native PEP 723 parser](../.harness/README.md#dependencies)
-with the pinned Rust toolchain and Cargo. Then run the default gate (matching CI `test`):
-`uv run --locked python .harness/check.py` (or select `--group core` or `--group evals`).
+with the pinned Rust toolchain and Cargo. Then run the default gate:
+`uv run --locked python .harness/check.py` (or select `--group core` or `--group evals`). Locally it
+reuses passes for byte-identical inputs and runs only the test files whose inputs changed; CI, and
+`--full` locally, run every check and every test (see [`.harness/README.md`](../.harness/README.md#fast-local-gate)).
 
 | Job | Command / Scope | Protects |
 |---|---|---|

@@ -13,7 +13,44 @@ uv run --locked python .harness/check.py --group gdd-observer   # Paseo gdd-obse
 uv run --locked python .harness/check.py --group cli-harness    # hoa_cli and .harness/tests fast suite (Windows CI job)
 uv run --locked python .harness/check.py --list                 # list check ids, groups, and titles
 uv run --locked python .harness/check.py --json                 # machine-readable report (schema_version: 1)
+uv run --locked python .harness/check.py --full                 # every check and every test file, as CI runs them
 ```
+
+## Fast local gate
+
+Outside CI and without `--full`, the gate does only the work the working tree needs:
+
+- **Content addresses.** A scratch index lists every tracked and untracked, non-ignored file, and one
+  `git hash-object --no-filters` gives each the blob id of its bytes on disk, with no end-of-line
+  conversion or clean filter (the real index and the tree are untouched). Keys are built from blob
+  ids, so invalidation is exact: the same bytes give the same key, any edited byte gives a new one,
+  and nothing expires by time.
+- **Pure checks** (`pure=True` in the registry) read only the working tree and the real index. A pass
+  is stored under the tree, the index, the interpreter, the installed distributions, the keyed
+  environment and the private denylist, and reused while all of them are unchanged. A check that
+  names its `entry` scripts (the verdict matrix, the mutation harness) is keyed by the content of
+  everything those scripts reach instead, so an unrelated edit does not re-run it. Editing a checker
+  changes its key, because the checker is a file in the tree.
+- **Affected tests.** `lib/affected.py` builds a dependency graph from the Python sources (imports,
+  files named in string literals, `sys.path`-loaded modules, `conftest.py`), parsing only files whose
+  blob changed. A test file re-runs when any file it can reach changed since it last passed. Tests
+  that scan whole directories are listed in `affected.SCANS` with the globs they read, and tests that
+  list directories in `affected.LISTS` (adding or removing a match re-runs them); pytest's
+  configuration files above a test are its inputs too. The graph and those lists were checked
+  against full-suite runs that logged every file each test opened and every directory it listed
+  (zero misses) and against per-test coverage.
+- **Checks run concurrently**; results print in registry order.
+- Only passes are stored, and only when a second snapshot after the run equals the first, so an
+  edit or commit made during a run is never recorded as passing. A run that sets history bounds
+  (`PR_BASE_SHA`, `PUSH_BEFORE`, ...) also keys on the commits they and HEAD resolve to.
+
+Not cached (always run): `pep723-imports` (reads the native parser outside the tree) and
+`skill-revisions` (compares with `origin/main`). CI-only locally: `secrets` (gitleaks; CI requires it
+on every push and PR, and the local privacy scan covers keys, tokens and home paths). `--list` marks
+each check's `scope`.
+
+Cache: `${XDG_CACHE_HOME:-~/.cache}/hoa/check/` (Windows: `%LOCALAPPDATA%/cache/hoa/check/`);
+`HOA_CHECK_CACHE_DIR` overrides it and an empty value turns it off. Deleting it is always safe.
 
 CWD-independent: resolves the repository root from `__file__` (works from repo root, any subdirectory, or `$TEMP` via `uv run --locked --project <repo> python <repo>/.harness/check.py`).
 
@@ -72,6 +109,7 @@ fails too, so delete it in the change that shrinks the file.
 - Each `CheckSpec` declares when it is required with `required_when(ctx)` (default: always). `CheckContext` reads `CI` and
   `GITHUB_EVENT_NAME` once; `--list` and the verdict both use the same predicate.
 - Exit codes: `0` pass, `1` check failure (or zero executed checks), `2` usage or harness setup error
+- `CI=true`, `--ci` and `--full` run every check and every test file with no cache.
 
 ## CI Wiring & Platform Limits
 

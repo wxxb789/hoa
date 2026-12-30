@@ -112,8 +112,10 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 
 Python 3.14 与 harness 的 Python 依赖锁定在根目录 `pyproject.toml` + `uv.lock`。
 先使用固定版本的 Rust 工具链和 Cargo [构建原生 PEP 723 解析器](../.harness/README.md#dependencies)，
-再在本地运行默认门禁（与 CI `test` 一致）：
-`uv run --locked python .harness/check.py`（也可选择 `--group core` 或 `--group evals`）。
+再在本地运行默认门禁：
+`uv run --locked python .harness/check.py`（也可选择 `--group core` 或 `--group evals`）。本地运行时，
+输入逐字节未变的检查复用上次通过结果，只运行输入有变化的测试文件；CI 以及本地 `--full` 运行全部检查与全部测试
+（见 [`.harness/README.md`](../.harness/README.md#fast-local-gate)）。
 
 | Job | 命令 / 范围 | 检查内容 |
 |---|---|---|

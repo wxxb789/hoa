@@ -74,8 +74,8 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 - No mutation harnesses or self-tests of test infrastructure unless they clear the irreversible-harm bar.
   The gdd merge-gate mutation harness clears it: a fail-open merge gate means an irreversible merge.
 - New Python tests are `test_*.py` unittest or pytest files; `python -m pytest` collects them with no
-  registration. Run the unified repo gate with `uv run --locked python .harness/check.py` (see
-  [`.harness/README.md`](.harness/README.md)).
+  registration. Run the unified repo gate with `uv run --locked python .harness/check.py`; locally it
+  runs only what changed, `--full` (and CI) runs everything (see [`.harness/README.md`](.harness/README.md)).
 
 ## Composition contracts
 
