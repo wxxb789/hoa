@@ -737,26 +737,33 @@ def test_add_capability_validates_projected_graph(tmp_path: Path, defect: str) -
         assert not (host / "beta-cap").exists()
 
 
-@pytest.mark.parametrize("in_source", [True, False])
-def test_init_stages_a_declared_sibling_that_no_markdown_links(
-    tmp_path: Path, in_source: bool
+@pytest.mark.parametrize(
+    ("dep_in_source", "declared_path", "missing"),
+    [
+        (True, "SKILL.md", None),
+        (False, "SKILL.md", "dep/SKILL.md"),
+        (True, "references/required.md", "dep/references/required.md"),
+    ],
+)
+def test_init_stages_a_declared_sibling_only_when_its_file_exists(
+    tmp_path: Path, dep_in_source: bool, declared_path: str, missing: str | None
 ) -> None:
-    source = _source(tmp_path, "alpha-cap", *(("dep",) if in_source else ()))
+    source = _source(tmp_path, "alpha-cap", *(("dep",) if dep_in_source else ()))
     (next(source.glob("skills/*/alpha-cap")) / "skill-dependencies.toml").write_text(
-        '[[dependencies]]\nskill = "dep"\npath = "SKILL.md"\n', encoding="utf-8"
+        f'[[dependencies]]\nskill = "dep"\npath = "{declared_path}"\n', encoding="utf-8"
     )
     host = tmp_path / "host"
     code, out, err = _run_cli(
         "personal", "init", "--name", "my-flow", "--dest", host,
         "--source", source, "--capability", "alpha-cap", "--json",
     )
-    if in_source:
+    if missing is None:
         assert code == 0, err
         assert json.loads(out)["capabilities_closure"] == ["alpha-cap", "dep"]
         assert (host / "dep" / "SKILL.md").is_file()
     else:
         assert code != 0
-        assert "missing from the source catalog: dep" in json.loads(out)["error"]
+        assert f"missing from the source catalog: {missing}" in json.loads(out)["error"]
         assert not host.exists()
 
 

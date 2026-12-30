@@ -11,7 +11,7 @@ from typing import Any, Callable, Sequence
 
 import yaml
 
-from ..skill_dependencies import read_dependencies
+from ..skill_dependencies import is_dependency_file, read_dependencies
 from ..skill_rules import composition_lines
 from . import HOSTS
 from .entry import entry_config, render_entry, render_sidecar, update_entry
@@ -177,19 +177,26 @@ def _referenced_sibling_names(skill_dir: Path) -> set[str]:
 def _declared_sibling_names(
     skill_dir: Path, catalog: dict[str, CatalogSkill]
 ) -> set[str]:
-    """Declared sibling skills, each required to exist in the source catalog."""
+    """Declared sibling skills; each must supply its declared file in the source catalog."""
     try:
-        dependencies = read_dependencies(skill_dir)
+        dependencies = read_dependencies(skill_dir) or ()
     except ValueError as error:
         raise PersonalError(str(error)) from error
-    names = {dependency.skill for dependency in dependencies or ()}
-    missing = sorted(names - catalog.keys())
+    missing = sorted(
+        f"{dependency.skill}/{dependency.path}"
+        for dependency in dependencies
+        if dependency.skill not in catalog
+        or not is_dependency_file(
+            catalog[dependency.skill].path.joinpath(*dependency.path.parts),
+            catalog[dependency.skill].path,
+        )
+    )
     if missing:
         raise PersonalError(
             f"{skill_dir / 'skill-dependencies.toml'}: declared dependencies "
             f"missing from the source catalog: {', '.join(missing)}"
         )
-    return names
+    return {dependency.skill for dependency in dependencies}
 
 
 def _closure_names(
