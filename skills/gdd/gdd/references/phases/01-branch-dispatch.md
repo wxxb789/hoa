@@ -1,5 +1,18 @@
 # Phase 1 — branch and dispatch
 
+## Delivery-pipeline cost gate — once per chain, before the first feature goal
+
+A chain starts only on a pipeline that can carry it. Before the first `implement` dispatch, read the
+required CI workflow's completed runs (`gh run list --workflow <ci-workflow> --status completed
+--limit 50 --json conclusion,event,headBranch,startedAt,updatedAt`): the failed + cancelled share
+across them, and the median wall clock of the completed push runs whose `headBranch` is the base. If
+the median exceeds `ci_budget` or the waste exceeds `ci_waste`, CI is the first goal: fix it before
+feature goals. Read both thresholds with the same resolver as every gdd value
+(`uv run scripts/skill_config.py --skill gdd --key ci_budget`, then `ci_waste`); their defaults are
+in [SKILL.md](../../SKILL.md#configuration). Record the measured numbers in the dispatch line.
+
+## Branch and dispatch
+
 0. Read the contract before anything else: every "Done when" clause and negative control in the goal
    file is binding, the accepted design doc owns the mechanism (do not reopen a decided dependency),
    and the shipped predecessor's completion record tells you what already exists, its residual limits,
@@ -11,6 +24,12 @@
    On a dirty tree without a baseline it refuses. Review the dirt, resolve the scope tool with
    `uv run scripts/gdd.py scope`, then explicitly run
    `uv run "<scope-tool>" snapshot --repo <path> --label <goal>` to record the approved baseline.
+   A goal contract that ships in its implementation PR is committed on the branch **after** this
+   snapshot: snapshot the clean branch at `origin/main`, commit the contract, then dispatch. A
+   contract committed first becomes the baseline, and `gdd.py commit` refuses with
+   `BASELINE_MISMATCH`. The increment that adds the contract closes it in place (set `Status:
+   completed`; gdd treats that as not-ready); moving a contract added in the same range is refused
+   (`SEAL_FAILED` / transient `SCOPE_DRIFT`), so archive it in a later goal's branch.
    Report the count of pre-existing dirty paths in the dispatch line — they are not part of this
    increment. Refuse to dispatch on a dirty submodule or nested repository; resolve it first.
 3. Dispatch one implementation run carrying the goal file, the repo's contract docs, the most recent

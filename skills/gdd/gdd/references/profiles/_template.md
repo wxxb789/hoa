@@ -72,7 +72,8 @@ evidence blocks older passing evidence. If there is **no review lane**, state `n
 
 Where the evidence record lives, what counts as a fair baseline, what must be measured twice, how a
 negative decision is recorded, and any repo-specific measurement trap (e.g. a helper that must be used
-instead of a `Count()` that consumes the enumerator).
+instead of a `Count()` that consumes the enumerator). State where generated evidence is kept and how
+long CI retains its artifacts, so a verdict stays reproducible.
 
 ## 10. Release and deploy
 
