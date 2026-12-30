@@ -57,8 +57,6 @@ class CheckContext:
         ).strip()
         # Test files a `tests` check runs instead of its targets (the fast gate's affected set).
         self.only: tuple[str, ...] | None = None
-        # Where a `tests` check writes its JUnit report, for per-file results (fast gate only).
-        self.junit: Path | None = None
         self._tracked_files: tuple[str, ...] | None = None
         self._working_tree_files: tuple[str, ...] | None = None
         self._skill_dirs: tuple[Path, ...] | None = None

@@ -26,7 +26,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ElementTree
 from collections.abc import Generator, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,7 +54,7 @@ def fresh_bytecode() -> Generator[None]:
     Python and pytest reuse a `.pyc` while its source keeps the size and the modification second it
     was compiled from, so a same-size edit within that second runs the old code, and a pass would be
     stored under the new bytes. The run reads and writes bytecode in an empty directory instead.
-    (Modules imported before the run, such as the checkers, are already loaded.)
+    (`check.py` run as a script does the same for its own imports, before `main` starts.)
     """
     saved = sys.pycache_prefix, os.environ.get(gate_cache.PYCACHE_ENV)
     with tempfile.TemporaryDirectory(
@@ -185,31 +184,3 @@ class Fast:
         for key, detail in self.pending:
             self.cache.record(key, detail)
         return True
-
-
-def passed_files(report: Path, files: Iterable[str], *, run_passed: bool) -> list[str]:
-    """The test `files` that passed in `report`, the JUnit file of one finished pytest run.
-
-    A file with a failure or error never passes. When the whole run passed, every file passed,
-    including a `test_*.py` that defines no pytest cases (a standalone script such as the verdict
-    matrix); otherwise a file passes only when it ran at least one case.
-    """
-    files = list(files)
-    try:
-        cases = list(ElementTree.parse(report).getroot().iter("testcase"))
-    except OSError, ElementTree.ParseError:
-        return files if run_passed else []
-    ran: set[str] = set()
-    bad: set[str] = set()
-    for case in cases:
-        name = (case.get("file") or "").replace("\\", "/")
-        ran.add(name)
-        if case.find("failure") is not None or case.find("error") is not None:
-            bad.add(name)
-    if run_passed:
-        return [f for f in files if f not in bad]
-    # pytest names the file that defines a case, which is not always the file that ran it (an
-    # inherited `test_*` method). A failure outside `files` cannot be attributed, so nothing passes.
-    if bad - set(files):
-        return []
-    return [f for f in files if f in ran and f not in bad]

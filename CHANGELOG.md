@@ -16,9 +16,11 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   check and every test with no cache, as before. Locally, `secrets` (gitleaks) is CI-only.
   - A stored pass always comes from the bytes on disk. Neither git's index stat cache nor
     Python's bytecode cache trusts a file by its size and whole-second modification time: the
-    scratch index starts empty, so every file is hashed, and each run compiles into its own
-    `PYTHONPYCACHEPREFIX`. Before this, a same-size edit within one second could run the old
-    code and store its pass under the new bytes.
+    scratch index starts empty, so every file is hashed, and each run, including the gate's own
+    imports of its checkers, compiles into its own `PYTHONPYCACHEPREFIX`. Before this, a same-size
+    edit within one second could run the old code and store its pass under the new bytes.
+  - A test check stores passes for its affected files only when the whole narrowed run passed: a
+    failing run can stop early (`-x`) and its report credits an inherited case to the defining file.
   - Keys also cover pytest's configuration files above each test, and every `PYTHON*`,
     `PYTEST_*`, `XDG_*`, `HOA_*` and `GDD_*` variable (plus `PATH`, `HOME`, `USERPROFILE`), so
     `PYTEST_ADDOPTS` selecting a subset never counts as the full run. Code that reads or lists

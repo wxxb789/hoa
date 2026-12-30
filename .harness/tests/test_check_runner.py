@@ -35,7 +35,13 @@ def _capture_main(
 ) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
-    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+    # With the default cache directory, `main` would start a fast session on the real repository
+    # (hashing the whole tree) from inside the suite; these cases are about the runner, not the gate.
+    with (
+        contextlib.redirect_stdout(stdout),
+        contextlib.redirect_stderr(stderr),
+        mock.patch.dict(os.environ, {"HOA_CHECK_CACHE_DIR": ""}),
+    ):
         if checks is None:
             rc = check_runner.main(argv, root=root)
         else:
@@ -106,9 +112,7 @@ class CheckRunnerTests(unittest.TestCase):
                 str(HARNESS_DIR),
             ],
             cwd=tempfile.gettempdir(),
-            # The default cache directory would start a fast session on the real repository from
-            # inside the suite; this case is about the runner, not the gate.
-            env={**os.environ, "HOA_CHECK_CACHE_DIR": ""},
+            env={**os.environ, "HOA_CHECK_CACHE_DIR": ""},  # as in `_capture_main`
             capture_output=True,
             text=True,
             encoding="utf-8",

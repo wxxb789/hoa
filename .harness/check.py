@@ -16,6 +16,14 @@ from pathlib import Path
 
 HARNESS_DIR = Path(os.path.realpath(__file__)).parent
 REPO_ROOT = HARNESS_DIR.parent
+if __name__ == "__main__":
+    # The checkers are imported here, before `main` starts. A `.pyc` that still matches an edited
+    # source's size and modification second would run the old checker and store its pass under the
+    # new bytes, so this process compiles every module it imports from now on afresh.
+    _BYTECODE = tempfile.TemporaryDirectory(
+        prefix="hoa-pyc-", ignore_cleanup_errors=True
+    )
+    sys.pycache_prefix = _BYTECODE.name
 for _p in (HARNESS_DIR, HARNESS_DIR / "lib", HARNESS_DIR / "checks", REPO_ROOT / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
@@ -64,7 +72,7 @@ from lib.result import (  # noqa: E402
     on_pull_request,
     outcome_to_result as _outcome_to_result,
 )
-from lib.fastgate import Fast, fresh_bytecode, passed_files  # noqa: E402
+from lib.fastgate import Fast, fresh_bytecode  # noqa: E402
 
 SCHEMA_VERSION = 1
 MAX_TOTAL_FAILURE_LINES = 120
@@ -312,30 +320,29 @@ def _pytest(
     timeout: float = PYTEST_CMD_TIMEOUT_SECS,
     parallel: bool = True,
 ) -> Callable[[CheckContext], CheckResult]:
-    """A pytest run over `targets`; `ctx.only` narrows it to test files, `ctx.junit` records results."""
+    """A pytest run over `targets`; `ctx.only` narrows it to the fast gate's affected test files."""
 
     def _runner(ctx: CheckContext) -> CheckResult:
         selected = targets if ctx.only is None else ctx.only
         if not selected:
             return CheckResult("PASS", "no affected test files")
         workers = "4" if sys.platform == "win32" else "auto"
-        # A full run spreads across workers however its targets are spelled; a narrowed run keeps
-        # its few files in one process, where worker start-up would cost more than it saves.
+        # A full run always spreads across workers (`evals` is a single directory); a narrowed run
+        # of one file stays in one process, where worker start-up costs more than it saves.
         spread = (
             ["-n", workers, "--dist", "load"]
             if parallel and (ctx.only is None or len(selected) > 1)
             else []
         )
-        report = (
-            []
-            if ctx.junit is None
-            else ["-o", "junit_family=xunit1", f"--junitxml={ctx.junit}"]
-        )
         outcome = _run_cmd(
-            [sys.executable, "-m", "pytest", "-q", *spread, *report, *selected],
+            [sys.executable, "-m", "pytest", "-q", *spread, *selected],
             cwd=ctx.root,
             timeout=timeout,
         )
+        if ctx.only is not None and outcome.returncode == 5:
+            # pytest found no cases: the affected files define none (the verdict matrix is a script
+            # its own check runs), and a full run passes them the same way.
+            return CheckResult("PASS", "no test cases in the affected test files")
         return _outcome_to_result(outcome, ok_fallback="pytest passed", tail=True)
 
     return _runner
@@ -696,24 +703,16 @@ def _fast_run(spec: CheckSpec, ctx: CheckContext, fast: Fast) -> CheckResult:
             )
         narrowed = CheckContext(ctx.root, ci=ctx.ci, event=ctx.event)
         narrowed.only = tuple(stale)
-        with tempfile.TemporaryDirectory(prefix="hoa-junit-") as tmp:
-            narrowed.junit = Path(tmp) / "junit.xml"
-            raw = spec.run(narrowed)
-            # A file passes when the run finished and the report shows its tests and no failure in
-            # it, so one failing file does not hold back the others' passes.
-            fast.passed_tests(
-                []
-                if raw.setup_error
-                else passed_files(
-                    narrowed.junit, stale, run_passed=raw.status == "PASS"
-                )
-            )
-        if raw.status == "PASS":
-            raw = replace(
-                raw,
-                detail=f"{raw.detail} ({len(stale)} of {total} test files affected)",
-            )
-        return raw
+        raw = spec.run(narrowed)
+        # Only a run that passed ran every case of every file. A failing run can stop early (`-x`),
+        # and its report credits an inherited case to the file that defines the method, not the
+        # file that ran it, so it stores no pass at all.
+        if raw.status != "PASS" or raw.setup_error:
+            return raw
+        fast.passed_tests(stale)
+        return replace(
+            raw, detail=f"{raw.detail} ({len(stale)} of {total} test files affected)"
+        )
     if not spec.pure:
         return spec.run(ctx)
     key = fast.check_key(spec.id, spec.entry)

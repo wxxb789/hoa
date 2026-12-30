@@ -7,9 +7,11 @@ test, and a pure check that counts its runs, then drives `check.main` the way a 
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
+import py_compile
 import subprocess
 import sys
 import time
@@ -217,6 +219,36 @@ def test_environment_that_steers_pytest_is_part_of_the_key(
     assert gate(repo, [])["tests"]["status"] == "FAIL"
 
 
+def test_a_failing_run_stores_no_pass_even_for_a_file_whose_cases_passed(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Cases run in name order across files, and `-x` stops at the first failure: test_a.py has passed
+    # test_1 and not yet run test_3 when test_b.py's test_2 fails.
+    for rel, text in {
+        "tests/conftest.py": "def pytest_collection_modifyitems(items):\n    items.sort(key=lambda i: i.name)\n",
+        "tests/test_a.py": "def test_1() -> None:\n    pass\n\n\ndef test_3() -> None:\n    assert False\n",
+        "tests/test_b.py": "def test_2() -> None:\n    assert False\n",
+    }.items():
+        (repo / rel).write_bytes(text.encode())
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
+    assert gate(repo, [])["tests"]["status"] == "FAIL"
+    (repo / "tests" / "test_b.py").write_bytes(b"def test_2() -> None:\n    pass\n")
+    assert gate(repo, [])["tests"]["status"] == "FAIL", "test_a.py's test_3 never ran"
+
+
+def test_a_test_file_that_defines_no_cases_passes_when_it_is_the_only_one_affected(
+    repo: Path,
+) -> None:
+    # A script that its own check runs, like the verdict matrix.
+    script = repo / "tests" / "test_script.py"
+    script.write_bytes(b'"""pytest collects nothing here."""\n')
+    gate(repo, [])
+    script.write_bytes(script.read_bytes() + b"# edited\n")
+    tests = gate(repo, [])["tests"]
+    assert tests["status"] == "PASS", tests
+    assert "1 of 3 test files affected" in str(tests["detail"])
+
+
 @pytest.mark.parametrize(
     ("table", "owner", "pattern", "change", "reruns"),
     [
@@ -241,6 +273,43 @@ def test_trees_a_test_reads_or_lists_are_inputs(
     (repo / change).write_bytes(b"changed\n")
     detail = str(gate(repo, [])["tests"]["detail"])
     assert ("1 of 2 test files affected" in detail) is reruns
+
+
+def test_the_gate_imports_its_checkers_from_their_bytes_not_a_matching_stale_pyc(
+    tmp_path: Path,
+) -> None:
+    # Bytecode compiled from other code but stamped with the checker's size and modification second,
+    # in the bytecode directory the gate is started with: Python would load it as current.
+    source = HARNESS_DIR / "checks" / "check_file_size.py"
+    stat = source.stat()
+    body = b"raise SystemExit('stale bytecode ran')\n"
+    stale = tmp_path / "stale.py"
+    stale.write_bytes(body + b"#" * (stat.st_size - len(body) - 1) + b"\n")
+    os.utime(stale, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    prefix = tmp_path / "pyc"
+    saved, sys.pycache_prefix = sys.pycache_prefix, str(prefix)
+    try:
+        cfile = importlib.util.cache_from_source(str(source))
+    finally:
+        sys.pycache_prefix = saved
+    py_compile.compile(
+        str(stale),
+        cfile=cfile,
+        doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+    )
+    run = subprocess.run(
+        [sys.executable, str(HARNESS_DIR / "check.py"), "--list"],
+        env={
+            **os.environ,
+            "PYTHONPYCACHEPREFIX": str(prefix),
+            "HOA_CHECK_CACHE_DIR": "",
+        },
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert run.returncode == 0, run.stderr
 
 
 def test_editing_a_checker_reruns_its_entries(repo: Path) -> None:
