@@ -1,9 +1,9 @@
 # Goal 0022 — Live run view in `state.json`
 
-Status: ready
+Status: completed
 Cycle Budget: 4-8h (justified: every built-in route must report the same live fields, or moving `tail` and the observer to `state.json` regresses the routes left out; max 24h full cycle)
 Prerequisite: none
-Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md) §3
+Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../../plans/2026-12-27-session-log-decoders-design.md) §3
 
 ## Purpose & Intended Advance
 

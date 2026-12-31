@@ -20,13 +20,13 @@ completion evidence in Git history, `evals/results/`, or `docs/evidence/`.
 | [0012 — verification-first rolling-wave `define-goal` & 1-day cycle guards](archive/0012-verification-first-define-goal.md) | archived 2026-12-22 | PR #279 (`c30b437`) |
 | [0013 — mode-driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), signal interrupts & neighbor ownership](archive/0013-mode-driven-gdd-and-ownership.md) | archived 2026-12-22 | PR #280 (`fd00590`) |
 | [0014 — fresh-context behavioral trials, prototype iteration & isolated install smoke](archive/0014-behavioral-trials-and-install-smoke.md) | archived 2026-12-22 | [`evals/results/2026-12-22-core-design-gdd-modes.md`](../../evals/results/2026-12-22-core-design-gdd-modes.md) |
-| [0015 — Session Event seam and the Antigravity decoder](0015-session-event-seam-and-agy-decoder.md) | ready | — |
-| [0016 — Claude Code decoder and Subagent Sessions](0016-claude-decoder-and-subagents.md) | provisional | — |
-| [0017 — Python 3.14 baseline](0017-python-3-14-baseline.md) | ready | — |
-| [0018 — Codex decoders: rollout (plain and zstd) and thread store](0018-codex-decoders.md) | provisional | — |
-| [0019 — OMP and Pi decoders](0019-omp-pi-decoders.md) | provisional | — |
+| [0015 — Session Event seam and the Antigravity decoder](archive/0015-session-event-seam-and-agy-decoder.md) | archived 2026-12-31 | PR #346 (`af0e158`) |
+| [0016 — Claude Code decoder and Subagent Sessions](archive/0016-claude-decoder-and-subagents.md) | archived 2026-12-31 | PR #351 (`939bc98`) |
+| [0017 — Python 3.14 baseline](archive/0017-python-3-14-baseline.md) | archived 2026-12-31 | PR #344 (`8262701`) |
+| [0018 — Codex decoders: rollout (plain and zstd) and thread store](archive/0018-codex-decoders.md) | archived 2026-12-31 | PR #358 (`e461cbb`) |
+| [0019 — OMP and Pi decoders](archive/0019-omp-pi-decoders.md) | archived 2026-12-31 | PR #349 (`e121554`) |
 | [0020 — Retire Cursor support](archive/0020-retire-cursor-support.md) | archived 2026-12-28 | PR #325 (`2454ee6`) |
-| [0021 — Unified Session identity and schema-only error detection](0021-unified-session-identity.md) | provisional | — |
-| [0022 — Live run view in `state.json`](0022-live-run-view-in-state.md) | ready | — |
-| [0023 — The Paseo `gdd-observer` reads the live view from `state.json`](0023-observer-reads-state.md) | provisional | — |
-| [0024 — GDD stops saving Host stdout](0024-stop-saving-host-stdout.md) | provisional | — |
+| [0021 — Unified Session identity and schema-only error detection](archive/0021-unified-session-identity.md) | archived 2026-12-31 | PR #364 (`ee2e3ba`) |
+| [0022 — Live run view in `state.json`](archive/0022-live-run-view-in-state.md) | archived 2026-12-31 | PR #343 (`d32641c`) |
+| [0023 — The Paseo `gdd-observer` reads the live view from `state.json`](archive/0023-observer-reads-state.md) | archived 2026-12-31 | PR #345 (`f2077cc`) |
+| [0024 — GDD stops saving Host stdout](archive/0024-stop-saving-host-stdout.md) | archived 2026-12-31 | PR #350 (`877760c`) |

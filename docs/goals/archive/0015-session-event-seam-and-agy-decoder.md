@@ -1,9 +1,9 @@
 # Goal 0015 — Session Event seam and the Antigravity decoder
 
-Status: ready
+Status: completed
 Cycle Budget: 4-8h (justified: the seam is proven only when a real decoder feeds all three consumers, so the event vocabulary, shared tool pairing, and the Antigravity decoder land together; max 24h full cycle)
 Prerequisite: none
-Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md)
+Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../../plans/2026-12-27-session-log-decoders-design.md)
 
 ## Purpose & Intended Advance
 
