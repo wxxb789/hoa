@@ -8,6 +8,9 @@ versions.
 
 ## 2026-12-31
 
+- The `gdd` skill package no longer carries the test suite's Windows no-window guard. It moved to
+  `.harness/pytest/nowindow/`, and a pytest plugin that `pytest.ini` loads replaces the root
+  `conftest.py`.
 - **Every skill now ships hidden, including `north-star`, `define-goal`, `gdd`, `hoa-skill-create`,
   `spec-convergence` and `verification-probes`:** install them all and
   [invoke one by name](README.md#invoke-a-skill-by-name). To have the model pick one up again, run

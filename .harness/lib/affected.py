@@ -425,6 +425,9 @@ SCANS: dict[str, tuple[str, ...]] = {
     "tests/hoa_cli/test_personal.py": ("skills/**",),
     "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
     "tests/hoa_cli/test_personal_third_party.py": ("skills/change-delivery/**",),
+    # `pytest.ini` loads the suite plugin by name (`-p hoa_suite`): no import shows that every test
+    # runs under it and its no-window guard.
+    "pytest.ini": (".harness/pytest/**",),
 }
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import codecs
+import importlib.util
 import io
 import json
 import os
@@ -288,11 +289,12 @@ def _resolve_local_module(
 
 
 def _is_local_namespace_pkg(name: str, extra_dirs: tuple[Path, ...]) -> bool:
-    for candidate_dir in extra_dirs:
-        sub = candidate_dir / name
-        if sub.is_dir() and any(sub.glob("*.py")):
-            return True
-    return False
+    if not any(any((base / name).glob("*.py")) for base in extra_dirs):
+        return False
+    # Python imports a directory without `__init__.py` only when no installed module has its name:
+    # `.harness/pytest/` does not stand in for pytest.
+    spec = importlib.util.find_spec(name)
+    return spec is None or spec.origin in (None, "namespace")
 
 
 def _third_party_imports(

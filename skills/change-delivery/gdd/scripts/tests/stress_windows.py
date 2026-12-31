@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[4]  # the source checkout: pytest.ini and the no-window guard
 sys.path.insert(0, str(HERE.parent))
 import gdd_process
 
@@ -98,7 +99,7 @@ def main():
     print(f"Diagnostics: {out}", flush=True)
     guard_log = Path(os.environ.setdefault("NOWINDOW_GUARD_LOG", str(out / "guard.log")))
     env = dict(os.environ)
-    guard = str(HERE / "nowindow")
+    guard = str(ROOT / ".harness" / "pytest" / "nowindow")
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (env.get("PYTHONPATH"), guard)))
     deadline = time.monotonic() + RUN_TIMEOUT
     for iteration in range(1, ROUNDS + 1):
@@ -125,7 +126,7 @@ def main():
                     # pytest child. Keep it as a stack dump, with the round bounded separately.
                     result = gdd_process.run(
                         [sys.executable, "-m", "pytest", "-vv", "-x", "--durations=0",
-                         "-c", str(HERE.parents[4] / "pytest.ini"), *(str(source / case) for case in CASES)],
+                         "-c", str(ROOT / "pytest.ini"), *(str(source / case) for case in CASES)],
                         env={**env, "TEMP": str(tmp), "TMP": str(tmp), "PYTHONDONTWRITEBYTECODE": "1"},
                         stdout=stream, stderr=stream, timeout=timeout)
                     code, outcome = result.returncode, f"pytest exit {result.returncode}"

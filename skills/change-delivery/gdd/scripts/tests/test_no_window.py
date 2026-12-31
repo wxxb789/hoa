@@ -31,7 +31,6 @@ def test_no_process_creation_outside_helper():
     # single subprocess.run call passes CREATE_NO_WINDOW and is verified in accept-handoff's
     # test_no_window.py (and below).
     vendored_scope = (Path(__file__).resolve().parents[1] / "worktree-scope.py").resolve()
-    guard = Path(__file__).resolve().with_name("nowindow") / "sitecustomize.py"
     process_calls = {"Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
     offenders, scanned = [], set()
     for path in skills.glob("*/gdd*/**/*.py"):
@@ -48,8 +47,6 @@ def test_no_process_creation_outside_helper():
                    if name.startswith(("exec", "spawn", "posix_spawn"))} | {"system", "startfile", "popen"},
             "asyncio": {"create_subprocess_exec", "create_subprocess_shell"},
         }
-        if path == guard:
-            blocked["os"].remove("system")  # The guard wraps the original, not a call site.
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:

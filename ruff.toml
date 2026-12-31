@@ -67,7 +67,6 @@ mypy-init-return = true
 "skills/change-delivery/gdd/scripts/run_supervisors.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/gdd_test_support.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/mutate_verdict_matrix.py" = ["ANN"]
-"skills/change-delivery/gdd/scripts/tests/nowindow/sitecustomize.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/runner_cases.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/stress_windows.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/stub_agent.py" = ["ANN"]

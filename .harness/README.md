@@ -100,6 +100,10 @@ fails too, so delete it in the change that shrinks the file.
   the same columns in one file cancel out; the gate cannot tell them apart.
 - `.harness/lib/` — shared plumbing (`proc.py`, `result.py`, `worktree.py`, `shell_tokens.py`, `skill_paths.py`, `skill_metadata.py`, `catalog.py` for the catalog rules that generators, checks, and trigger evals share, `markdown_doc.py`, the Markdown citations with line numbers that the link checks read, and `generated.py`, the drift check and write mode shared by the three generators)
 - `.harness/shared/` — canonical vendored sources copied into skills by `.harness/vendor_shared.py`
+- `.harness/pytest/` — the suite plugin that `pytest.ini` loads (`-p hoa_suite`): it turns off `gh`
+  telemetry and, on Windows, puts the test process and its Python children under the no-window guard
+  in `pytest/nowindow/`. Never add `pytest/__init__.py`: the folder would then replace the installed
+  `pytest` wherever `.harness` is on `sys.path`
 - `.harness/tests/` — harness self-tests (runner, real-YAML CI parity, wheel exclusion proof, lockfile hygiene)
 - `.harness/waivers/` — committed exceptions (empty by default)
 - `.harness/{generate_index.py,generate_manifests.py,vendor_shared.py,version.py}` — catalog/manifest/vendoring/revision tooling

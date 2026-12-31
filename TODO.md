@@ -34,9 +34,9 @@
   `LastRunAttributionTests::test_last_run_reports_observed_state_and_maps_others_to_unknown` in
   [test_gdd.py](skills/change-delivery/gdd/scripts/tests/test_gdd.py) can fail on the `gdd-runner
   (windows-latest)` CI job when temp-dir cleanup raises `OSError: [WinError 145] The directory is
-  not empty` on `gdd-test-*/state`. The root [conftest.py](conftest.py) now turns off gh telemetry,
-  whose detached child was the likely writer (inference, 2026-12-31). Drop this entry after a month
-  of CI runs without the failure; if it recurs, the writer is something else.
+  not empty` on `gdd-test-*/state`. The suite plugin [hoa_suite.py](.harness/pytest/hoa_suite.py) now
+  turns off gh telemetry, whose detached child was the likely writer (inference, 2026-12-31). Drop this
+  entry after a month of CI runs without the failure; if it recurs, the writer is something else.
 - **Managed resume deferred:** `gdd.py stage --resume-run` is not implemented; the design is in the
   2026-11-21 GDD resume-cap pre-review.
 
