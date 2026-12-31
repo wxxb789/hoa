@@ -141,6 +141,19 @@ def test_helpers_and_repository_only_scripts_can_omit_inline_metadata(tmp_path):
     assert result.status == "PASS"
 
 
+def test_a_directory_named_like_an_installed_package_does_not_stand_in_for_it(
+    tmp_path: Path,
+) -> None:
+    # `.harness/pytest/` has no `__init__.py`, so `import pytest` still loads the installed package.
+    script = "evals/opt_in.py"
+    result = _gate(
+        tmp_path, {script: EMPTY + "import pytest\n", ".harness/pytest/plugin.py": ""}
+    )
+    assert result.lines == (
+        f"{script}: imports pytest not declared in PEP 723 dependencies",
+    )
+
+
 @pytest.mark.parametrize("script", [SCRIPT, "scripts/opt_in.py", "evals/opt_in.py"])
 def test_bom_does_not_hide_an_authored_opt_in_header(tmp_path, script):
     result = _gate(tmp_path, {script: "\ufeff" + EMPTY})
