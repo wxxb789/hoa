@@ -281,6 +281,8 @@ def test_local_only_request_never_follows_a_loopback_redirect(capsys, isolated_c
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             calls.append(("POST", self.path))
+            # Drain the body first: replying before it is read makes Windows reset the socket.
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
             self.send_response(303)
             self.send_header("Location", "/redirected")
             self.end_headers()
