@@ -600,6 +600,11 @@ def find_run(name, command=None):
     return newest_first(found)[0] if found else None
 
 
+def surviving_agent(state: dict[str, object]) -> str:
+    """Names the recorded agent process if it is still alive (a `finalized` marker is no proof), or ""."""
+    return f"agent_pid {state['agent_pid']} still alive" if recorded_pid_alive(state, "agent_pid") else ""
+
+
 def stop_run(run_dir):
     """Return an empty string after confirming the stop, or why it is unproven."""
     marker = os.path.join(run_dir, "finalized")
@@ -614,8 +619,9 @@ def stop_run(run_dir):
         write_json(os.path.join(run_dir, "stop"), {"requested_at": now_iso(), "by": os.getpid()})
         wait_until(settled, knob("GDD_RUN_STOP_WAIT_SECONDS", STOP_WAIT_SECONDS))
     if os.path.exists(marker):
-        cleanup_supervisor(run_dir, read_state(run_dir))
-        return ""
+        state = read_state(run_dir)
+        cleanup_supervisor(run_dir, state)
+        return surviving_agent(state)
     state, problems = read_state(run_dir), []
     for key in reversed(PID_KEYS):
         pid, recorded = state.get(key), state.get(f"{key}_identity")
@@ -1069,6 +1075,8 @@ def cmd_kill(args):
     marker = Path(run_dir, "finalized")
     state, _ = effective_state(run_dir)
     if marker.exists():
+        if survivor := surviving_agent(state):
+            die(f"kill: run '{args.name}' is finalized but {survivor}; check that process, then end its tree by hand")
         die(f"kill: run '{args.name}' is already finished (state {state.get('state')})")
     if externally_owned(state):
         owner = state.get("backend") or EXTERNAL_OWNER

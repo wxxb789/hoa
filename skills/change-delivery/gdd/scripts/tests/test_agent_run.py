@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from contextlib import contextmanager
@@ -609,6 +610,26 @@ sys.exit(agent_run.main())
         self.assertIn("external orca adapter", refused.stderr)
         self.assertEqual(self.state("native")["state"], "running")
         self.assertFalse(os.path.exists(os.path.join(run_dir, "finalized")))
+
+    def test_kill_fails_while_the_recorded_agent_survives_finalization(self) -> None:
+        agent = gdd_process.popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        self.addCleanup(agent.communicate, timeout=10)
+        state = {"name": "survivor", "state": "killed", "exit": 143, "pid": None,
+                 "agent_pid": agent.pid, "agent_pid_identity": agent_run.identity(agent.pid)}
+        run_dir = Path(self.craft("survivor", state))
+
+        def finalize_as_a_runner_that_could_not_stop_the_agent() -> None:
+            if agent_run.wait_until((run_dir / "stop").exists, 30):
+                write(run_dir / "finalized", "143")
+
+        runner = threading.Thread(target=finalize_as_a_runner_that_could_not_stop_the_agent, daemon=True)
+        runner.start()
+        for when in ("the runner finalizes while kill waits", "the run was already finalized"):
+            with self.subTest(when=when):
+                refused = self.cli("kill", "survivor")
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn(f"agent_pid {agent.pid} still alive", refused.stderr)
+        runner.join(10)
 
     def test_start_refuses_an_external_owner_run(self):
         run_dir = self.craft("native", {"name": "native", "backend": "orca",
