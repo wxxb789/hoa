@@ -1,24 +1,39 @@
-"""Per-skill revision gate.
+"""Per-skill revision and project version gate.
 
 Usage:
-    uv run python .harness/version.py check-revisions   # PR gate: changed skills bump metadata.revision
+    uv run python .harness/version.py check-revisions   # PR gate: revisions and project.version
 
-Each skill's `SKILL.md` carries `metadata.revision`, an integer string counting
-that skill's own iterations: a pull request bumps it only for the skill
-packages it changes. A new skill starts at "1"; a deleted skill is ignored.
+One run makes both checks below and reports their findings in one list.
+
+Skill revisions. Each skill's `SKILL.md` carries `metadata.revision`, an integer
+string counting that skill's own iterations: a pull request bumps it only for the
+skill packages it changes. A new skill starts at "1"; a deleted skill is ignored.
 A file moved between skills counts as a change to both. A pure package move
 between categories (`skills/<name>/` to `skills/<category>/<name>/`, or between
 categories) is not a change and keeps the skill's old revision; the move is
 recognized only when the package's files are byte-identical to the base tree and
 nothing is unstaged or untracked under the destination.
-The gate reads origin/main from the local repository; fetch it first.
+
+Project version. An installed plugin refreshes only when its version changes, so a pull request
+that changes anything shipped to plugin users must raise `project.version` in `pyproject.toml`.
+Shipped means `skills/`, the generated plugin manifest folders and the root `package.json`; a pure
+category move counts, because it changes the pack and the skill's namespace. When such a path
+differs from the merge base or is untracked, the working tree's `project.version` must be above
+the one at origin/main's tip, compared as PEP 440 versions. The tip, not the merge base: two pull
+requests that make the same bump merge without a textual conflict. A missing or unparsable
+`project.version` on either side fails.
+
+Both checks read origin/main from the local repository; fetch it first.
 """
 from __future__ import annotations
 
 import argparse
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
+
+from packaging.version import InvalidVersion, Version
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parent
@@ -28,6 +43,15 @@ from lib import skill_metadata as sm, skill_paths
 from lib.proc import NO_WINDOW
 
 ROOT = HARNESS_DIR.parent
+# What plugin users receive: a change under any of these paths needs a higher project.version.
+SHIPPED_PATHS = (
+    "skills/",
+    ".claude-plugin/",
+    ".cursor-plugin/",
+    ".codex-plugin/",
+    ".agents/plugins/",
+    "package.json",
+)
 
 
 def _git(*arguments: str) -> str:
@@ -43,6 +67,13 @@ def _git(*arguments: str) -> str:
 def _nul(output: str) -> list[str]:
     """Split a `-z` Git list into its non-empty records."""
     return [item for item in output.split("\0") if item]
+
+
+def _changed_paths(base: str, *paths: str) -> tuple[list[str], list[str]]:
+    """Under `paths`: what differs between `base` and the worktree, and what is untracked."""
+    diff = _git("diff", "--name-only", "-z", "--no-renames", base, "--", *paths)
+    untracked = _git("ls-files", "--others", "--exclude-standard", "-z", "--", *paths)
+    return _nul(diff), _nul(untracked)
 
 
 def _matches(path: str, prefix: str) -> bool:
@@ -133,14 +164,66 @@ def _pure_move(base: str, base_prefix: str, prefix: str, untracked: list[str]) -
     return not any(_matches(path, prefix) for path in untracked)
 
 
-def check_revisions() -> list[str]:
-    """Require every skill changed since the merge base to raise its revision."""
+def _project_version(text: str, source: str) -> tuple[str, Version]:
+    """A pyproject.toml's `project.version`, as written and as a PEP 440 version."""
+    try:
+        project = tomllib.loads(text).get("project")
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"{source}: cannot read project.version: {error}") from error
+    value = project.get("version") if isinstance(project, dict) else None
+    if value is None:
+        raise ValueError(f"{source}: project.version is missing")
+    if isinstance(value, str):
+        try:
+            return value, Version(value)
+        except InvalidVersion:
+            pass
+    raise ValueError(f"{source}: project.version {value!r} is not a PEP 440 version")
+
+
+def _check_project_version(base: str) -> str:
+    """Require shipped changes to raise project.version above origin/main's.
+
+    Returns what the success line says about the version.
+    """
+    diff_paths, untracked = _changed_paths(base, *SHIPPED_PATHS)
+    changed = sorted({*diff_paths, *untracked})
+    if not changed:
+        return "no shipped path changed"
+    try:
+        text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ValueError(
+            f"pyproject.toml: cannot read project.version: {error}"
+        ) from error
+    current, current_version = _project_version(text, "pyproject.toml")
+    source = "origin/main:pyproject.toml"
+    try:
+        main_text = _git("show", source)
+    except ValueError as error:
+        raise ValueError(f"{source}: cannot read project.version: {error}") from error
+    released, released_version = _project_version(main_text, source)
+    if current_version <= released_version:
+        more = f" and {len(changed) - 1} more" if len(changed) > 1 else ""
+        raise ValueError(
+            f'pyproject.toml: project.version "{current}" is not above origin/main\'s '
+            f'"{released}", but shipped paths changed: {changed[0]}{more}; '
+            'run "uv version --bump patch", then '
+            '"uv run --locked python .harness/generate_manifests.py"'
+        )
+    return f"project.version {current} is above origin/main's {released}"
+
+
+def check_revisions() -> tuple[list[str], str]:
+    """Require changed skills to raise their revision, and shipped changes the version.
+
+    Returns the checked skill names and the note on project.version.
+    """
     base = _git("merge-base", "HEAD", "origin/main").strip()
     base_manifests = _base_manifests(base)
     base_packages = {name: prefix for name, (prefix, _object) in base_manifests.items()}
     current_packages = _current_packages()
-    diff_paths = _nul(_git("diff", "--name-only", "-z", "--no-renames", base, "--", "skills/"))
-    untracked = _nul(_git("ls-files", "--others", "--exclude-standard", "-z", "--", "skills/"))
+    diff_paths, untracked = _changed_paths(base, "skills/")
     changed = _changed_names([*diff_paths, *untracked], base_packages, current_packages)
     findings = []
     checked = []
@@ -167,24 +250,32 @@ def check_revisions() -> list[str]:
             findings.append(f"{prefix}/SKILL.md: changed since {base[:12]} but metadata.revision "
                             f"\"{current}\" is not above the base's \"{before}\"; "
                             f"set it to \"{before + 1}\"")
+    version_note = ""
+    try:
+        version_note = _check_project_version(base)
+    except ValueError as error:
+        findings.append(str(error))
     if findings:
         raise ValueError("\n".join(findings))
-    return checked
+    return checked, version_note
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check-revisions",
-                        help="fail unless every changed skill raises metadata.revision")
+    commands.add_parser(
+        "check-revisions",
+        help="fail unless changed skills raise metadata.revision, "
+        "and shipped changes raise project.version",
+    )
     parser.parse_args(argv)
     try:
-        names = check_revisions()
+        names, version_note = check_revisions()
     except (OSError, ValueError) as error:
         print(f"version: {error}", file=sys.stderr)
         return 1
-    print(f"check-revisions: {len(names)} changed skill(s) OK")
+    print(f"check-revisions: {len(names)} changed skill(s) OK; {version_note}")
     return 0
 
 

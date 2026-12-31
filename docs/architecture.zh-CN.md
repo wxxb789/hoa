@@ -68,9 +68,10 @@ Read 链接，见[组合规则](../rules/skill-composition.md)。
 
 ## 目录 metadata 与标签
 
-精选 skill 位于 `skills/<category>/<name>/SKILL.md`，属于六个仅存在于源码树的分类之一：
+精选 skill 位于 `skills/<category>/<name>/SKILL.md`，属于六个分类之一：
 `change-delivery`、`repo-engineering`、`verification`、`research-writing`、
 `practice-reflection`、`agent-equipment`；归属由[分类规则](../rules/skill-categories.md)决定。
+分类同时也是插件包和安装路径。
 安装后的包仍保持扁平 `<skills-root>/<name>/`。`npx skills` 也识别带点号的布局，
 如 `skills/.curated/`、`skills/.experimental/` 和 `skills/.system/`。
 Skill frontmatter 存放 `revision`、`kind`、可选的

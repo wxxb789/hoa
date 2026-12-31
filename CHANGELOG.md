@@ -59,9 +59,15 @@ versions.
     only because a naming rule was read as a category. The old gdd, engineering and productivity
     packs mixed jobs: 7 of the 10 skills now in change delivery are not GDD-specific. The model
     reads a category in its pack's Claude Code namespace, and a person reads it in `/plugin` and
-    in Gemini install paths, so a wrong one misdescribes a skill to both. In a blind check, three
-    classifiers given only the six tests, the pack descriptions and each skill's name and
-    description placed all 44 skills in the intended category, with 129 of 132 votes clear.
+    in Gemini install paths, so a wrong one misdescribes a skill to both. In a blind check of
+    the final wording, readers from three model families (Claude Sonnet 5.6, GPT 6.2 Sol,
+    Gemini 4 Neon) got each skill's name, description and index summary. Given the tests without
+    their examples or the pack descriptions, 131 of 132 votes matched the intended category;
+    given both, 132 of 132. No reader needed the tie-break order.
+- `check-revisions` now also fails a pull request that changes anything shipped to plugin users
+  (`skills/` or a file `generate_manifests.py` writes) unless `project.version` is above origin/main's, so
+  Claude Code refreshes installed packs. `generate_manifests.py` also writes
+  `src/hoa_cli/__init__.py`, so one run updates every version-bearing file after a bump.
 
 ## 2026-12-30
 

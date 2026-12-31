@@ -20,8 +20,8 @@ npm 依赖。仓库已启用 Dependabot alerts 和 security updates。
 
 仓库没有自带安装器。请用生成的[安装一节](../index.zh-CN.md#安装)：有同级依赖的
 skill 会有一条将整个闭包装入同一个 skills 根目录的命令。没有此类安装行的 skill
-没有同级依赖。源码树中每个 skill 位于 `skills/<category>/<name>/`；分类只属于
-源码树——安装仍为扁平的 `<skills-root>/<name>/`，所有命令都按名称执行。
+没有同级依赖。源码树中每个 skill 位于 `skills/<category>/<name>/`；分类同时也是
+插件包和安装路径，但安装仍为扁平的 `<skills-root>/<name>/`，所有命令都按名称执行。
 新 skill 归到哪一类，按[分类规则](../rules/skill-categories.md)里的归属判据决定。
 若要安装全部 skill、列举或更新：
 
@@ -73,11 +73,14 @@ Claude Code 原生的 `plugin eval` 测试 plugin 形态的包；Anthropic 的 `
 没有发布包：`npx skills` 直接从 GitHub 默认分支安装。`pyproject.toml` 中的
 `project.version` 是 `hoa-cli` 包和生成的 plugin manifest 的版本号，不管 skill 本身。
 PR 只要改动了任何分发给用户的 skill 或插件包，就要递增 `project.version`，因为 Claude Code 只有在该版本号
-变化时才会刷新已安装的 plugin。每个 skill 用整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill
+变化时才会刷新已安装的 plugin。在 pull request 上，只要 `skills/`、`.claude-plugin/`、`.cursor-plugin/`、
+`.codex-plugin/`、`.agents/plugins/` 或 `package.json` 有改动，而 `project.version` 不高于 origin/main
+上的版本，`check-revisions` 就会失败：先运行 `uv version --bump patch`，再运行 `uv run --locked python .harness/generate_manifests.py`。
+每个 skill 用整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill
 目录，就将其加一，但只加 revision 并不能把改动送到 Claude Code 用户手上。
 新名称（包括改名）从 `"1"` 开始，改名须登记到
-[退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移不算变更：保留原 revision，
-也不需要退役登记；平移并改动包内任何文件则必须加一。
+[退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移不算对 skill 的变更：保留原 revision，
+也不需要退役登记（但仍须递增 `project.version`）；平移并改动包内任何文件则必须加一。
 运行 `uv run --locked python .harness/version.py check-revisions`。
 [变更日志](../CHANGELOG.md)按日期编排，可选；早期条目保留历史项目和单 skill 版本。
 

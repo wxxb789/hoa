@@ -13,6 +13,8 @@ Outputs (all generated deterministically with LF line endings):
   - ``package.json`` (Pi / OMP ``pi.skills`` manifest, zero npm dependencies)
   - ``.opencode/INSTALL.md``
   - ``llms.txt`` (llmstxt.org Markdown index of guides and visible general skills)
+  - ``src/hoa_cli/__init__.py`` (``__version__``, so one run updates every version-bearing file
+    after a ``project.version`` bump)
 
 Note on Gemini CLI: Gemini CLI's extension loader scans ``<ext>/skills/`` at depth 1
 only (``SKILL.md`` and ``*/SKILL.md``), so a root ``gemini-extension.json`` on HOA's
@@ -82,7 +84,7 @@ PLUGIN_KEYWORDS: tuple[str, ...] = (
     "research",
 )
 
-# Source-only category ordering and opt-in pack metadata.
+# Category order and opt-in pack metadata.
 CATEGORY_SPECS: tuple[tuple[str, str, str, str], ...] = (
     (
         "change-delivery",
@@ -482,6 +484,7 @@ def render_all(root: Path = ROOT, *, ctx: CheckContext | None = None) -> dict[st
         "package.json": _render_package_json(version),
         ".opencode/INSTALL.md": _render_opencode_install(),
         "llms.txt": _render_llms_txt(skills),
+        "src/hoa_cli/__init__.py": f'__version__ = "{version}"\n',
     }
 
 

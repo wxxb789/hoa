@@ -82,7 +82,8 @@ repo silently skip Phase 6.
 
 A non-zero exit blocks the merge. The fetch comes first so a sibling PR that merged after your last
 fetch cannot hide behind a stale `origin/main`. The fix is always a rebase onto `origin/main` plus
-raising each `metadata.revision` the gate names above the rebased base.
+raising each `metadata.revision` the gate names above the rebased base, and `project.version` above
+origin/main's when the gate asks for it.
 
 ## Submit and confirm landing
 

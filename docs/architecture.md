@@ -73,10 +73,10 @@ do not need a consumer. The checker rejects:
 
 ## Catalog metadata and labels
 
-Curated skills live at `skills/<category>/<name>/SKILL.md` in one of the six source-only
+Curated skills live at `skills/<category>/<name>/SKILL.md` in one of the six
 categories — `change-delivery`, `repo-engineering`, `verification`, `research-writing`,
 `practice-reflection`, and `agent-equipment`; [skill categories](../rules/skill-categories.md)
-decides which one.
+decides which one. A category is also a plugin pack and an install path.
 Installed packages stay flat at `<skills-root>/<name>/`. `npx skills` also
 recognizes dot-prefixed layouts such as `skills/.curated/`, `skills/.experimental/`,
 and `skills/.system/`. Skill frontmatter holds

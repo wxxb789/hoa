@@ -522,7 +522,7 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     # Compares against origin/main (git history): always runs.
     CheckSpec(
         "skill-revisions",
-        "PR bumps changed skills revision",
+        "PR bumps changed skills' revisions and project.version",
         "core",
         _check_skill_revisions,
         required_when=on_pull_request,

@@ -22,9 +22,10 @@ The repo has no custom installer. Use the generated [Install section](../index.m
 each command for a skill with sibling dependencies installs its whole closure
 into one skills root. Skills without such a row have no sibling dependencies.
 In the source tree each skill lives at
-`skills/<category>/<name>/`; categories are source-only — installs stay flat at
-`<skills-root>/<name>/` and every command is name-based. Choose a new skill's
-category with the membership tests in [skill categories](../rules/skill-categories.md).
+`skills/<category>/<name>/`; a category is also a plugin pack and an install
+path, but installs stay flat at `<skills-root>/<name>/` and every command is
+name-based. Choose a new skill's category with the membership tests in
+[skill categories](../rules/skill-categories.md).
 To include every skill, or to list or update:
 
 ```sh
@@ -84,13 +85,18 @@ There is no release bundle: `npx skills` installs directly from the GitHub
 default branch. `project.version` in `pyproject.toml` versions the `hoa-cli`
 package and the generated plugin manifests, not the skills. Bump it in any PR that
 changes a shipped skill or the packs, because Claude Code refreshes an installed
-plugin only when that version changes. Each skill tracks its own integer-string
-`metadata.revision`. Raise it by one for each skill directory the PR changes; that
-alone does not deliver the change to Claude Code users.
-New skill names, including renames, start at `"1"`; register a rename in the
+plugin only when that version changes. On a pull request, `check-revisions` fails
+when anything changed under `skills/`, `.claude-plugin/`, `.cursor-plugin/`,
+`.codex-plugin/` or `.agents/plugins/`, or in `package.json`, and
+`project.version` is not above origin/main's: run `uv version --bump patch`, then
+`uv run --locked python .harness/generate_manifests.py`. Each skill tracks its
+own integer-string `metadata.revision`. Raise it by one for each skill directory
+the PR changes; that alone does not deliver the change to Claude Code users. New
+skill names, including renames, start at `"1"`; register a rename in the
 [retired skill registry](../.harness/retired_skills.toml). A pure category move
-is not a change: it keeps the old revision and needs no retired entry, while a
-move plus any package edit must bump that skill.
+is not a change to the skill: it keeps the old revision and needs no retired
+entry (the `project.version` bump still applies), while a move plus any package
+edit must bump that skill.
 Run `uv run --locked python .harness/version.py check-revisions`. The
 [changelog](../CHANGELOG.md) is dated and optional; earlier entries preserve
 historical project and per-skill versions.
