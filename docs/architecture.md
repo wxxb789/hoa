@@ -45,9 +45,9 @@ of visibility:
 Hidden skills are still manually invocable. See the [composition rules](../rules/skill-composition.md)
 for visibility, the Codex sidecar, and one-level Read links to flat siblings.
 
-The default-lean HOA base keeps six skills model-visible (`north-star`, `define-goal`, `gdd`,
-`hoa-skill-create`, `spec-convergence`, `verification-probes`); every other curated skill is
-hidden with `disable-model-invocation: true` and the Codex sidecar. `hoa personal ...`
+Every curated skill ships hidden, with `disable-model-invocation: true` and the Codex sidecar, so
+a user invokes it by name and installing the whole catalog adds no skill listing on a host that
+honors the flag. `hoa personal ...`
 (`src/hoa_cli/personal/`) builds a user-owned flat-sibling entry skill that reads capabilities
 with one-level `../<name>/SKILL.md` links, checks lexical and physical closure, and keeps edits
 reversible through `.hoa-skill-manifest.json` snapshots.

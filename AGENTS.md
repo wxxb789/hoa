@@ -103,7 +103,8 @@ unless listed under `shared:`. Every produced artifact must be consumed by some 
 `terminal:` in that registry with a one-line reason (`R9`); `external:` artifacts are exempt. CI
 enforces the graph via `uv run --locked python .harness/check.py`.
 
-**Visibility.** A hidden skill (not advertised to the model, still user-invocable) sets
+**Visibility.** Every curated skill ships hidden; that is the catalog default, not a rule of
+`kind`. A hidden skill (not advertised to the model, still user-invocable) sets
 `disable-model-invocation: true` and ships `agents/openai.yaml` with
 `allow_implicit_invocation: false` for Codex; hiding is a per-skill choice, never implied by `kind`,
 and never an authorization gate. A hidden skill must not appear in `must_pick`. A parent chains to
