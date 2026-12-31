@@ -53,10 +53,6 @@ due = 2027-01-31
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31
 
-[allow."evals/test_judge_trigger_evals.py"]
-reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-due = 2027-01-31
-
 [allow."skills/change-delivery/gdd/scripts/tests/test_review_evidence.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31

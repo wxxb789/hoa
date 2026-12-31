@@ -53,9 +53,9 @@ class CheckSkillHygieneTests(unittest.TestCase):
         self.assertEqual(proc_json.returncode, 0, proc_json.stderr)
         payload = json.loads(proc_json.stdout)
         self.assertTrue(payload["ok"])
-        self.assertGreater(payload["visible_skills_count"], 0)
-        self.assertGreater(payload["visible_frontmatter_bytes"], 0)
-        self.assertLessEqual(payload["visible_frontmatter_bytes"], 12000)
+        self.assertGreater(payload["skills_checked"], 0)
+        self.assertEqual(payload["visible_skills_count"], 0)
+        self.assertEqual(payload["visible_frontmatter_bytes"], 0)
         self.assertEqual(payload["max_visible_frontmatter_bytes"], 12000)
 
     def test_must_fail_on_hardcoded_forbidden_path_in_skill_or_ref(self) -> None:

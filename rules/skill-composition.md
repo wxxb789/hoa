@@ -8,6 +8,9 @@ Install and path mechanics live in [cross-platform-skills.md](cross-platform-ski
 
 ## Visibility
 
+Every curated skill in this catalog ships hidden. That is the catalog's default, set per skill by
+the flag below, not a property of `kind`.
+
 1. **One source of truth.** A hidden skill sets `disable-model-invocation: true` in its top-level
    SKILL.md frontmatter: a YAML boolean, kebab-case (DeepSeek Harness drops a skill whose key is
    camelCase). Claude Code, Pi, OMP, OpenCode and DeepSeek Harness honor it

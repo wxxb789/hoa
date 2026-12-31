@@ -9,7 +9,7 @@ description: >-
   practices (the explicit hoa-reckon shortcut), or editing skills.
 disable-model-invocation: true
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
   summary: "audit the whole offered skill set: per-skill quality, overlap, shadowing, contradictions, same-name drift, visibility, declared dependency closure, listing budget; report-only"
@@ -26,8 +26,8 @@ bare name, a hidden child a parent can no longer reach.
 ## Gates
 
 - **Report-only.** Do not edit, hide, disable, move, install or delete anything. A change needs an
-  owner confirmation that names each skill and action; carry it out through
-  hoa-skill-curate's execution procedure. Hidden is a selection decision, not authorization.
+  owner confirmation that names each skill and action; the user then runs hoa-skill-curate,
+  whose execution procedure carries it out. Hidden is a selection decision, not authorization.
 - **The listing is truth for "offered"; disk is truth for content.** Never reconstruct the offered
   set from disk or memory, and never judge a skill's content from its listing line.
 - **Every finding cites evidence**: a listing line, an `inventory.json` field, or `file:line`.
@@ -54,7 +54,8 @@ host locations remain unverified when they cannot be scanned.
 
 ## Procedure
 
-For recommendations based on recent work, use `hoa-skill-curate`.
+For recommendations based on recent work, suggest the user run `hoa-skill-curate`; the model
+cannot invoke it.
 
 1. **Capture the offered set.** Copy the host's skill listing from this session's context
    verbatim into a scratch file outside the repo, one `- name: description` line per entry.

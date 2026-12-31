@@ -1,6 +1,7 @@
 import io
 import json
 import math
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -197,6 +198,36 @@ def test_default_scan_ignores_flat_cards(tmp_path, monkeypatch):
     assert distinct.main(["--skills-dir", str(skills), "--queries", str(queries),
                           "--output", str(output)]) == 0
     assert "stray" in report(output)["skills"]
+
+
+def test_llm_ranks_hidden_skills_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", "k")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_MODEL", "test-model")
+    for name in ("alpha", "beta"):
+        folder = tmp_path / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: d\ndisable-model-invocation: true\n---\n", encoding="utf-8")
+    queries = tmp_path / "queries.jsonl"
+    queries.write_text(json.dumps(dict(id="q", text="red", skill="alpha", lang="en")) + "\n", encoding="utf-8")
+
+    class Stub:
+        def open(self, request: object, timeout: float) -> io.BytesIO:
+            content = '{"best":"alpha","top3":["alpha","beta","none"]}'
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+    monkeypatch.setattr(distinct, "build_opener", lambda *_: Stub())
+    output = tmp_path / "report"
+    argv = ["--skills-dir", str(tmp_path / "skills"), "--queries", str(queries), "--output", str(output), "--llm"]
+    with pytest.raises(SystemExit):
+        distinct.main(argv)
+    assert "--include-hidden" in capsys.readouterr().err
+    assert distinct.main([*argv, "--include-hidden"]) == 0
+    assert report(output)["llm"]["average"]["top1"] == 1
 
 
 def test_llm_http_failure_does_not_expose_provider_error(inputs, tmp_path, monkeypatch, capsys):

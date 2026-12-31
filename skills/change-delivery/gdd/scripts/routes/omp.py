@@ -20,6 +20,11 @@ if TYPE_CHECKING:
 _OPT_OUT_VALUES = frozenset({"all", "on", "true", "1", "with-skills"})
 _OPT_IN_NO_SKILLS = frozenset({"none", "off", "false", "0", "no-skills"})
 _SAFE_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*$", re.DOTALL | re.MULTILINE)
+_HIDDEN_RE = re.compile(
+    r"^(?:disable-model-invocation|disableModelInvocation|hide):[ \t]*(?:true|True|TRUE)[ \t]*(?:#.*)?$",
+    re.MULTILINE,
+)
 
 
 def _parse_stage_skills_config(raw: str | None) -> tuple[bool | None, dict[str, list[str]]]:
@@ -124,6 +129,12 @@ def _resolve_skill_path(spec: str) -> str | None:
     return None
 
 
+def _is_hidden_skill(skill_md: str) -> bool:
+    """Whether OMP keeps this skill out of the worker's listing, going by its frontmatter."""
+    head = _FRONTMATTER_RE.match(Path(skill_md).read_text(encoding="utf-8-sig", errors="replace"))
+    return bool(head and _HIDDEN_RE.search(head.group(1)))
+
+
 def _stage_skill_flags(args: Namespace, extra: list[str]) -> list[str]:
     stage = (getattr(args, "stage", None) or "").strip().lower()
     with_skills = bool(getattr(args, "with_skills", False))
@@ -169,10 +180,14 @@ def _stage_skill_flags(args: Namespace, extra: list[str]) -> list[str]:
 
 
 def omp_argv(args: Namespace, extra: list[str]) -> list[str]:
+    skill_flags = _stage_skill_flags(args, extra)
+    # A hidden skill passed with --skill is loaded but never listed, so attach its text to the prompt.
+    attached = [f"@{path}" for flag, path in zip(skill_flags, skill_flags[1:])
+                if flag == "--skill" and _is_hidden_skill(path)]
     return ["-p", "--mode=json", "--approval-mode", "yolo",
             *flags(("--model", args.model), ("--thinking", args.thinking), ("-r", args.resume),
                    ("--profile", args.profile)),
-            *_stage_skill_flags(args, extra), *extra]
+            *skill_flags, *extra, *attached]
 
 
 ROUTE = Route("omp", "argv", omp_argv, fold_message_events, "the last assistant message_end stopReason",

@@ -6,7 +6,7 @@ description: >-
   referenced files, trace actual downstream consumers, and separate proven findings from untested
   risks. Not for full skill-set audits (hoa-skill-audit).
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "review skill behavior and changes against consumer evidence without editing the target"
@@ -73,11 +73,12 @@ rewrite the skill during review.
 
 ## Optional routes
 
-Use `hoa-skill-create` when the user requests skill creation or evolution; this review does not
-acquire write authority from that handoff. For keep, merge or cut verdicts across a skill set,
-suggest the user run the explicit-only `hoa-skill-audit`; the model cannot invoke it. For
-qualifying recurring work from history, suggest the user run the explicit-only `hoa-retro`
-instead. If a route is unavailable, finish within this skill's boundary and report the limit.
+When the user requests skill creation or evolution, suggest they run `hoa-skill-create`; this
+review acquires no write authority from that handoff. For keep, merge or cut verdicts across a
+skill set, suggest the user run the explicit-only `hoa-skill-audit`. For qualifying recurring
+work from history, suggest the user run the explicit-only `hoa-retro` instead. The model cannot
+invoke any of the three. If a route is unavailable, finish within this skill's boundary and
+report the limit.
 
 ## Provenance
 

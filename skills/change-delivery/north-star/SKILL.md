@@ -1,12 +1,13 @@
 ---
 name: north-star
+disable-model-invocation: true
 description: >-
   Turn a vague idea into a project's starting point, a short design doc and first goals, for any
   kind of project; or rethink an existing project's living Core Design, prototyping where that
   settles a question. Not for one request's scope and acceptance criteria (spec-convergence) or
   goals from a settled design (define-goal).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "turn a vague idea into a project starting point: a short design doc and first goals that meet a seven-point outcome checklist, in the person's register, with GDD goal fields only when GDD runs the goals"
@@ -55,8 +56,9 @@ Work however you judge best.
 ## When the situation calls for more
 
 - **GDD runs the goals** (the person says so, or the repository's goal files already carry
-  `Status:` and `Cycle Budget:` headers): write the design document, then hand the goals to
-  `define-goal`, which adds the GDD fields and sizes each goal to a one-day delivery cycle.
+  `Status:` and `Cycle Budget:` headers): write the design document, then open `SKILL.md` in the
+  `define-goal` folder beside this skill's folder and follow it for the goals; it adds the GDD
+  fields and sizes each goal to a one-day delivery cycle. Do not call the Skill tool for it.
 - **The project already has a living design document:** evolve it rather than starting a second
   one. Read [references/living-design-contract.md](references/living-design-contract.md) first.
   Changing its stable commitments needs the owner's explicit approval.

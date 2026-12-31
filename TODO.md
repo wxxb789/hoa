@@ -24,7 +24,7 @@
   tests/hoa_cli/test_mirror_compare.py, tests/hoa_cli/test_decision_cascade.py,
   tests/hoa_cli/test_decisions.py,
   tests/hoa_cli/test_reflect_learn_evolve.py, tests/hoa_cli/test_reflex_distill_sentinel.py,
-  tests/hoa_cli/test_mirror_report.py, evals/test_judge_trigger_evals.py,
+  tests/hoa_cli/test_mirror_report.py,
   skills/change-delivery/gdd/scripts/tests/test_review_evidence.py.
 - **2027-02: GDD runner modules over 1000 lines.** Split skills/change-delivery/gdd/scripts/nonconvergence.py,
   skills/change-delivery/gdd/scripts/gdd.py and skills/change-delivery/gdd/scripts/agent_run.py by behavior once the

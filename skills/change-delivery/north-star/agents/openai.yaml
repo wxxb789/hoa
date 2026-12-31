@@ -3,4 +3,4 @@ interface:
   short_description: "Turn a vague idea into a design doc and first goals for any project."
   default_prompt: "Use $north-star to turn my idea into a short design doc and the first goals."
 policy:
-  allow_implicit_invocation: true
+  allow_implicit_invocation: false

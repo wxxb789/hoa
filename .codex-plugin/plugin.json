@@ -1,6 +1,6 @@
 {
   "name": "hoa",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Portable engineering, research, and goal-driven delivery (GDD) skills for coding agents with C++ zero-overhead opt-in packs.",
   "author": {
     "name": "wxxb789",
@@ -67,7 +67,7 @@
   "interface": {
     "displayName": "HOA",
     "shortDescription": "Portable engineering, research, and goal-driven delivery (GDD) skills.",
-    "longDescription": "HOA ships a default-lean six-skill personal base (north-star, define-goal, gdd, hoa-skill-create, spec-convergence, verification-probes) with composed user entry skills and hidden on-demand capabilities for zero unconditional prompt injection.",
+    "longDescription": "Every HOA skill ships hidden, so installing them all adds no skill listing to the prompt. Mention one to load it, for example $hoa:north-star, or compose your own entry skill with hoa personal.",
     "developerName": "wxxb789",
     "category": "Coding",
     "capabilities": [
@@ -77,9 +77,9 @@
     ],
     "websiteURL": "https://github.com/wxxb789/hoa",
     "defaultPrompt": [
-      "Use north-star to turn this idea into a short design doc and the first goals.",
-      "Use spec-convergence to turn this brief into a testable spec.",
-      "Use define-goal to draft a numbered GDD goal contract."
+      "Use $hoa:north-star to turn this idea into a short design doc and the first goals.",
+      "Use $hoa:spec-convergence to turn this brief into a testable spec.",
+      "Use $hoa:define-goal to draft a numbered GDD goal contract."
     ]
   }
 }

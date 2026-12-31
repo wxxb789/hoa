@@ -1,11 +1,12 @@
 ---
 name: verification-probes
+disable-model-invocation: true
 description: >-
   Prove or falsify an engineering claim with a controlled hermetic probe: stub HTTP/CLI/filesystem
   boundaries, shadow dependencies, run negative proofs on new tests, check output equivalence
   against prior code, and verify teardown. Not for CI gate policy (mechanical-gate-design).
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verify claims with controlled hermetic probes: stub external world, shadow dependencies, negative-proof tests, prove restores and teardown"

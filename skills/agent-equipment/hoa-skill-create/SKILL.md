@@ -1,11 +1,12 @@
 ---
 name: hoa-skill-create
+disable-model-invocation: true
 description: >-
   Create, evolve, or compose an installable skill package (SKILL.md, scripts, references) and
   validate its behavior without regressions. Not for prose-only AGENTS.md tightening
   (writing-for-agents) or porting private skills (hoa-skill-port).
 metadata:
-  revision: "13"
+  revision: "14"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "directly create, evolve or compose a defined skill with focused, risk-scaled validation"
@@ -76,8 +77,9 @@ Qualify it before creation: it must recur at least three times across at least t
 not be covered by an existing skill. If either condition is not established, say why and stop.
 
 If the task is only to audit a skill or judge supplied outputs without changing
-the skill, use the optional `hoa-skill-review` route when available. This skill
-can still proceed without it when the user requests in-scope creation or edits.
+the skill, suggest the user run the optional `hoa-skill-review`; the model cannot
+invoke it. This skill can still proceed without it when the user requests
+in-scope creation or edits.
 If review is the only request and the sibling is unavailable, do not mutate the
 skill; state that the review-only route is unavailable.
 

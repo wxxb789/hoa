@@ -6,7 +6,7 @@ description: >-
   literals to config, desensitize personal data, verify destination gates, and separate live swap
   from publication. Not for creating new skills (hoa-skill-create).
 metadata:
-  revision: "14"
+  revision: "15"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "make a shared repo canonical for a private skill: externalize environment values, verify destination gates, and separate live swap from publication"
@@ -19,7 +19,8 @@ metadata:
 
 Port the method without changing its behavior. Name the canonical repo and package before
 editing; keep private instances out of the package and avoid a second copy maintained by sync.
-Use hoa-skill-create to change behavior and hoa-skill-curate to trace installed provenance.
+Changing behavior belongs to hoa-skill-create and tracing installed provenance to
+hoa-skill-curate; suggest the user run either, since the model cannot invoke them.
 
 1. **Read the destination's contract.** Check placement, agent instructions, a neighboring
    artifact, ignore rules, catalog generation, and CI. Decide whether this is a shared capability

@@ -8,6 +8,11 @@ versions.
 
 ## 2026-12-31
 
+- **Every skill now ships hidden, including `north-star`, `define-goal`, `gdd`, `hoa-skill-create`,
+  `spec-convergence` and `verification-probes`:** install them all and
+  [invoke one by name](README.md#invoke-a-skill-by-name). To have the model pick one up again, run
+  `hoa personal discover --source skills --dest <skills-root> --enable <skill>` from a checkout,
+  pointing at the folder that holds the installed files.
 - `gdd`: a malformed stdout line no longer stops the run's reader, and `kill` now fails while the recorded
   agent is still alive. `commit` resolves a relative `PATH` entry for a gate against `--repo`, not the
   caller's directory.

@@ -35,11 +35,10 @@ rather than a calendar-driven two-rhythm cadence:
 ## 2. Non-Negotiable Invariants
 
 ### 2.1 Zero-Overhead & Default-Lean Discovery
-- **Only a few entry points are discoverable by default** (model-visible): the personal base entry
-  points (`<= 6` visible HOA base entry points in default install / catalog profile —
-  `north-star`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`,
-  `verification-probes` — plus the user's own composed named entry skill when created).
-- **Other HOA skills must not advertise even descriptions or be autonomously selected by default**,
+- **No curated HOA skill is discoverable by default** (model-visible): the only model-visible entry
+  is the named entry skill a user composes with `hoa personal`, or a skill the user turns on in
+  one skills root.
+- **HOA skills must not advertise even descriptions or be autonomously selected by default**,
   while remaining **explicitly addressable** by name (`/skill:<name>`, `/<name>`, `$<name>`,
   `@<name>`) and **readable on demand** via scoped `Read ../<skill>/SKILL.md` or explicit user-owned
   skill composition.
@@ -146,7 +145,7 @@ third-party runtime dependencies unless justified and lockfile-verified).
 
 | Contract | Owner Module | Schema / Key Guarantees |
 |---|---|---|
-| **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 6 base entries including `north-star`; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
+| **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Hidden-by-default visibility profile (every curated skill hidden via `disable-model-invocation: true` + `agents/openai.yaml`; opt-in discovery per skills root). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
 | **Active Core Design & Rolling-Wave Goal Pipeline** | `skills/change-delivery/north-star/`, `skills/change-delivery/define-goal/`, `skills/change-delivery/gdd/`, `skills/repo-engineering/gdd-consolidate/` | `north-star` produces the `core-design` artifact (registered as `terminal` in `.harness/contract_graph_registry.yaml` so standalone `define-goal` does not require a `north-star` predecessor); `define-goal` produces verification-first `goal-contract` with 1-day max full cycle and provisional future waves; `gdd` enforces readiness, opt-in cycle-time/external-wait reporting (`GDD_CYCLE_TIMING` / `--cycle-timing`), signal interrupt levels, and root-cause nonconvergence without weakening exact-head merge/review gates. |
 | **Passive Cost–Quality Mirror** | `src/hoa_cli/mirror/` (`hoa mirror ...`) + history usage extractors in `src/hoa_cli/history/` | Read-only task/session usage records (`UsageRecord`: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `latency_ms`, `provider`, `model`, `cost_usd`, `cost_provenance` in `{priced, estimated, unknown}`, `snapshot_mode` in `{delta, cumulative_deduped}`). Task rollups link parent + workers + stages + retries + outcomes (`accepted`, `unique_defects_by_severity`, `regressions`, `first_pass`, `rework_count`, `human_interventions`). Tradeoff frontier & selectable preference/budget profiles (`balanced`, `strict-quality`, `budget-capped`, custom). |
 | **Reflection Proposal Record (`hoa.proposal.v1`)** | Shared between `src/hoa_cli/mirror/` / `src/hoa_cli/reflex/` (producers) and `src/hoa_cli/personal/` (validator/consumer) | Exact JSON object schema pinned in Section 3.1 below plus closed bounded preference grammar (`src/hoa_cli/personal/rules.py`) for actionable proposals (`mirror propose`) and non-adoptable `pending_suggestions` for free-text advisory proposals (`mirror compare`, `reflex distill`). Unverified prose never enters active executable instructions; `weakens_gate: false` is mandatory. |
