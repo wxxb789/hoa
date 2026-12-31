@@ -13,8 +13,10 @@ import pytest
 
 from hoa_cli.personal import mutation, skillfile
 from tests.hoa_cli.personal_support import (
+    CATEGORY,
+    OTHER_CATEGORY,
+    _add_capability,
     _run_cli,
-    _write_skill,
     _source,
     _tree_hash,
     _init_host,
@@ -34,10 +36,7 @@ def test_committed_rollback_cleanup_failure_matches_manifest(
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
     initial = (host / "my-flow" / "SKILL.md").read_bytes()
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
-    )
+    _add_capability(host, source)
     (snapshot,) = json.loads(_manifest(host).read_bytes())["snapshots"]
     retired = host / "my-flow" / ".hoa-snapshots" / snapshot["id"]
     rmtree = shutil.rmtree
@@ -147,10 +146,7 @@ def test_rollback_accepts_only_the_legacy_precommit_file(
     old_manifest = _manifest(host).read_bytes()
     skill = host / "my-flow" / "SKILL.md"
     initial = skill.read_bytes()
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    update = _personal_json(
-        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
-    )
+    update = _add_capability(host, source)
     snapshot = skill.parent / ".hoa-snapshots" / update["snapshot"]["id"]
     extra_path = snapshot / (
         "user-notes"
@@ -187,8 +183,8 @@ def test_discover_guards_package_replacement_placement(
     host = tmp_path / "host"
     alpha = host / "alpha-cap"
     beta = host / "beta-cap"
-    shutil.copytree(source / "skills" / "engineering" / alpha.name, alpha)
-    shutil.copytree(source / "skills" / "productivity" / beta.name, beta)
+    shutil.copytree(source / "skills" / CATEGORY / alpha.name, alpha)
+    shutil.copytree(source / "skills" / OTHER_CATEGORY / beta.name, beta)
     original_alpha = _tree_hash(alpha)
     original_beta = _tree_hash(beta)
     rename = Path.rename
@@ -248,10 +244,7 @@ def test_rollback_guards_sibling_move_and_preserves_external_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
-    )
+    _add_capability(host, source)
     beta = host / "beta-cap"
     skill = host / "my-flow" / "SKILL.md"
     original = _manifest(host).read_bytes()
@@ -381,10 +374,7 @@ def test_post_commit_failures_keep_the_published_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
-    )
+    _add_capability(host, source)
     _personal_json(host, "apply", "--file", FIXTURE, "--apply")
     snapshots = host / "my-flow" / ".hoa-snapshots"
     first, second = sorted(snapshots.iterdir())

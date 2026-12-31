@@ -1,10 +1,9 @@
-"""Behavior checks for the Personal snapshot ledger and routing interfaces."""
+"""Behavior checks for the Personal routing and visibility interfaces."""
 
 from pathlib import Path
 
 import pytest
 
-from hoa_cli.personal import init_skill, update_skill
 from hoa_cli.personal.graph import check_skills_root
 from hoa_cli.personal.routing import (
     extract_trigger_terms,
@@ -18,10 +17,8 @@ from hoa_cli.personal.skill_tree import SkillsTree
 from hoa_cli.personal.skillfile import (
     MANIFEST_NAME,
     PersonalError,
-    load_manifest,
     split_frontmatter,
 )
-from hoa_cli.personal.snapshots import rollback_skill
 
 
 def _write_skill(directory: Path, description: str, *, extra: str = "") -> Path:
@@ -127,48 +124,3 @@ def test_replay_applies_candidate_only_and_rejects_unrelated_trigger_regression(
     )
     with pytest.raises(PersonalError, match="unrelated route changed"):
         paired_replay(examples, "release", baseline, regression)
-
-
-def test_snapshot_rollback_restores_bytes_and_removes_only_recorded_install(tmp_path):
-    source, dest = tmp_path / "catalog", tmp_path / "host"
-    metadata = (
-        "metadata: {revision: '1', kind: entry, areas: software-development, "
-        "targets: runtime-agnostic}\n"
-    )
-    for name in ("alpha-cap", "beta-cap"):
-        _write_skill(
-            source / "skills" / "engineering" / name, "Bounded workflow", extra=metadata
-        )
-    init_skill(name="release", dest=dest, source=source, capabilities=["alpha-cap"])
-    entry = dest / "release"
-    original = (entry / "SKILL.md").read_bytes()
-    outcome = update_skill(
-        name="release",
-        dest=dest,
-        source=source,
-        apply=True,
-        add_capabilities=["beta-cap"],
-    )
-    snapshot = outcome["snapshot"]["id"]
-    beta = dest / "beta-cap"
-    unexpected = beta / "user-notes.txt"
-    unexpected.write_bytes(b"keep this")
-    changed = (entry / "SKILL.md").read_bytes()
-    ledger = (entry / MANIFEST_NAME).read_bytes()
-    with pytest.raises(
-        PersonalError, match="snapshot sibling digest mismatch"
-    ) as failed:
-        rollback_skill(name="release", dest=dest, snapshot_id=snapshot)
-    assert failed.value.personal_write_status.status == "not-committed"
-    assert (entry / "SKILL.md").read_bytes() == changed != original
-    assert (entry / MANIFEST_NAME).read_bytes() == ledger
-    assert unexpected.read_bytes() == b"keep this"
-
-    unexpected.unlink()
-    result = rollback_skill(name="release", dest=dest, snapshot_id=snapshot)
-    assert result["removed_siblings"] == ["beta-cap"] and not beta.exists()
-    assert (entry / "SKILL.md").read_bytes() == original
-    assert (dest / "alpha-cap" / "SKILL.md").is_file()
-    assert load_manifest(entry)["rollbacks"] == [
-        {"snapshot_id": snapshot, "reason": "update"}
-    ]

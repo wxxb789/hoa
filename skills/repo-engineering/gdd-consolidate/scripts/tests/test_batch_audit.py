@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -111,6 +112,31 @@ class BatchAuditTests(unittest.TestCase):
             self.assertEqual(md_proc.returncode, 0, md_proc.stderr)
             self.assertIn("# GDD Batch Consolidation Audit", md_proc.stdout)
             self.assertIn("src/core/big.py", md_proc.stdout)
+
+    def test_a_standalone_copy_runs_without_a_gdd_sibling_and_leaves_no_bytecode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "skills" / "gdd-consolidate" / "scripts"
+            shutil.copytree(SCRIPT.parent, scripts, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            _init_repo(repo)
+            base_sha = _commit_file(repo, "README.md", "# Demo\n", "init")
+            # Either variable would keep bytecode out of the copy whatever the script does.
+            env = {
+                k: v for k, v in os.environ.items() if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")
+            }
+            env["PYTHONSAFEPATH"] = "1"  # the script's own folder is not on sys.path
+
+            proc = gdd_process.run(
+                [sys.executable, str(scripts / SCRIPT.name), "--repo", str(repo), "--since", base_sha, "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["schema"], "gdd-consolidate-batch-audit:v1")
+            self.assertEqual(list(scripts.rglob("__pycache__")), [])
 
     def test_invalid_since_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -268,6 +268,7 @@ SCANS: dict[str, tuple[str, ...]] = {
     # It lists `.github/workflows/` and asserts over every workflow in it.
     ".harness/tests/test_ci_parity.py": (".github/workflows/**",),
     ".harness/tests/test_generate_manifests.py": ("skills/**",),
+    ".harness/tests/test_skill_audit_catalog.py": ("skills/**",),
     # It builds and installs the wheel from `pyproject.toml`'s `only-include` trees, then runs
     # the installed CLI: what it observes is the package sources and the bundled base skills.
     ".harness/tests/test_wheel_packaging.py": (
@@ -292,14 +293,10 @@ SCANS: dict[str, tuple[str, ...]] = {
     "evals/tests/test_next_change_eval.py": ("evals/_*.py",),
     # `discover_routes` loads every `gdd-route-*/scripts/route.py` beside the gdd package.
     "skills/change-delivery/gdd/scripts/agent_run.py": ("skills/change-delivery/gdd-route-*/**",),
-    "skills/change-delivery/gdd/scripts/tests/test_no_window.py": ("skills/change-delivery/gdd*/**",),
+    "skills/change-delivery/gdd/scripts/tests/test_no_window.py": ("skills/*/gdd*/**",),
     "tests/hoa_cli/test_personal.py": ("skills/**",),
     "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
-    "tests/hoa_cli/test_personal_third_party.py": (
-        "skills/change-delivery/north-star/**",
-        "skills/change-delivery/define-goal/**",
-        "skills/repo-engineering/gdd-consolidate/**",
-    ),
+    "tests/hoa_cli/test_personal_third_party.py": ("skills/change-delivery/**",),
 }
 
 

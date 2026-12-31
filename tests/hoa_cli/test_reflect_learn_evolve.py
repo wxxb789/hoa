@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from hoa_cli.cli import main
+from tests.hoa_cli.personal_support import CATEGORY
 
 
 def _run(*args):
@@ -92,7 +93,7 @@ def baseline(tmp_path):
 @pytest.fixture
 def personal_skill(tmp_path):
     source = tmp_path / "catalog"
-    package = source / "skills" / "engineering" / "release-notes"
+    package = source / "skills" / CATEGORY / "release-notes"
     package.mkdir(parents=True)
     (package / "SKILL.md").write_text(
         "---\nname: release-notes\ndescription: Draft release notes for a package.\n"
@@ -954,9 +955,9 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
         expected = f"- {line}\n".encode()
         assert expected in created and expected in initialized
 
-    new_package = source / "skills" / "engineering" / "release-summary"
+    new_package = source / "skills" / CATEGORY / "release-summary"
     new_package.mkdir()
-    source_md = source / "skills" / "engineering" / "release-notes" / "SKILL.md"
+    source_md = source / "skills" / CATEGORY / "release-notes" / "SKILL.md"
     (new_package / "SKILL.md").write_bytes(
         source_md.read_bytes().replace(b"release-notes", b"release-summary")
     )

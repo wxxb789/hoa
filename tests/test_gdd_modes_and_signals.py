@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skills" / "gdd" / "gdd" / "scripts"
+SCRIPTS = ROOT / "skills" / "change-delivery" / "gdd" / "scripts"
 
 
 def _load_nonconvergence(monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -241,7 +241,7 @@ def test_check_skill_links_rejects_broken_intra_skill_markdown_links(
     check_skill_links = importlib.import_module("check_skill_links")
 
     skills_root = tmp_path / "skills"
-    pkg = skills_root / "gdd" / "demo-skill"
+    pkg = skills_root / "change-delivery" / "demo-skill"
     refs = pkg / "references"
     refs.mkdir(parents=True)
     (refs / "valid doc.md").write_text("# Valid\n", encoding="utf-8")

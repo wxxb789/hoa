@@ -18,16 +18,20 @@ sys.path.insert(0, str(HARNESS_DIR))
 
 import vendor_shared as vs  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 from lib.result import CheckContext  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+from lib.skill_metadata import CATEGORIES  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 
+CATEGORY, OTHER_CATEGORY = CATEGORIES[:2]
+ALPHA = f"skills/{CATEGORY}/alpha/scripts"
+BETA = f"skills/{OTHER_CATEGORY}/beta/scripts"
 CONSUMERS = {
-    "helper.py": ["skills/engineering/alpha/scripts", "skills/gdd/beta/scripts"],
+    "helper.py": [ALPHA, BETA],
     "manifest.yaml": ["src/hoa_cli/data"],
 }
 SOURCES = {"manifest.yaml": Path("catalog") / "manifest.yaml"}
 CLI_MODULES = {"helper.py": "harness/_helper.py"}
 COPIES = (
-    "skills/engineering/alpha/scripts/helper.py",
-    "skills/gdd/beta/scripts/helper.py",
+    f"{ALPHA}/helper.py",
+    f"{BETA}/helper.py",
     "src/hoa_cli/data/manifest.yaml",
     "src/hoa_cli/harness/_helper.py",
 )
@@ -60,7 +64,7 @@ class VendorSharedTests(unittest.TestCase):
         self.assertEqual(self.gate().status, "FAIL")
         code, out, err = self.main()
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("vendored helper.py → skills/engineering/alpha/scripts/\n", out)
+        self.assertIn(f"vendored helper.py → {ALPHA}/\n", out)
         self.assertIn("vendored helper.py → src/hoa_cli/harness/_helper.py\n", out)
         self.assertTrue(out.endswith("all consumers up to date\n"))
         # Shared files are copied byte for byte, CRLF included; CLI modules gain the header.
@@ -95,7 +99,7 @@ class VendorSharedTests(unittest.TestCase):
         (self.tmp / COPIES[1]).unlink()
         missing = f"vendor_shared: missing {COPIES[1]}; run uv run python .harness/vendor_shared.py"
         self.assertEqual(self.gate().lines, (missing,))
-        self.assertEqual(self.main(), (0, "vendored helper.py → skills/gdd/beta/scripts/\nall consumers up to date\n", ""))
+        self.assertEqual(self.main(), (0, f"vendored helper.py → {BETA}/\nall consumers up to date\n", ""))
 
     def test_symlinked_copy_fails_check_gate_and_sync(self) -> None:
         self.main()

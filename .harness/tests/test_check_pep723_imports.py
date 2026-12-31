@@ -17,8 +17,10 @@ if str(HARNESS_DIR) not in sys.path:
 
 from checks import check_pep723_imports  # noqa: E402
 from lib.result import CheckContext  # noqa: E402
+from lib.skill_metadata import CATEGORIES  # noqa: E402
 
-SCRIPT = "skills/engineering/example/scripts/script.py"
+CATEGORY = CATEGORIES[0]
+SCRIPT = f"skills/{CATEGORY}/example/scripts/script.py"
 ENTRYPOINT = 'if "__main__" == (__name__):\n    pass\n'
 START = "# /// script\n"
 END = "# ///\n"
@@ -232,60 +234,35 @@ def test_native_results_stay_with_their_own_scripts(tmp_path):
     )
 
 
-def test_header_below_the_project_floor_fails(tmp_path):
-    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
-    low = (
-        START + '# requires-python = ">=3.13"\n# dependencies = []\n' + END + ENTRYPOINT
-    )
-    result = _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: low})
-    assert result.status == "FAIL"
-    assert any("below the project floor >=3.14" in line for line in result.lines)
-
-
-def test_header_at_the_project_floor_passes(tmp_path):
-    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
-    ok = (
-        START + '# requires-python = ">=3.14"\n# dependencies = []\n' + END + ENTRYPOINT
-    )
-    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: ok}).status == "PASS"
-
-
-def test_floor_is_parsed_from_toml_not_from_its_spelling(tmp_path):
-    floor = "[project]\nname = 'x'\nrequires-python = '>= 3.14'\n"
-    single = (
-        START
-        + "# requires-python = '>=3.14,<4'\n# dependencies = []\n"
-        + END
-        + ENTRYPOINT
-    )
-    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: single}).status == "PASS"
-
-
-def test_single_quoted_project_floor_still_enforces(tmp_path):
-    floor = "[project]\nname = 'x'\nrequires-python = '>=3.14'\n"
-    low = (
-        START + "# requires-python = '>=3.13'\n# dependencies = []\n" + END + ENTRYPOINT
-    )
-    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: low}).status == "FAIL"
-
-
-def test_floor_reads_past_a_delimiter_inside_a_toml_string(tmp_path):
-    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
-    header = (
-        START
-        + '# requires-python = ">=3.14"\n# dependencies = []\n'
-        + '# [tool.example]\n# notes = """\n# ///\n# """\n'
-        + END
-    )
-    assert (
-        _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: header + ENTRYPOINT}).status
-        == "PASS"
+def _header(requires: str, extra: str = "") -> str:
+    return (
+        START + f"# requires-python = {requires}\n# dependencies = []\n" + extra + END
     )
 
 
-def test_floor_ignores_trailing_zero_parts(tmp_path):
-    floor = '[project]\nname = "x"\nrequires-python = ">=3.14.0"\n'
-    ok = (
-        START + '# requires-python = ">=3.14"\n# dependencies = []\n' + END + ENTRYPOINT
-    )
-    assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: ok}).status == "PASS"
+@pytest.mark.parametrize(
+    ("floor", "header", "passes"),
+    [
+        pytest.param('">=3.14"', _header('">=3.13"'), False, id="below"),
+        pytest.param('">=3.14"', _header('">=3.14"'), True, id="at"),
+        pytest.param(
+            "'>= 3.14'", _header("'>=3.14,<4'"), True, id="spaced-floor-capped-header"
+        ),
+        pytest.param("'>=3.14'", _header("'>=3.13'"), False, id="single-quoted-below"),
+        pytest.param(
+            '">=3.14"',
+            _header('">=3.14"', '# [tool.example]\n# notes = """\n# ///\n# """\n'),
+            True,
+            id="closer-inside-a-toml-string",
+        ),
+        pytest.param('">=3.14.0"', _header('">=3.14"'), True, id="trailing-zero-parts"),
+    ],
+)
+def test_header_is_held_to_the_project_floor(
+    tmp_path: Path, floor: str, header: str, passes: bool
+) -> None:
+    pyproject = f'[project]\nname = "x"\nrequires-python = {floor}\n'
+    result = _gate(tmp_path, {"pyproject.toml": pyproject, SCRIPT: header + ENTRYPOINT})
+    assert result.status == ("PASS" if passes else "FAIL"), result.lines
+    if not passes:
+        assert any("below the project floor >=3.14" in line for line in result.lines)

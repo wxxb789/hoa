@@ -6,6 +6,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
+# gh otherwise spawns a detached telemetry child that recreates its state folder inside a test root during cleanup.
+os.environ["GH_TELEMETRY"] = "false"
+
 if os.name == "nt":
     guard_dir = HERE / "skills/change-delivery/gdd/scripts/tests/nowindow"
     runpy.run_path(str(guard_dir / "sitecustomize.py"))

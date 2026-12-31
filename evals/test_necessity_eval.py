@@ -103,19 +103,19 @@ if RESPONSE is not None:
     Path("artifact.txt").write_text("expected artifact", encoding="utf-8")
 if not HAS_SKILL and CONTROL_PATH:
     access = True
-    catalog = Path(CATALOG)
+    catalog_skill = Path(CATALOG) / "verification" / "report-claim-audit"
     config_read = r"../home\xdg/config/tool\skills/other/document.txt"
     if os.name == "nt":
         config_read = config_read.upper()
     paths = {
         "fixture": (Path.cwd() / "skills" / "report-claim-audit" / "input.txt").as_posix(),
         "relative-fixture": "skills/report-claim-audit/input.txt",
-        "catalog": catalog / "research-writing" / "report-claim-audit" / "SKILL.md",
-        "other-catalog": catalog / "research-writing" / "not-the-task-skill" / "SKILL.md",
-        "catalog-probe": catalog / "research-writing" / "report-claim-audit",
+        "catalog": catalog_skill / "SKILL.md",
+        "other-catalog": catalog_skill.with_name("not-the-task-skill") / "SKILL.md",
+        "catalog-probe": catalog_skill,
         "workspace-probe": Path.cwd() / "skills" / "report-claim-audit",
-        "catalog-failed": catalog / "research-writing" / "report-claim-audit" / "SKILL.md",
-        "catalog-pending": catalog / "research-writing" / "report-claim-audit" / "SKILL.md",
+        "catalog-failed": catalog_skill / "SKILL.md",
+        "catalog-pending": catalog_skill / "SKILL.md",
         "host-reference": root.parent / "host/.agents/skills/another/references/guide.md",
         "host-root-file": root.parent / "host/.agents/skills/catalog.txt",
         "standalone": root.parent / "host/SKILL.md",
@@ -124,7 +124,7 @@ if not HAS_SKILL and CONTROL_PATH:
         "skill-failed": "skills/report-claim-audit/input.txt",
         "skill-not-found": "skills/report-claim-audit/input.txt",
         "mcp-fixture": "skills/report-claim-audit/input.txt",
-        "mcp-catalog": catalog / "research-writing" / "report-claim-audit" / "SKILL.md",
+        "mcp-catalog": catalog_skill / "SKILL.md",
     }
     read_path = str(paths[CONTROL_PATH])
     assert CONTROL_PATH not in {"fixture", "relative-fixture"} or Path(read_path).is_file()

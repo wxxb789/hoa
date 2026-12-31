@@ -5,6 +5,7 @@ import json
 from hoa_cli.cli import main
 from hoa_cli.proposal_record import is_pending_proposal, validate_proposal_record
 from hoa_cli.reflex.distill import distill
+from tests.hoa_cli.personal_support import CATEGORY, _write_skill
 
 
 def test_distill_retirement_advice_is_refused_by_both_apply_commands(tmp_path, capsys):
@@ -17,15 +18,7 @@ def test_distill_retirement_advice_is_refused_by_both_apply_commands(tmp_path, c
     target = "release-flow"
     rule = "Report status in five bullets."
     catalog = tmp_path / "catalog"
-    capability = catalog / "engineering" / "release-notes"
-    capability.mkdir(parents=True)
-    (capability / "SKILL.md").write_text(
-        "---\nname: release-notes\ndescription: Draft release notes.\n"
-        "metadata:\n  revision: '1'\n  kind: entry\n  areas: software-development\n"
-        "  targets: runtime-agnostic\n  summary: Draft release notes.\n---\n"
-        "\n# Release notes\n\nDraft release notes.\n",
-        encoding="utf-8",
-    )
+    _write_skill(catalog, CATEGORY, "release-notes", description="Draft release notes.")
     dest = tmp_path / "host"
     run(
         "personal", "init", "--dest", dest, "--name", target,

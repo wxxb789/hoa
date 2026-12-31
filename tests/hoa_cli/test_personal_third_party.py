@@ -11,6 +11,9 @@ from pathlib import Path
 from hoa_cli import personal as P
 from hoa_cli.personal import skillfile
 from tests.hoa_cli.personal_support import (
+    CATEGORY,
+    OTHER_CATEGORY,
+    _add_capability,
     _run_cli,
     _write_skill,
     _source,
@@ -59,17 +62,15 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
 
     # Transient __pycache__ directories inside a live checkout source skill must not
     # trigger false name collisions or be copied into the host skill tree.
-    cache_dir = (
-        source / "skills" / "engineering" / "alpha-cap" / "scripts" / "__pycache__"
-    )
+    cache_dir = source / "skills" / CATEGORY / "alpha-cap" / "scripts" / "__pycache__"
     cache_dir.mkdir(parents=True)
     (cache_dir / "helper.cpython-315.pyc").write_bytes(b"pyc-bytes")
-    (source / "skills" / "productivity" / "beta-cap" / "scripts").mkdir(parents=True)
-    (source / "skills" / "productivity" / "beta-cap" / "scripts" / "run.py").write_text(
+    (source / "skills" / OTHER_CATEGORY / "beta-cap" / "scripts").mkdir(parents=True)
+    (source / "skills" / OTHER_CATEGORY / "beta-cap" / "scripts" / "run.py").write_text(
         "print('ok')\n", encoding="utf-8"
     )
     shutil.copytree(
-        source / "skills" / "engineering" / "alpha-cap",
+        source / "skills" / CATEGORY / "alpha-cap",
         host / "alpha-cap",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
@@ -98,12 +99,17 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
     (beta_cache / "run.cpython-315.pyc").write_bytes(b"pyc-bytes")
     assert not (host / "alpha-cap" / "scripts" / "__pycache__").exists()
 
-    # Non-bytecode files smuggled inside __pycache__ must fail closed.
-    smuggled = beta_cache / "evil.txt"
-    smuggled.write_text("not bytecode", encoding="utf-8")
-    code, _, err = _personal(host, "rollback")
-    assert code != 0 and "unexpected non-bytecode entry inside __pycache__" in err
-    smuggled.unlink()
+    # Only bytecode may sit inside __pycache__: a file or a directory fails closed.
+    for name, plant, remove in (
+        ("evil.txt", Path.touch, Path.unlink),
+        ("subdir", Path.mkdir, Path.rmdir),
+    ):
+        smuggled = beta_cache / name
+        plant(smuggled)
+        code, _, err = _personal(host, "rollback")
+        assert code != 0, name
+        assert "unexpected non-bytecode entry inside __pycache__" in err, name
+        remove(smuggled)
 
     rolled = _personal_json(host, "rollback")
     assert rolled["ok"] is True
@@ -179,7 +185,6 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(
     tmp_path: Path,
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
 
     # 1) Third-party skills with generic areas+targets metadata and a mutual reference cycle
     # must NOT be misclassified as HOA-managed or block `personal check`.
@@ -379,23 +384,10 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(
     for name in ("m-hoa", "a-tp", "b-tp"):
         shutil.rmtree(host / name)
 
-    # 2e) Validate nested directories inside __pycache__ fail closed (not only loose files).
-    _personal_json(
-        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-    )
-    nested_pycache = host / "beta-cap" / "scripts" / "__pycache__" / "subdir"
-    nested_pycache.mkdir(parents=True)
-    code, _, err = _personal(host, "rollback")
-    assert code != 0 and "unexpected non-bytecode entry inside __pycache__" in err
-    shutil.rmtree(host / "beta-cap" / "scripts")
-    assert _personal_json(host, "rollback")["ok"] is True
-
     # 3) Non-missing third-party edge findings (e.g. path escaping host skills root) are
     # surfaced in `scan_errors` and MUST block rollback from removing siblings, while a
     # benign missing third-party sibling ref does NOT block rollback.
-    _personal_json(
-        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-    )
+    _add_capability(host, source)
     tp_escape = host / "tp-escape"
     tp_escape.mkdir(parents=True)
     (tp_escape / "SKILL.md").write_text(
@@ -502,12 +494,10 @@ def test_personal_update_blocks_the_same_third_party_defect_only_when_reachable(
         "See ../missing-helper/SKILL.md for optional upstream context.\n",
         encoding="utf-8",
     )
-    beta = _write_skill(source / "skills", "engineering", "beta-cap") / "SKILL.md"
-    plain = beta.read_bytes()
-    opts = ("--apply", "--source", source, "--add-capability", "beta-cap")
     # The source catalog is separate; introduce the installed edge after beta is in the host.
-    _personal_json(host, "update", *opts)
+    _add_capability(host, source)
     installed = host / "beta-cap" / "SKILL.md"
+    plain = installed.read_bytes()
     installed.write_bytes(plain + b"\nSee ../external-helper/SKILL.md.\n")
     before = _tree_hash(host)
     rc, out, _ = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
@@ -528,7 +518,7 @@ def test_personal_update_blocks_the_same_third_party_defect_only_when_reachable(
 def test_catalog_provenance_requires_a_catalog_selection_or_canonical_source(
     tmp_path: Path,
 ) -> None:
-    catalog = P.inspect_root(ROOT / "skills" / "gdd")
+    catalog = P.inspect_root(ROOT / "skills" / "change-delivery")
     assert (
         next(
             item["provenance"]
@@ -538,7 +528,7 @@ def test_catalog_provenance_requires_a_catalog_selection_or_canonical_source(
         == "catalog"
     )
     source, host = _init_host(tmp_path, "alpha-cap")
-    beta = _write_skill(source / "skills", "engineering", "beta-cap")
+    beta = _write_skill(source / "skills", CATEGORY, "beta-cap")
     target = host / "beta-cap"
     staged = {target: beta}
     for selected, expected in (((), "legacy-metadata"), (staged, "catalog")):

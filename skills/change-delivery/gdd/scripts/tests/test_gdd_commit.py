@@ -3,11 +3,14 @@ import csv
 import json
 import os
 import shlex
+import shutil
 import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 SCOPE = SCRIPTS / "worktree-scope.py"
@@ -411,28 +414,47 @@ class CommitTests(unittest.TestCase):
         self.assertIn(".tmp-artifacts", payload["detail"])
         self.assertFalse(payload["pushed"])
 
-    def test_scope_tool_resolves_in_isolated_standalone_gdd_copy(self):
-        import shutil
-        with tempfile.TemporaryDirectory() as isolated:
-            standalone_gdd = Path(isolated) / "gdd"
-            shutil.copytree(
-                SCRIPTS,
-                standalone_gdd / "scripts",
-                ignore=shutil.ignore_patterns("__pycache__", "tests"),
-            )
-            env = {k: v for k, v in self.env.items() if k != "GDD_WORKTREE_SCOPE"}
-            proc = gdd_process.run(
-                [sys.executable, "-B", str(standalone_gdd / "scripts" / "gdd.py"), "scope"],
-                cwd=isolated,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            resolved = Path(proc.stdout.strip())
-            self.assertEqual(resolved.resolve(), (standalone_gdd / "scripts" / "worktree-scope.py").resolve())
-            self.assertTrue(resolved.is_file())
+
+BUNDLED_SCOPE = "gdd/scripts/worktree-scope.py"
+SIBLING_SCOPE = "accept-handoff/scripts/worktree-scope.py"
+
+
+@pytest.mark.parametrize(
+    ("removed", "override", "code", "named"),
+    [
+        pytest.param((), None, 0, (BUNDLED_SCOPE,), id="bundled-wins"),
+        pytest.param((BUNDLED_SCOPE,), None, 0, (SIBLING_SCOPE,), id="sibling"),
+        pytest.param((BUNDLED_SCOPE, SIBLING_SCOPE), None, 2, (BUNDLED_SCOPE, SIBLING_SCOPE), id="neither"),
+        pytest.param((), "tools/scope.py", 0, ("gdd/tools/scope.py",), id="relative-override"),
+        pytest.param((), "tools/none.py", 2, ("gdd/tools/none.py",), id="missing-override"),
+    ],
+)
+def test_scope_resolves_the_worktree_scope_tool_from_a_standalone_gdd_copy(
+    tmp_path: Path, removed: tuple[str, ...], override: str | None, code: int, named: tuple[str, ...]
+) -> None:
+    """A subprocess, so no cached repository module stands in for the copy."""
+    root = tmp_path.resolve()
+    shutil.copytree(SCRIPTS, root / "gdd" / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    for rel in (SIBLING_SCOPE, "gdd/tools/scope.py"):
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).touch()
+    for rel in removed:
+        (root / rel).unlink()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GDD_", "XDG_"))}
+    env["XDG_CONFIG_HOME"] = str(root / "config")
+    if override:
+        env["GDD_WORKTREE_SCOPE"] = override  # relative to the gdd folder, not to the cwd
+
+    proc = gdd_process.run(
+        [sys.executable, str(root / "gdd" / "scripts" / "gdd.py"), "scope"],
+        cwd=root, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == code, proc.stdout + proc.stderr
+    if code == 0:
+        assert Path(proc.stdout.strip()) == root / named[0]
+    else:
+        for rel in named:
+            assert str(root / rel) in proc.stderr
 
 
 if __name__ == "__main__":

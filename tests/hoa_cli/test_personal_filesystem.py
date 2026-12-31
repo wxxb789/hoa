@@ -13,6 +13,8 @@ import pytest
 from hoa_cli import personal as P
 from hoa_cli.personal import mutation, skillfile
 from tests.hoa_cli.personal_support import (
+    CATEGORY,
+    _add_capability,
     _run_cli,
     _write_skill,
     _source,
@@ -74,10 +76,7 @@ def test_rollback_succeeds_under_transient_rename_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-    )
+    _add_capability(host, source)
 
     real_rename = Path.rename
     lock_hits = 0
@@ -106,7 +105,7 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
     from hoa_cli.personal import compose
 
     source = _source(tmp_path, "alpha-cap")
-    ro_src = source / "skills" / "engineering" / "alpha-cap" / "assets" / "readonly.txt"
+    ro_src = source / "skills" / CATEGORY / "alpha-cap" / "assets" / "readonly.txt"
     ro_src.parent.mkdir(parents=True, exist_ok=True)
     ro_src.write_text("immutable-source-asset\n", encoding="utf-8")
     os.chmod(ro_src, stat.S_IREAD)
@@ -141,9 +140,9 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
 
         # 2) discover_skills: both aborted validation cleanup AND successful replacement
         # backup (.previous) cleanup remove read-only staged files cleanly with no warnings.
-        _write_skill(source / "skills", "engineering", "gamma-cap", hidden=True)
+        _write_skill(source / "skills", CATEGORY, "gamma-cap", hidden=True)
         gamma_ro = (
-            source / "skills" / "engineering" / "gamma-cap" / "assets" / "ro-gamma.txt"
+            source / "skills" / CATEGORY / "gamma-cap" / "assets" / "ro-gamma.txt"
         )
         gamma_ro.parent.mkdir(parents=True, exist_ok=True)
         gamma_ro.write_text("gamma-readonly\n", encoding="utf-8")
@@ -168,7 +167,7 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
         # Pre-seed an existing read-only copy so successful discover moves it into `.previous`
         # and cleans up the `.previous` staging backup containing read-only files.
         shutil.copytree(
-            source / "skills" / "engineering" / "gamma-cap", host_disc / "gamma-cap"
+            source / "skills" / CATEGORY / "gamma-cap", host_disc / "gamma-cap"
         )
         disc_report = P.discover_skills(
             dest=host_disc, source=source, enable=["gamma-cap"]
@@ -181,10 +180,8 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
 
         # 3) rollback_snapshot: rolling back an added capability containing read-only files
         # cleans up `.hoa-rollback-*` staging with no cleanup_warnings and preserves rollback guarantees.
-        _write_skill(source / "skills", "engineering", "beta-cap")
-        beta_ro = (
-            source / "skills" / "engineering" / "beta-cap" / "assets" / "ro-beta.txt"
-        )
+        _write_skill(source / "skills", CATEGORY, "beta-cap")
+        beta_ro = source / "skills" / CATEGORY / "beta-cap" / "assets" / "ro-beta.txt"
         beta_ro.parent.mkdir(parents=True, exist_ok=True)
         beta_ro.write_text("beta-readonly\n", encoding="utf-8")
         os.chmod(beta_ro, stat.S_IREAD)
@@ -302,7 +299,7 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
             host_hl = tmp_path / "host-disc-hl"
             host_hl.mkdir()
             shutil.copytree(
-                source / "skills" / "engineering" / "gamma-cap", host_hl / "gamma-cap"
+                source / "skills" / CATEGORY / "gamma-cap", host_hl / "gamma-cap"
             )
             # Replace installed ro-gamma.txt with a hard link to the source file (same digest,
             # st_nlink == 2) so discover_skills moves it into `.previous` and refuses chmod.
@@ -505,26 +502,10 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
         remove_tree_readonly_safe(locked_dir_tree)
         assert not locked_dir_tree.exists()
     finally:
-        # Restore write bits on fixture files so pytest tmp_path teardown always succeeds.
-        for ro_path in (
-            ro_src,
-            source / "skills" / "engineering" / "gamma-cap" / "assets" / "ro-gamma.txt",
-            source / "skills" / "engineering" / "beta-cap" / "assets" / "ro-beta.txt",
-            tmp_path / "outside-ro" / "protected.txt",
-            tmp_path / "outside-ro" / "shared-hardlink.txt",
-            tmp_path / "host-disc-ro" / "gamma-cap" / "assets" / "ro-gamma.txt",
-            tmp_path / "host-disc-hl" / "gamma-cap" / "assets" / "ro-gamma.txt",
-            tmp_path / "host-rb-ro" / "alpha-cap" / "assets" / "readonly.txt",
-            tmp_path / "host-rb-ro" / "beta-cap" / "assets" / "ro-beta.txt",
-        ):
-            if ro_path.exists():
-                os.chmod(ro_path, stat.S_IWRITE | stat.S_IREAD)
-        # Also clear any read-only leftover staged files under host-disc-hl / staged-hardlink.
-        for leftover_root in (tmp_path / "host-disc-hl", tmp_path / "staged-hardlink"):
-            if leftover_root.exists():
-                for p in leftover_root.rglob("*"):
-                    if p.is_file():
-                        os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+        # Restore write bits so pytest tmp_path teardown always succeeds.
+        for path in tmp_path.rglob("*"):
+            if path.is_file():
+                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
 
 
 @pytest.mark.parametrize("as_json", [False, True])
@@ -534,7 +515,7 @@ def test_rollback_recovers_observed_renames_independently(
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
     for name in ("beta-cap", "gamma-cap"):
-        _write_skill(source / "skills", "engineering", name)
+        _write_skill(source / "skills", CATEGORY, name)
     _personal_json(
         host,
         "update",
@@ -593,10 +574,7 @@ def test_rollback_refuses_historical_reference_with_distinct_lexical_and_physica
     tmp_path: Path,
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
-    )
+    _add_capability(host, source)
     physical = tmp_path / "other-host"
     P.init_skill(
         name="other-flow",
@@ -699,7 +677,7 @@ def test_linked_destination_is_reported_consistently_by_preview_and_write(
     tmp_path: Path,
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
+    _write_skill(source / "skills", CATEGORY, "beta-cap")
     alias = tmp_path / "linked-root"
     if not _make_dir_link(host, alias):
         pytest.skip("directory links are unavailable on this host")
@@ -870,7 +848,7 @@ def test_locked_first_tracked_file_can_be_retried_without_orphaning_a_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
+    _write_skill(source / "skills", CATEGORY, "beta-cap")
     opts = ("--apply", "--source", source, "--add-capability", "beta-cap")
     if command == "rollback":
         _personal_json(host, "update", *opts)
@@ -900,11 +878,7 @@ def test_rollback_does_not_change_permissions_through_an_external_hardlink(
     import stat
 
     source, host = _init_host(tmp_path, "alpha-cap")
-    beta = _write_skill(source / "skills", "engineering", "beta-cap")
-    (beta / "asset.txt").write_bytes(b"outside data")
-    _personal_json(
-        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
-    )
+    _add_capability(host, source, {"asset.txt": b"outside data"})
     installed = host / "beta-cap" / "asset.txt"
     external = tmp_path / "outside-link"
     os.link(installed, external)

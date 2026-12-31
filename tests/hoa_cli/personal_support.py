@@ -11,6 +11,7 @@ import shutil
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -28,6 +29,10 @@ HOSTS = ("claude", "omp", "opencode", "pi", "codex")
 AUXILIARY_NAMES = ("scripts", "assets", "references", "tests", "agents")
 
 from hoa_cli.cli import main as hoa_main  # noqa: E402
+from hoa_cli.personal.graph import CATALOG_CATEGORIES  # noqa: E402
+
+# Fixture categories come from the live list; any two distinct ones do.
+CATEGORY, OTHER_CATEGORY = sorted(CATALOG_CATEGORIES)[:2]
 
 
 def _run_cli(*args: object) -> tuple[int, str, str]:
@@ -95,7 +100,7 @@ def _source(
 ) -> Path:
     root = tmp_path / "source"
     skills = root / "skills"
-    categories = ("engineering", "productivity")
+    categories = (CATEGORY, OTHER_CATEGORY)
     for index, name in enumerate(names):
         _write_skill(
             skills,
@@ -192,6 +197,25 @@ def _personal_json(host: Path, command: str, *args: object) -> dict:
     return json.loads(out)
 
 
+def _add_capability(
+    host: Path, source: Path, files: dict[str, bytes] | None = None
+) -> dict[str, Any]:
+    """Publish `beta-cap` in `source` and add it to the host skill: one snapshot."""
+    beta = _write_skill(source / "skills", CATEGORY, "beta-cap")
+    for relative, data in (files or {}).items():
+        (beta / relative).parent.mkdir(exist_ok=True)
+        (beta / relative).write_bytes(data)
+    return _personal_json(
+        host,
+        "update",
+        "--apply",
+        "--source",
+        source,
+        "--add-capability",
+        "beta-cap",
+    )
+
+
 def _manifest(host: Path) -> Path:
     return host / "my-flow" / ".hoa-skill-manifest.json"
 
@@ -202,7 +226,8 @@ def _assert_rollback_refused(host: Path, finding: str) -> None:
     before = _tree_hash(host)
     mtime = {path: path.stat().st_mtime_ns for path in (host, *host.rglob("*"))}
     code, _, err = _personal(host, "rollback")
-    assert code != 0 and finding.casefold() in err.casefold(), err
+    assert code != 0 and "not-committed" in err, err
+    assert finding.casefold() in err.casefold(), err
     assert _tree_hash(host) == before
     assert {path: path.stat().st_mtime_ns for path in (host, *host.rglob("*"))} == mtime
 
@@ -249,7 +274,7 @@ def _harness_checks(
     import check_skill_links
 
     repo = tmp_path / "harness-repo"
-    skills = repo / "skills" / "gdd"
+    skills = repo / "skills" / CATEGORY
     shutil.copytree(host, skills)
     frontmatter_findings = check_frontmatter.check_skill(
         skills / "my-flow" / "SKILL.md"

@@ -12,6 +12,12 @@ from pathlib import Path
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 ROOT = HARNESS_DIR.parent
 SCRIPT = HARNESS_DIR / "checks" / "check_skill_hygiene.py"
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+
+from lib.skill_metadata import CATEGORIES  # noqa: E402
+
+CATEGORY, OTHER_CATEGORY = CATEGORIES[:2]
 
 
 def _make_skill(
@@ -57,7 +63,7 @@ class CheckSkillHygieneTests(unittest.TestCase):
             root = Path(tmp)
             _make_skill(
                 root,
-                "skills/engineering/bad-skill",
+                f"skills/{CATEGORY}/bad-skill",
                 "---\nname: bad-skill\n---\nWrite outputs to ./.tmp-artifacts/out/.\n",
                 ref_body="Also do not put worktrees in .claude/worktrees/foo.\n",
             )
@@ -72,7 +78,7 @@ class CheckSkillHygieneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bloated = "---\nname: bloated\n---\n" + ("x" * 100 + "\n") * 200
-            _make_skill(root, "skills/engineering/bloated", bloated)
+            _make_skill(root, f"skills/{CATEGORY}/bloated", bloated)
 
             proc = self.run_cli(
                 "--root",
@@ -96,17 +102,17 @@ class CheckSkillHygieneTests(unittest.TestCase):
             root = Path(tmp)
             _make_skill(
                 root,
-                "skills/engineering/vis-a",
+                f"skills/{CATEGORY}/vis-a",
                 "---\nname: vis-a\ndescription: " + ("a" * 60) + "\n---\nBody\n",
             )
             _make_skill(
                 root,
-                "skills/engineering/vis-b",
+                f"skills/{CATEGORY}/vis-b",
                 "---\nname: vis-b\ndescription: " + ("b" * 60) + "\n---\nBody\n",
             )
             _make_skill(
                 root,
-                "skills/productivity/hidden-c",
+                f"skills/{OTHER_CATEGORY}/hidden-c",
                 "---\nname: hidden-c\ndescription: "
                 + ("c" * 500)
                 + "\ndisable-model-invocation: true\n---\nBody\n",

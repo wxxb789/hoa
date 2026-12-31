@@ -14,14 +14,14 @@ from pathlib import Path
 HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
 REPO_ROOT = HARNESS_DIR.parent
 PERSONAL_SKILLS_DATA = "hoa_cli/data/personal-skills/"
-CANONICAL_BASE = {
-    "north-star": "gdd",
-    "define-goal": "gdd",
-    "gdd": "gdd",
-    "hoa-skill-create": "skill-authoring",
-    "spec-convergence": "productivity",
-    "verification-probes": "engineering",
-}
+CANONICAL_BASE = (
+    "north-star",
+    "define-goal",
+    "gdd",
+    "hoa-skill-create",
+    "spec-convergence",
+    "verification-probes",
+)
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
@@ -110,12 +110,14 @@ class WheelPackagingExclusionTests(unittest.TestCase):
                 {p.parent.name for p in output.glob("*/SKILL.md")},
                 {*CANONICAL_BASE, "workspace-entry"},
             )
-            for name, category in CANONICAL_BASE.items():
-                source = REPO_ROOT / "skills" / category / name
+            for name in CANONICAL_BASE:
+                # By manifest: a moved package can leave its old folder behind.
+                found = sorted((REPO_ROOT / "skills").glob(f"*/{name}/SKILL.md"))
+                self.assertEqual(len(found), 1, f"{name}: {found}")
                 for filename in ("SKILL.md", "skill-dependencies.toml"):
                     self.assertEqual(
                         (output / name / filename).read_bytes(),
-                        (source / filename).read_bytes(),
+                        (found[0].parent / filename).read_bytes(),
                         f"{name}/{filename}",
                     )
             rule = (REPO_ROOT / ".harness/shared/native-validation.md").read_bytes()
