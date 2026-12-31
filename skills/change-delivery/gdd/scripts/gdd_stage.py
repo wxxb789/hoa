@@ -4,38 +4,31 @@ from __future__ import annotations
 
 import glob
 import json
-import math
 import os
 import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
-from fractions import Fraction
+from itertools import islice
 
 import agent_run
 import skill_config
 from gdd_launch import print_answer_head, still_running
 from gdd_plan import SKILL, config, ledger_append, reported_field, run_usage
+from goal_headers import (
+    HEADER_LINES,
+    JUSTIFIED_CYCLE_HOURS,
+    MAX_FULL_CYCLE_HOURS,
+    CycleBudget,
+    cycle_budget_header,
+    is_archived,
+    oracle_required,
+    parse_cycle_budget,
+    state_header,
+)
 
 DEFAULT_GOAL_GLOB = "docs/goals/*<goal>*.md"
 NOT_READY_STATES = ("provisional", "superseded", "completed", "draft")
-MAX_FULL_CYCLE_HOURS = 24.0
-_JUSTIFIED_CYCLE_HOURS = 8.0
-_BUDGET_UNIT_MINUTES = {
-    **dict.fromkeys(("d", "day", "days"), 1440),
-    **dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), 60),
-    **dict.fromkeys(("m", "min", "mins", "minute", "minutes"), 1),
-}
-_BUDGET_HEADERS = {"cycle budget", "estimated cycle", "full cycle"}
-_CEILING_PREFIXES = {"max", "maximum", "cap", "limit", "ceiling", "upper bound"}
-_CEILING_SUFFIXES = {"cycle": None, "full": "cycle", "hard": "cap", "per": "goal"}
-_RATIONALE_LABELS = {"justified", "justification", "reason"}
-_RATIONALE_PLACEHOLDERS = {
-    "none", "n/a", "na", "nil", "null", "tbd", "todo", "xxx", "not provided", "unknown",
-    "placeholder", "reason", "justified", "justification", "unjustified", "not justified",
-    "no justification", "no reason", "skip", "pass", "ok", "yes", "true", "same", "misc", "other",
-}
 DIFF_STAGES = ("simplify", "apply", "review", "fix")
 AUTHORING_STAGES = ("implement", "apply", "fix")
 READ_FIRST_HEADING = "## Read first (in this order)"
@@ -334,11 +327,10 @@ def goal_state_header(goal_file):
     """(state, status) words from the first 15 lines of a contract file."""
     try:
         with open(goal_file, encoding="utf-8", errors="replace") as handle:
-            head_text = "".join(handle.readline() for _ in range(15))
+            head_text = "".join(islice(handle, HEADER_LINES))
     except OSError:
         return ""
-    found = re.search(r"(?im)^[\s*#]*(?:state|status)[\s*]*:[*\s]*([a-z]+)", head_text)
-    return found.group(1).lower() if found else ""
+    return state_header(head_text)
 
 
 def goal_sizing_header(goal_file):
@@ -354,287 +346,15 @@ def goal_sizing_header(goal_file):
     return found.group(1).lower() if found else ""
 
 
-@dataclass(frozen=True)
-class CycleBudget:
-    hours: float
-    justification: str | None
-
-
-def _budget_tokens(text):
-    """Yield kind, value, and whether whitespace preceded each token."""
-    pos = 0
-    while pos < len(text):
-        before_gap = pos
-        while pos < len(text) and text[pos].isspace():
-            pos += 1
-        if pos == len(text):
-            break
-        start = pos
-        char = text[pos]
-        pos += 1
-        if "0" <= char <= "9":
-            kind = "number"
-            while pos < len(text) and "0" <= text[pos] <= "9":
-                pos += 1
-            if pos < len(text) and text[pos] == ".":
-                pos += 1
-                fraction = pos
-                while pos < len(text) and "0" <= text[pos] <= "9":
-                    pos += 1
-                if pos == fraction:
-                    raise ValueError("missing fractional digits")
-        elif char.isascii() and char.isalpha():
-            kind = "word"
-            while pos < len(text) and text[pos].isascii() and text[pos].isalpha():
-                pos += 1
-        else:
-            kind = "punctuation"
-        yield kind, text[start:pos].lower(), start != before_gap
-    yield "end", "", False
-
-
-def _positive_finite(value):
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError("nonpositive or nonfinite cycle duration")
-    return value
-
-
-class _BudgetParser:
-    def __init__(self, text):
-        self._tokens = _budget_tokens(text)
-        self._token = next(self._tokens)
-
-    def _advance(self):
-        self._token = next(self._tokens)
-
-    def _number(self):
-        kind, value, _ = self._token
-        if kind != "number":
-            raise ValueError("expected a duration number")
-        self._advance()
-        decimal = Decimal(value)
-        _positive_finite(float(decimal))
-        return Fraction(decimal)
-
-    def _unit(self):
-        scale = _BUDGET_UNIT_MINUTES.get(self._token[1])
-        if scale is None:
-            raise ValueError("expected a duration unit")
-        self._advance()
-        return scale
-
-    def _duration(self, number):
-        scale = self._unit()
-        minutes = number * scale
-        while self._token[0] == "number":
-            number = self._number()
-            previous, scale = scale, self._unit()
-            if scale >= previous:
-                raise ValueError("duration units must descend without repeats")
-            minutes += number * scale
-        return minutes
-
-    def _range_separator(self):
-        _, value, spaced = self._token
-        if value in ("-", "–", "—"):
-            self._advance()
-        elif value == "to" and spaced:
-            self._advance()
-            if not self._token[2]:
-                raise ValueError("'to' requires whitespace on both sides")
-        else:
-            return False
-        return True
-
-    def _end(self):
-        if self._token[0] != "end":
-            raise ValueError("unexpected text after duration")
-
-    def predicted_hours(self):
-        first = self._number()
-        if self._range_separator():
-            # A bare lower bound is legal only when both numbers share a single unit.
-            last = self._number()
-            scale = self._unit()
-            lower, upper = first * scale, last * scale
-        else:
-            lower = self._duration(first)
-            upper = self._duration(self._number()) if self._range_separator() else lower
-        self._end()
-        if lower > upper:
-            raise ValueError("cycle budget range is inverted")
-        if lower != upper:
-            _positive_finite(float(lower / 60))
-        exact_hours = upper / 60
-        hours = _positive_finite(float(exact_hours))
-        # Do not round across either dispatch boundary when reporting decimal hours.
-        if hours == MAX_FULL_CYCLE_HOURS and exact_hours > MAX_FULL_CYCLE_HOURS:
-            return math.nextafter(hours, math.inf)
-        if hours == _JUSTIFIED_CYCLE_HOURS and exact_hours < _JUSTIFIED_CYCLE_HOURS:
-            return math.nextafter(hours, -math.inf)
-        return hours
-
-    def policy_ceiling(self):
-        minutes = self._duration(self._number())
-        if minutes > MAX_FULL_CYCLE_HOURS * 60:
-            raise ValueError("policy ceiling exceeds 24h")
-        _positive_finite(float(minutes / 60))
-        _, first, spaced = self._token
-        if spaced and first in _CEILING_SUFFIXES:
-            self._advance()
-            expected = _CEILING_SUFFIXES[first]
-            if expected is not None:
-                if self._token != ("word", expected, True):
-                    raise ValueError("invalid policy ceiling suffix")
-                self._advance()
-        self._end()
-
-
-def _is_word_char(char):
-    return char.isalnum() or char == "_"
-
-
-def _is_meaningful_rationale(text):
-    start, end = 0, len(text)
-    while start < end and (text[start].isspace() or text[start] in ".,-–—:;!?"):
-        start += 1
-    while end > start and (text[end - 1].isspace() or text[end - 1] in ".,-–—:;!?"):
-        end -= 1
-    trimmed = text[start:end]
-    normalized = " ".join(trimmed.casefold().split())
-    if "<" in normalized or ">" in normalized or normalized in _RATIONALE_PLACEHOLDERS:
-        return False
-    words = "".join(char if char.isalnum() else " " for char in normalized).split()
-    if "unjustified" in words or any(
-        pair in (("not", "justified"), ("no", "justification"))
-        for pair in zip(words, words[1:])
-    ):
-        return False
-    return sum(char.isalnum() for char in trimmed) >= 2
-
-
-def _note_prefix(text, start=0):
-    """Find a known prefix even if its required delimiter or value is missing."""
-    while start < len(text) and text[start].isspace():
-        start += 1
-    end = start
-    while end < len(text) and _is_word_char(text[end]):
-        end += 1
-    word = text[start:end].lower()
-    if word in _CEILING_PREFIXES or word in _RATIONALE_LABELS or word == "because":
-        return word, end
-    if word == "upper":
-        while end < len(text) and text[end].isspace():
-            end += 1
-        bound_end = end + len("bound")
-        if text[end:bound_end].lower() == "bound" and (
-            bound_end == len(text) or not _is_word_char(text[bound_end])
-        ):
-            return "upper bound", bound_end
-    return "", end
-
-
-def _note_clauses(group):
-    for section in group.split(";"):
-        start = 0
-        comma = section.find(",")
-        while comma != -1:
-            if _note_prefix(section, comma + 1)[0]:
-                yield section[start:comma]
-                start = comma + 1
-            comma = section.find(",", comma + 1)
-        yield section[start:]
-
-
-def _budget_justification(text, start):
-    justification = None
-    while start < len(text):
-        if text[start] != "(":
-            raise ValueError("expected a parenthesized budget note")
-        close = text.find(")", start + 1)
-        if close == -1 or text.find("(", start + 1, close) != -1:
-            raise ValueError("budget notes must be flat and closed")
-        for clause in _note_clauses(text[start + 1:close]):
-            prefix, end = _note_prefix(clause)
-            tail = clause[end:]
-            if prefix in _CEILING_PREFIXES:
-                _BudgetParser(tail.lstrip().removeprefix(":")).policy_ceiling()
-                continue
-            if prefix == "because" and tail[:1].isspace():
-                rationale = tail.strip()
-            elif prefix in _RATIONALE_LABELS and tail.startswith(":"):
-                rationale = tail[1:].strip()
-            else:
-                raise ValueError("invalid budget note clause")
-            if not rationale:
-                raise ValueError("empty budget rationale")
-            if justification is None and _is_meaningful_rationale(rationale):
-                justification = rationale
-        start = close + 1
-        while start < len(text) and text[start].isspace():
-            start += 1
-    return justification
-
-
-def parse_cycle_budget(text: str) -> CycleBudget | None:
-    """Parse a complete duration or range with optional structured policy notes."""
-    if not isinstance(text, str):
-        return None
-    notes_at = text.find("(")
-    try:
-        if notes_at == -1:
-            return CycleBudget(_BudgetParser(text).predicted_hours(), None)
-        hours = _BudgetParser(text[:notes_at]).predicted_hours()
-        return CycleBudget(hours, _budget_justification(text, notes_at))
-    except (ValueError, OverflowError):
-        return None
-
-
 def goal_cycle_budget_spec(goal_file) -> tuple[str | None, CycleBudget | None]:
     """Return the first cycle-budget header and its parse, distinguishing empty from absent."""
     if not goal_file or goal_file == "-":
         return None, None
     try:
         with open(goal_file, encoding="utf-8", errors="replace") as handle:
-            for _ in range(15):
-                line = handle.readline()
-                if not line:
-                    break
-                key, colon, value = line.partition(":")
-                if not colon:
-                    continue
-                start = 0
-                while start < len(key) and (key[start].isspace() or key[start] in "#-*"):
-                    start += 1
-                prefix = key[:start]
-                opening = start - len(prefix.rstrip("*"))
-                if not 1 <= opening <= 3:
-                    opening = 0
-                key = key[start:].rstrip()
-                if opening and len(key) - len(key.rstrip("*")) == opening:
-                    key = key[:-opening]
-                    opening = 0
-                key = key.replace("_", " ").replace("-", " ")
-                if " ".join(key.lower().split()) not in _BUDGET_HEADERS:
-                    continue
-                raw = value.strip()
-                leading = len(raw) - len(raw.lstrip("*"))
-                trailing = len(raw) - len(raw.rstrip("*"))
-                if opening and leading == opening:
-                    # Adjacent matching runs can wrap the value; a separated run closes the key.
-                    after = raw[leading:]
-                    if not after or after[0].isspace() or trailing != opening:
-                        raw = after.lstrip()
-                        leading = len(raw) - len(raw.lstrip("*"))
-                elif opening and not leading and trailing == opening:
-                    raw = raw[:-opening].rstrip()
-                    trailing = 0
-                if 1 <= leading <= 3 and leading == trailing and len(raw) >= 2 * leading:
-                    raw = raw[leading:-trailing].strip()
-                return raw, parse_cycle_budget(raw)
+            return cycle_budget_header(islice(handle, HEADER_LINES))
     except OSError:
-        pass
-    return None, None
+        return None, None
 
 
 def parse_cycle_budget_hours(text):
@@ -653,8 +373,8 @@ def goal_requires_oracle(goal_file):
     if goal_file == "-":
         return False
     with open(goal_file, encoding="utf-8") as handle:
-        header = "".join(handle.readline() for _ in range(15))
-    return bool(re.search(r"(?im)^\s*\**oracle\**\s*:\s*\**required\**\s*$", header))
+        header = "".join(islice(handle, HEADER_LINES))
+    return oracle_required(header)
 
 
 class HardDispatchProblem(str):
@@ -701,7 +421,7 @@ def dispatch_problems(
                 "no goal contract found — pass --goal that matches GDD_GOAL_GLOB, "
                 "or write the contract first (phase 0)"
             )
-        elif "/archive/" in goal_file.replace("\\", "/"):
+        elif is_archived(goal_file):
             problems.append(
                 f"contract {goal_file} is archived — an increment starts from an active goal"
             )
@@ -712,7 +432,7 @@ def dispatch_problems(
             )
         if (
             cycle_budget is not None
-            and _JUSTIFIED_CYCLE_HOURS <= cycle_budget.hours <= MAX_FULL_CYCLE_HOURS
+            and JUSTIFIED_CYCLE_HOURS <= cycle_budget.hours <= MAX_FULL_CYCLE_HOURS
             and not cycle_budget.justification
         ):
             problems.append(
