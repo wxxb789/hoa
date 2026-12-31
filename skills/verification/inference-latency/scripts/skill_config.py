@@ -38,9 +38,25 @@ import re
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+# `typing` is for type checkers only and is never imported at run time; `type` aliases are lazy.
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Literal, Protocol, overload
+
+    class SectionReader(Protocol):
+        """Reads one sectioned skills file, as `read_skills_config` does."""
+
+        def __call__(
+            self, path: Path, /, *, allow_structured_tables: bool
+        ) -> Mapping[str, Mapping[str, str]]: ...
+
+type Source = Literal["flag", "env", "config", "default"]
+# A repository path; None discovers the enclosing one and False skips the repository layer.
+type RepoRoot = Path | str | Literal[False] | None
 
 HOA_DIR = "hoa"
 REPO_CONFIG_DIR = ".hoa"
@@ -82,12 +98,12 @@ class Resolved:
     """A resolved value and the step that supplied it."""
 
     value: str | None
-    source: str
+    source: Source
     detail: str | None
     rank: int = DEFAULT_RANK
 
 
-def supplied(value) -> bool:
+def supplied(value: object) -> bool:
     """None and "" mean "not supplied"; this mirrors gdd.py's existing `if value:` checks."""
     return value is not None and value != ""
 
@@ -175,7 +191,7 @@ def os_temp(env: Mapping[str, str]) -> Path:
     return Path(tempfile.gettempdir())
 
 
-def hoa_config_dir(*, root=None, env: Mapping[str, str] | None = None) -> Path:
+def hoa_config_dir(*, root: Path | str | None = None, env: Mapping[str, str] | None = None) -> Path:
     """``<root>/hoa``; root defaults to XDG_CONFIG_HOME then ``~/.config``."""
     if root is not None:
         return Path(os.fspath(root)) / HOA_DIR
@@ -208,7 +224,7 @@ def stem_path(directory: Path, stem: str) -> Path:
     return found if found is not None else directory / f"{stem}{DEFAULT_EXTENSION}"
 
 
-def skills_config_path(*, root=None, env: Mapping[str, str] | None = None) -> Path:
+def skills_config_path(*, root: Path | str | None = None, env: Mapping[str, str] | None = None) -> Path:
     """Return the user-level ``hoa/skills.{toml,json,yaml,yml}`` path (defaulting to ``skills.toml``)."""
     return stem_path(hoa_config_dir(root=root, env=env), SKILLS_STEM)
 
@@ -270,7 +286,9 @@ def discover_repo_root(start: Path | str | None = None) -> Path | None:
     return None
 
 
-def config_path(skill: str, *, root=None, env: Mapping[str, str] | None = None) -> Path:
+def config_path(
+    skill: str, *, root: Path | str | None = None, env: Mapping[str, str] | None = None,
+) -> Path:
     """Return the consolidated ``<root>/hoa/skills.{toml,json,yaml,yml}`` path (validating ``skill``)."""
     validate_skill(skill)
     return skills_config_path(root=root, env=env)
@@ -711,18 +729,18 @@ _SKILL_POLICY = ConfigPolicy(env_name, key_aliases, REPO_ALLOWED_KEYS)
 
 
 def explain(
-    skill,
-    key,
+    skill: str,
+    key: str,
     *,
-    flag=None,
-    env=None,
-    default=None,
-    root=None,
-    repo_root=None,
-    allow_repo=False,
+    flag: object = None,
+    env: Mapping[str, str] | None = None,
+    default: str | None = None,
+    root: Path | str | None = None,
+    repo_root: RepoRoot = None,
+    allow_repo: bool = False,
     policy: ConfigPolicy = _SKILL_POLICY,
     max_rank: int = USER_RANK,
-    read_sections=read_skills_config,
+    read_sections: SectionReader = read_skills_config,
 ) -> Resolved:
     """Resolve the flag, env, repository and operator layers in priority order."""
     validate_skill(skill)
@@ -763,17 +781,32 @@ def explain(
     return Resolved(default, "default", None)
 
 
+if TYPE_CHECKING:  # a `str` default rules out None
+    @overload
+    def resolve(
+        skill: str, key: str, *, default: str, flag: object = None,
+        env: Mapping[str, str] | None = None, root: Path | str | None = None,
+        repo_root: RepoRoot = None, allow_repo: bool = False,
+    ) -> str: ...
+    @overload
+    def resolve(
+        skill: str, key: str, *, default: str | None = None, flag: object = None,
+        env: Mapping[str, str] | None = None, root: Path | str | None = None,
+        repo_root: RepoRoot = None, allow_repo: bool = False,
+    ) -> str | None: ...
+
+
 def resolve(
-    skill,
-    key,
+    skill: str,
+    key: str,
     *,
-    flag=None,
-    env=None,
-    default=None,
-    root=None,
-    repo_root=None,
-    allow_repo=False,
-):
+    flag: object = None,
+    env: Mapping[str, str] | None = None,
+    default: str | None = None,
+    root: Path | str | None = None,
+    repo_root: RepoRoot = None,
+    allow_repo: bool = False,
+) -> str | None:
     """The value for one key: flag -> env -> repo .hoa/skills.* -> user hoa/skills.* -> default."""
     return explain(
         skill,
@@ -795,7 +828,7 @@ def _origin(resolved: Resolved) -> str:
     return resolved.source
 
 
-def main(argv=None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Resolve one skill configuration key and print its provenance.",
         epilog="Order: CLI flag -> environment variable -> <repo>/.hoa/skills.{toml,json,yaml,yml} "
