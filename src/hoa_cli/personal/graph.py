@@ -49,7 +49,14 @@ REFERENCE_RE = re.compile(
     r"([^\s)\]`'\"#]*)"
 )
 CATALOG_CATEGORIES = frozenset(
-    {"engineering", "gdd", "productivity", "research-writing", "skill-authoring"}
+    {
+        "agent-equipment",
+        "change-delivery",
+        "practice-reflection",
+        "repo-engineering",
+        "research-writing",
+        "verification",
+    }
 )
 
 

@@ -79,12 +79,11 @@ def scope_tool():
                 f"GDD_WORKTREE_SCOPE does not resolve to a file: {resolved}"
             )
         return resolved
-    # Default: bundled scripts/worktree-scope.py first (standalone gdd install), then
-    # accept-handoff flat sibling or source-checkout category sibling as fallback.
+    # Default: the bundled scripts/worktree-scope.py, which ships with gdd, then the
+    # flat-installed accept-handoff sibling as fallback.
     candidates = (
         os.path.normpath(os.path.join(SCRIPT_DIR, "worktree-scope.py")),
         os.path.normpath(os.path.join(skill_dir, "..", "accept-handoff", "scripts", "worktree-scope.py")),
-        os.path.normpath(os.path.join(skill_dir, "..", "..", "engineering", "accept-handoff", "scripts", "worktree-scope.py")),
     )
     for candidate in candidates:
         if os.path.isfile(candidate):

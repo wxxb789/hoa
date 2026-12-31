@@ -1,8 +1,57 @@
 # Changelog
 
-Entries are dated and optional; no CI gate requires one. There is no project version: each skill
-counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
-`VERSION` numbers and historical per-skill versions.
+Entries are dated and optional; no CI gate requires one. Each skill counts its own iterations in
+`metadata.revision`; `project.version` in `pyproject.toml` versions the `hoa-cli` package and the
+generated plugin manifests, not the skills. Earlier entries retain the retired project `VERSION`
+numbers and historical per-skill versions.
+
+## 2026-12-31
+
+- **Breaking for pack users: six functional categories replace the five old ones.** The packs are
+  now `hoa-change-delivery`, `hoa-repo-engineering`, `hoa-verification`, `hoa-research-writing`,
+  `hoa-practice-reflection` and `hoa-agent-equipment`; `hoa` is still the full catalog. 38 of 44
+  packages moved to `skills/<category>/`; skill names are unchanged. The tests that decide a
+  category are in [`rules/skill-categories.md`](rules/skill-categories.md).
+  - Old pack to new packs:
+    - `hoa-gdd`: `north-star`, `define-goal`, `gdd` to `hoa-change-delivery`; `gdd-consolidate` to
+      `hoa-repo-engineering`.
+    - `hoa-engineering`: `accept-handoff`, `bench-evidence`, `inference-latency`,
+      `mechanical-gate-design`, `secret-leak-audit`, `ssh-access-forensics`,
+      `verification-probes`, `web-perf-audit` to `hoa-verification`; `dotnet-repo-workflow`,
+      `git-auto-sync`, `harness-engineering`, `site-media`, `upstream-tree-carry` to
+      `hoa-repo-engineering`; `privileged-host-handoff`, `release-verify`, `tmux-agent-control`
+      to `hoa-change-delivery`.
+    - `hoa-productivity`: `reverse-align`, `revise-candidate`, `spec-convergence`, `spin-breaker`
+      to `hoa-change-delivery`; `rubric-judge`, `rubric-tune` to `hoa-verification`;
+      `agent-contract`, `harness-parity` to `hoa-agent-equipment`; `exact-deliverable` to
+      `hoa-research-writing`.
+    - `hoa-research-writing`: `report-claim-audit` to `hoa-verification`; the other six stay.
+    - `hoa-skill-authoring`: `hoa-skill-create`, `hoa-skill-review`, `hoa-skill-port`,
+      `hoa-skill-curate`, `hoa-skill-audit` to `hoa-agent-equipment`; `hoa-mine`, `hoa-retro`,
+      `hoa-reckon` to `hoa-practice-reflection`.
+  - Claude Code: run `/plugin marketplace update hoa`. Through the marketplace `renames` map,
+    `hoa-gdd` installs move to `hoa-change-delivery` and `hoa-skill-authoring` to
+    `hoa-agent-equipment`. `hoa-engineering` and `hoa-productivity` were split, so they are
+    removed; install the new packs you want. Full-catalog users run `claude plugin update hoa@hoa`;
+    `project.version` goes from 0.1.0 to 0.2.0 because an installed plugin refreshes only when its
+    version changes.
+  - `npx skills`: nothing to do; `npx skills update` relocates a locked skill by its unique name.
+  - Gemini CLI: reinstall with the new `--path skills/<category>` paths.
+  - Pi: `pi.skills` in `package.json` lists the six new directories.
+  - Source checkouts: if ignored files such as `__pycache__` keep `skills/engineering`,
+    `skills/gdd`, `skills/productivity` or `skills/skill-authoring` alive, delete them; otherwise
+    the frontmatter check reports an unknown category.
+  - `gdd-consolidate` now bundles `gdd_process.py` and names gdd's `probe_mandate.py` and
+    `pr-merge-check.py` as optional reference tools, because a declared dependency may not cross
+    categories. gdd's worktree-scope fallback no longer hard-codes a category, and the
+    annotation-debt ratchet follows git renames against the PR base.
+  - Why: `hoa-mine`, `hoa-retro` and `hoa-reckon` create no skills; they sat in `skill-authoring`
+    only because a naming rule was read as a category. The old gdd, engineering and productivity
+    packs mixed jobs: 7 of the 10 skills now in change delivery are not GDD-specific. The model
+    sees the category (pack name, Claude Code namespace and, for the 38 hidden skills, only the
+    pack description), so a wrong one misdescribes a skill. In a blind check, three classifiers
+    given only the six tests, the pack descriptions and each skill's name and description placed
+    all 44 skills in the intended category, with 129 of 132 votes clear.
 
 ## 2026-12-30
 

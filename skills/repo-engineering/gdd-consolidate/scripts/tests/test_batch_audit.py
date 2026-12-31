@@ -14,7 +14,7 @@ sys.path.insert(0, str(SCRIPT.parent))
 
 import batch_audit  # noqa: E402
 
-gdd_process = batch_audit._load_gdd_process()
+gdd_process = batch_audit.gdd_process
 
 
 def _git(repo: Path, *args: str) -> str:

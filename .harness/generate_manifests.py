@@ -5,7 +5,7 @@ version from root ``pyproject.toml`` and discovers general curated skills under
 ``skills/<category>/<name>/SKILL.md``.
 
 Outputs (all generated deterministically with LF line endings):
-  - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 5 opt-in zero-overhead category packs)
+  - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 6 opt-in zero-overhead category packs)
   - ``.cursor-plugin/plugin.json``
   - ``.cursor-plugin/marketplace.json``
   - ``.codex-plugin/plugin.json``
@@ -85,36 +85,53 @@ PLUGIN_KEYWORDS: tuple[str, ...] = (
 # Source-only category ordering and opt-in pack metadata.
 CATEGORY_SPECS: tuple[tuple[str, str, str, str], ...] = (
     (
-        "gdd",
-        "Goal-Driven Delivery (GDD)",
-        "Goal-driven delivery: project starting points, a design doc and first goals for any project (north-star), verification-first goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and architectural consolidation (gdd-consolidate).",
+        "change-delivery",
+        "Change Delivery",
+        "Decide, hand off, steer and ship a change: design docs, specs, goal files, staged CLI runs, tmux agent panes, operator-run hosts, alignment checks, spin breaks, candidate revision, releases.",
         "engineering",
     ),
     (
-        "engineering",
-        "Engineering",
-        "Core engineering skills: fail-closed mechanical gates, verification probes, latency and benchmark attribution, handoff acceptance, release verification, and host ops.",
+        "repo-engineering",
+        "Repository Engineering",
+        "Build or restructure code and repo machinery correctly: .NET builds and NuGet locks, static-site image pipelines, vendored upstream trees, check harnesses, scheduled Git sync, consolidation sweeps.",
         "engineering",
     ),
     (
-        "productivity",
-        "Productivity",
-        "Spec convergence, reverse-alignment loops, exact deliverables, candidate revision, harness parity, agent contracts, and explicit-only decision rubrics.",
-        "productivity",
+        "verification",
+        "Verification & Diagnosis",
+        "Verdicts and diagnoses on what already exists: hermetic probes, fail-closed gates, handoff and report audits, benchmarks, LLM and web latency, secret leaks, SSH forensics, rubric scoring and tuning.",
+        "engineering",
     ),
     (
         "research-writing",
         "Research & Writing",
-        "Sourced analytical writing, claim boundaries, report claim audits, corpus structuring, research merging, and technical prose.",
+        "Find sources and write from them: web and X search, OCR corpus extraction, research-run merging, sourced analysis, claim boundaries, exact-count drafts and publishable prose.",
         "research",
     ),
     (
-        "skill-authoring",
-        "Skill Authoring",
-        "Skill creation, porting, curation, review, skill-set audits, and explicit-only practice retrospectives for HOA-compatible catalogs.",
+        "practice-reflection",
+        "Practice Reflection",
+        "Look back over completed work, never the current session: mine session history and memory for guardrails, retro practice across repos, reckon with one repository's practices. Reports only.",
+        "productivity",
+    ),
+    (
+        "agent-equipment",
+        "Skills & Agent Equipment",
+        "Skills and what agents run on: create, review, port, curate and audit skills; rewrite standing instructions, persona and permissions; keep model and approval settings equal across coding CLIs.",
         "authoring",
     ),
 )
+
+# Former Claude Code pack names, oldest first; None means the pack is gone (split across
+# several packs, so users are told it was removed instead of getting a different skill set).
+# Append-only: an install can still hold any former name, and Claude Code follows the chain
+# from the oldest one to rewrite the user's `enabledPlugins` keys.
+PACK_RENAMES: dict[str, str | None] = {
+    "hoa-gdd": "hoa-change-delivery",
+    "hoa-engineering": None,
+    "hoa-productivity": None,
+    "hoa-skill-authoring": "hoa-agent-equipment",
+}
 
 CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
     (
@@ -261,6 +278,16 @@ def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
                 "skills": pack_rel_skills,
             }
         )
+    emitted = {plugin["name"] for plugin in plugins}
+    for former, target in PACK_RENAMES.items():
+        if former in emitted:
+            raise ValueError(
+                f"PACK_RENAMES[{former!r}]: former name is still an emitted pack"
+            )
+        if target is not None and target not in emitted:
+            raise ValueError(
+                f"PACK_RENAMES[{former!r}]: target {target!r} is not an emitted pack"
+            )
     payload = {
         "name": "hoa",
         "owner": {"name": AUTHOR_NAME, "url": AUTHOR_URL},
@@ -269,6 +296,7 @@ def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
             "catalog (`hoa`) or opt-in zero-overhead category packs."
         ),
         "plugins": plugins,
+        "renames": PACK_RENAMES,
     }
     return _dump_json(payload)
 

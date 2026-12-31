@@ -7,7 +7,7 @@ description: >-
   bloat, compress tests with C1 proof, and reconcile Core Design. Not for single-PR cleanup
   (ce-simplify-code), single-module design (codebase-design), or read-only review (hoa-reckon).
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "evidence-triggered architectural deepening, anti-rot consolidation, and Core Design reconciliation when churn or duplication signals warrant"
@@ -74,13 +74,15 @@ rest to `TODO.md`, and approves one bounded consolidation branch (`chore/consoli
 
 Execute accepted refactors on a clean branch from freshly fetched `origin/main`:
 - Run the repository's full verification gate (`.harness/check.*` or project test/lint suite).
-- Whenever any test file is compressed, table-driven, or refactored, run `probe_mandate.py` (`C1`)
-  and verify non-vacuous mutant kills with unique per-mutant red logs so zero contract pins weaken.
+- Whenever any test file is compressed, table-driven, or refactored, prove each compressed test still
+  kills its mutants (`C1`) with non-vacuous, unique per-mutant red logs so zero contract pins weaken:
+  gdd's `scripts/probe_mandate.py --verify-c1` does this when gdd is installed; any mutation check
+  that gives each mutant its own red log will do.
 - Report LOC delta, max-file-LOC delta, and deleted abstractions honestly (never delete real guards
   to chase a smaller diff).
 
 ### Phase 3 — Seal, Review, Merge & Reset Checkpoint
 
-Run an independent read-only review (`ce-code-review` or cross-family reviewer), merge via the
-repository's PR / `pr-merge-check.py` gate, and record the consolidation baseline commit SHA so the
-next evidence-triggered sweep scans only commits after this checkpoint.
+Run an independent read-only review (`ce-code-review` or cross-family reviewer), merge through the
+repository's PR gate (gdd's `scripts/pr-merge-check.py` is one), and record the consolidation
+baseline commit SHA so the next evidence-triggered sweep scans only commits after this checkpoint.

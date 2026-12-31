@@ -41,7 +41,8 @@ CONSUMERS: dict[str, list[str]] = {
     ],
     "challenge.py": ["skills/change-delivery/gdd/scripts"],
     "_challenge_runner.py": ["skills/change-delivery/gdd/scripts"],
-    "gdd_process.py": ["skills/change-delivery/gdd/scripts"],
+    "gdd_process.py": ["skills/change-delivery/gdd/scripts",
+                       "skills/repo-engineering/gdd-consolidate/scripts"],
     "skill_config.py": [
         "skills/change-delivery/gdd/scripts",
         "skills/verification/inference-latency/scripts",

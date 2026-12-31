@@ -5,6 +5,9 @@ import errno
 import os
 import signal
 import subprocess
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Protocol
 
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
 NEW_GROUP = 0x00000200  # CREATE_NEW_PROCESS_GROUP
@@ -15,8 +18,19 @@ if IS_WINDOWS:
 else:
     import fcntl
 
+StrPath = str | os.PathLike[str]
+Argv = str | bytes | Sequence[StrPath]
 
-def try_file_lock(handle):
+
+class LockHandle(Protocol):
+    """An open file that can be locked."""
+
+    def seek(self, offset: int, /) -> int: ...
+
+    def fileno(self) -> int: ...
+
+
+def try_file_lock(handle: LockHandle) -> bool:
     """Lock a persistent file until its handle closes; return False on contention."""
     try:
         if IS_WINDOWS:
@@ -31,7 +45,7 @@ def try_file_lock(handle):
     return True
 
 
-def _options(options):
+def _options(options: dict[str, Any]) -> dict[str, Any]:
     if IS_WINDOWS:
         flags = options.get("creationflags", 0)
         if flags & 0x18:
@@ -48,7 +62,7 @@ def _options(options):
     return options
 
 
-def _command(argv):
+def _command(argv: Argv) -> Argv:
     if (IS_WINDOWS and not isinstance(argv, (str, bytes)) and argv[1:2] == ["/c"]
             and len(argv) >= 3 and os.path.splitext(argv[2])[1].lower() in (".cmd", ".bat")):
         # /s strips the outer quotes, leaving the quoted shim path and arguments intact.
@@ -56,15 +70,21 @@ def _command(argv):
     return argv
 
 
-def run(argv, **options):
+def run(
+    argv: Argv,
+    **options: Any,  # noqa: ANN401  forwarded verbatim to subprocess.run
+) -> subprocess.CompletedProcess[Any]:
     return subprocess.run(_command(argv), **_options(options))
 
 
-def popen(argv, **options):
+def popen(
+    argv: Argv,
+    **options: Any,  # noqa: ANN401  forwarded verbatim to subprocess.Popen
+) -> Any:  # noqa: ANN401  a Popen whose pipes depend on the forwarded options
     return subprocess.Popen(_command(argv), **_options(options))
 
 
-def daemonize(argv, cwd, env, log_path):
+def daemonize(argv: list[str], cwd: StrPath, env: Mapping[str, str], log_path: Path) -> int:
     """Return the POSIX grandchild PID (or a pre-exec error) over a close-on-exec pipe."""
     with log_path.open("ab", buffering=0) as log, open(os.devnull, "rb") as null:
         read_fd, write_fd = os.pipe()

@@ -13,7 +13,14 @@ import yaml
 from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, Node, ScalarNode
 
-CATEGORIES = ("engineering", "gdd", "productivity", "research-writing", "skill-authoring")
+CATEGORIES = (
+    "agent-equipment",
+    "change-delivery",
+    "practice-reflection",
+    "repo-engineering",
+    "research-writing",
+    "verification",
+)
 AREAS = ("software-development", "work-management", "self-management")
 TARGETS = ("runtime-agnostic", "repo-only", "claude-code", "codex", "opencode",
            "hermes", "pi", "kimi-code")

@@ -13,7 +13,7 @@
 2. **全自动 GDD 模式（证据驱动模式交付：`Explore` / `Design` / `Deliver` / `Learn`）。** 将项目起点（[`north-star`](skills/change-delivery/north-star/SKILL.md)：为任何项目写出设计文档和首批目标）与验证优先滚动波目标（[`define-goal`](skills/change-delivery/define-goal/SKILL.md)，全周期上限 1 天）同 [`gdd`](docs/gdd.zh-CN.md) 的分阶段自治运行、操作者门禁和锁定 head SHA 合并相结合，仅在共享抖动或重复证据累积时触发 [`gdd-consolidate`](skills/repo-engineering/gdd-consolidate/SKILL.md)，而非按固定日历执行。
 3. **C++ 零开销保证（Zero-Overhead Guarantee）。** 任何未启用的能力均产生 **0 prompt token、0 运行时延迟、0 schema 噪声**：
    - **默认精简基座：** 44 个 HOA skill 中仅 6 个入口对模型可见（`north-star`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；其余 38 个通过 `disable-model-invocation: true` 与 Codex 旁路文件隐藏，但仍可按名称显式调用，并可按需通过 `Read ../<skill>/SKILL.md` 读取。
-   - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-gdd`、`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`），未选分类占用 **0 字节 listing 预算**。
+   - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-change-delivery`、`hoa-repo-engineering`、`hoa-verification`、`hoa-research-writing`、`hoa-practice-reflection`、`hoa-agent-equipment`），未选分类占用 **0 字节 listing 预算**。
    - 零无条件上下文注入（绝不附带根目录 `GEMINI.md` 或 `contextFileName`）。
    - 外部编排器（[Orca](skills/change-delivery/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/change-delivery/gdd/scripts/adapters/paseo-run.py)）和决策 rubric（`hoa decide`）均严格按需启用。
 
@@ -21,7 +21,7 @@
 
 ## 30 秒安装
 
-按你使用的 harness 展开对应标签。源码中通用 skill 位于 `skills/<category>/<name>/`（5 个分类）；安装后统一扁平落地在 `<skills-root>/<name>/`。
+按你使用的 harness 展开对应标签。源码中通用 skill 位于 `skills/<category>/<name>/`（6 个功能分类）；安装后统一扁平落地在 `<skills-root>/<name>/`。
 
 <details open>
 <summary><strong>Claude Code</strong>（原生插件市场——全量包或零开销分类包）</summary>
@@ -43,12 +43,15 @@ claude plugin install hoa@hoa
 或仅安装需要的分类包（未选分类零 listing 字节）：
 
 ```sh
-/plugin install hoa-gdd@hoa
-/plugin install hoa-engineering@hoa
-/plugin install hoa-productivity@hoa
+/plugin install hoa-change-delivery@hoa
+/plugin install hoa-repo-engineering@hoa
+/plugin install hoa-verification@hoa
 /plugin install hoa-research-writing@hoa
-/plugin install hoa-skill-authoring@hoa
+/plugin install hoa-practice-reflection@hoa
+/plugin install hoa-agent-equipment@hoa
 ```
+
+分类包已于 2026-12-31 重新划分，新旧包对应关系见[变更日志](CHANGELOG.md)。
 
 </details>
 
@@ -94,11 +97,12 @@ npx skills add wxxb789/hoa -g -s '*' -y
 <summary><strong>Gemini CLI</strong>（原生 <code>gemini skills install</code>——零无条件 <code>GEMINI.md</code> 注入）</summary>
 
 ```sh
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/gdd
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/engineering
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/productivity
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/change-delivery
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/repo-engineering
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/verification
 gemini skills install https://github.com/wxxb789/hoa.git --path skills/research-writing
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/skill-authoring
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/practice-reflection
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/agent-equipment
 ```
 
 按需选择要安装的分类包，或通过 `npx skills` 一条命令安装全部通用 skill：
@@ -146,7 +150,7 @@ hoa deps status             # 查看已安装与缺失状态
 hoa deps install --dry-run  # 仅预览精确的 `npx skills add` 命令
 ```
 
-可选决策模型配置（仅 `hoa decide` / `rubric-judge` / `hoa-practice-*` 需要）：设置 `HOA_DECISION_PROVIDER=openai|gemini|typesafe` 及对应 API key，然后运行 `hoa decide --check`。
+可选决策模型配置（仅 `hoa decide` / `rubric-judge` 需要）：设置 `HOA_DECISION_PROVIDER=openai|gemini|typesafe` 及对应 API key，然后运行 `hoa decide --check`。
 
 </details>
 
@@ -213,11 +217,12 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 完整目录与同级闭包安装命令见 [`index.zh-CN.md`](index.zh-CN.md)。
 [`llms.txt`](llms.txt) 仅列出核心指南与 6 个默认可见 skill，并非完整目录。
 
-- **`hoa-gdd`（`skills/gdd/`）** — 项目起点与目标驱动交付（`north-star`、`define-goal`、内置全部 8 个 CLI 路由的 `gdd`、`gdd-consolidate`）。
-- **`hoa-engineering`（`skills/engineering/`）** — fail-closed 门禁（`mechanical-gate-design`）、隔离探针（`verification-probes`）、延迟与基准归因（`inference-latency`、`web-perf-audit`、`bench-evidence`）、安全与发布卫生（`secret-leak-audit`、`ssh-access-forensics`、`release-verify`、`upstream-tree-carry`、`git-auto-sync`、`site-media`）、委派验收与主机运维（`accept-handoff`、`harness-engineering`、`privileged-host-handoff`、`tmux-agent-control`、`dotnet-repo-workflow`）。
-- **`hoa-productivity`（`skills/productivity/`）** — 上游需求清晰与对齐（`spec-convergence`、`reverse-align`、`exact-deliverable`、`revise-candidate`）、跨 harness 配置与运行契约（`harness-parity`、`agent-contract`），以及显式调用的决策 rubric 与防空转控制（`rubric-judge`、`rubric-tune`、`spin-breaker`）。
-- **`hoa-research-writing`（`skills/research-writing/`）** — 有据分析写作与核查（`sourced-analysis`、`claim-boundary`、`report-claim-audit`、`llm-corpus-structuring`、`merge-research`、`writing`、`ghc-search`）。
-- **`hoa-skill-authoring`（`skills/skill-authoring/`）** — Skill 全生命周期工具（`hoa-skill-create`、`hoa-skill-review`、`hoa-skill-port`、`hoa-skill-curate`、`hoa-skill-audit`）与显式调用复盘工具（`hoa-mine`、`hoa-retro`、`hoa-reckon`）。
+- **`hoa-change-delivery`（`skills/change-delivery/`）** — 决定、交接、把控并交付一项变更：设计文档、规格、目标文件、分阶段 CLI 运行、tmux agent 面板、由操作者执行的主机操作、对齐检查、打破空转、候选修订与发布（`north-star`、`define-goal`、`spec-convergence`、`gdd`、`reverse-align`、`spin-breaker`、`revise-candidate`、`tmux-agent-control`、`privileged-host-handoff`、`release-verify`）。
+- **`hoa-repo-engineering`（`skills/repo-engineering/`）** — 正确地构建或重构代码与仓库机制：.NET 构建与 NuGet 锁、静态站点图片流水线、vendored 上游代码树、检查 harness、定时 Git 同步与整合清理（`dotnet-repo-workflow`、`site-media`、`upstream-tree-carry`、`harness-engineering`、`git-auto-sync`、`gdd-consolidate`）。
+- **`hoa-verification`（`skills/verification/`）** — 对已存在的事物做判定与诊断：隔离探针、fail-closed 门禁、交接与报告审计、基准测试、LLM 与 Web 延迟、密钥泄露、SSH 取证、rubric 评分与校准（`verification-probes`、`accept-handoff`、`mechanical-gate-design`、`bench-evidence`、`inference-latency`、`web-perf-audit`、`report-claim-audit`、`secret-leak-audit`、`ssh-access-forensics`、`rubric-judge`、`rubric-tune`）。
+- **`hoa-research-writing`（`skills/research-writing/`）** — 查找来源并据此写作：网页与 X 搜索、OCR 语料提取、研究结果合并、有据分析、主张边界、精确计数草稿与可发布的文字（`ghc-search`、`llm-corpus-structuring`、`merge-research`、`sourced-analysis`、`claim-boundary`、`writing`、`exact-deliverable`）。
+- **`hoa-practice-reflection`（`skills/practice-reflection/`）** — 回看已完成的工作（不含当前会话）：从会话历史与记忆中挖掘护栏、跨仓库复盘实践、清算单个仓库的实践；只出报告（`hoa-mine`、`hoa-retro`、`hoa-reckon`）。
+- **`hoa-agent-equipment`（`skills/agent-equipment/`）** — Skill 以及 agent 自身的运行配备：创建、评审、移植、整理与审计 skill；改写常驻指令、人格与权限；让各 coding CLI 的模型与审批设置保持一致（`hoa-skill-create`、`hoa-skill-review`、`hoa-skill-audit`、`hoa-skill-curate`、`hoa-skill-port`、`agent-contract`、`harness-parity`）。
 
 ### 仓库内其他组件
 

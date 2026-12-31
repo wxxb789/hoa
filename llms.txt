@@ -12,20 +12,17 @@
 
 ## Curated Skills
 
-### Goal-Driven Delivery (GDD)
+### Change Delivery
 
 - [define-goal](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/change-delivery/define-goal/SKILL.md): verification-first rolling-wave decomposition into smallest independently verifiable <=1-day GDD goals with positive and must-fail proofs
 - [gdd](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/change-delivery/gdd/SKILL.md): deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping
 - [north-star](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/change-delivery/north-star/SKILL.md): turn a vague idea into a project starting point: a short design doc and first goals that meet a seven-point outcome checklist, in the person's register, with GDD goal fields only when GDD runs the goals
+- [spec-convergence](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/change-delivery/spec-convergence/SKILL.md): converge an unclear request into a confirmed spec: one root concern per round, a capped number of questions per round, every question backed by the fact that makes it real, explicit shared-understanding confirmation before writing
 
-### Engineering
+### Verification & Diagnosis
 
 - [verification-probes](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/verification/verification-probes/SKILL.md): verify claims with controlled hermetic probes: stub external world, shadow dependencies, negative-proof tests, prove restores and teardown
 
-### Productivity
-
-- [spec-convergence](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/change-delivery/spec-convergence/SKILL.md): converge an unclear request into a confirmed spec: one root concern per round, a capped number of questions per round, every question backed by the fact that makes it real, explicit shared-understanding confirmation before writing
-
-### Skill Authoring
+### Skills & Agent Equipment
 
 - [hoa-skill-create](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/agent-equipment/hoa-skill-create/SKILL.md): directly create, evolve or compose a defined skill with focused, risk-scaled validation

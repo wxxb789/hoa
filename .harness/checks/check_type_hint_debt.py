@@ -7,8 +7,8 @@ annotations, so no exclude, ignore, option, or `# noqa` comment can hide one, th
 
 - a file has `ANN` findings but no debt entry (annotate it);
 - a debt entry names a file with no `ANN` finding (delete the entry) or an untracked file;
-- on a pull request, a debt entry is new relative to `ruff.toml` at `PR_BASE_SHA`, or that base
-  cannot be read;
+- on a pull request, a debt entry is new relative to `ruff.toml` at `PR_BASE_SHA` (a file git
+  reports renamed since then keeps its entry), or that base cannot be read;
 - `ANN` is not selected.
 
 `ANN401` (`Any` in a signature) is measured in a second pass that honors `# noqa`, because a
@@ -111,11 +111,33 @@ def _dirty(root: Path, files: list[str]) -> set[str]:
 
 
 class BaseError(Exception):
-    """The pull request base's `ruff.toml` could not be read."""
+    """The pull request base could not be read."""
+
+
+def _renames(root: Path, base: str) -> dict[str, str]:
+    """Files git reports renamed between `base` and the working tree, old path to new."""
+    command = [
+        "git",
+        "diff",
+        "--name-status",
+        "-z",
+        "-M",
+        "--diff-filter=R",
+        base,
+        "--",
+    ]
+    proc = subprocess.run(
+        command, cwd=root, capture_output=True, text=True, encoding="utf-8"
+    )
+    if proc.returncode != 0:
+        raise BaseError(f"git diff renames since {base}: {proc.stderr.strip()}")
+    # NUL-separated triples: "R<score>", old path, new path.
+    fields = proc.stdout.split("\0")
+    return dict(zip(fields[1::3], fields[2::3]))
 
 
 def _base_waivers(root: Path) -> Waivers | None:
-    """Waivers at the pull request base; None outside a pull request."""
+    """Base waivers under today's paths; None outside a pull request."""
     base = os.environ.get("PR_BASE_SHA", "").strip()
     if not base:
         return None
@@ -129,9 +151,12 @@ def _base_waivers(root: Path) -> Waivers | None:
     if proc.returncode != 0:
         raise BaseError(f"git show {base}:{CONFIG}: {proc.stderr.strip()}")
     try:
-        return parse_waivers(proc.stdout)
+        waivers = parse_waivers(proc.stdout)
     except tomllib.TOMLDecodeError as error:
         raise BaseError(f"{CONFIG} at {base}: {error}") from error
+    renames = _renames(root, base)
+    files = frozenset(renames.get(path, path) for path in waivers.files)
+    return Waivers(waivers.selected, files)
 
 
 def run(ctx: CheckContext) -> CheckResult:

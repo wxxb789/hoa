@@ -23,8 +23,9 @@ each command for a skill with sibling dependencies installs its whole closure
 into one skills root. Skills without such a row have no sibling dependencies.
 In the source tree each skill lives at
 `skills/<category>/<name>/`; categories are source-only — installs stay flat at
-`<skills-root>/<name>/` and every command is name-based. To include every skill,
-or to list or update:
+`<skills-root>/<name>/` and every command is name-based. Choose a new skill's
+category with the membership tests in [skill categories](../rules/skill-categories.md).
+To include every skill, or to list or update:
 
 ```sh
 npx skills add wxxb789/hoa -g -s '*' -y
@@ -79,8 +80,11 @@ distinguishes the implementations and their evidence limits.
 
 ## Revisions and bilingual policy
 
-There is no project version or release bundle: `npx skills` installs directly
-from the GitHub default branch. Each skill tracks its own integer-string
+There is no release bundle: `npx skills` installs directly from the GitHub
+default branch. `project.version` in `pyproject.toml` versions the `hoa-cli`
+package and the generated plugin manifests, not the skills. Claude Code refreshes
+an installed plugin only when that version changes, so bump it when the catalog
+layout or the packs change. Each skill tracks its own integer-string
 `metadata.revision`. Raise it by one for each skill directory the PR changes.
 New skill names, including renames, start at `"1"`; register a rename in the
 [retired skill registry](../.harness/retired_skills.toml). A pure category move

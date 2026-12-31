@@ -118,7 +118,7 @@ def _spelled(target: str, importer: str, words: set[str]) -> bool:
     """The importer spells the way to `target`'s directory, so a bare module name can load it.
 
     `importlib.import_module("nonconvergence")` works after the file puts a directory on `sys.path`,
-    built from literals (`ROOT / "skills" / "gdd" / "gdd" / "scripts"`). A bare word resolves to a
+    built from literals (`ROOT / "skills" / "change-delivery" / "gdd" / "scripts"`). A bare word resolves to a
     module only when every directory name between the two trees appears among the file's literals,
     so a dict key that equals a module name elsewhere (`"report"`) does not qualify.
     """

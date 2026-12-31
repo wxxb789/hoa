@@ -56,7 +56,7 @@ targets:  runtime-agnostic | repo-only |
 | north-star | skill | software-development,work-management,self-management | runtime-agnostic | visible | `skills/change-delivery/north-star/` | 把模糊想法变成项目起点：一份简短设计文档加首批目标，满足七项结果清单，按对方的表达习惯写；只有交给 GDD 执行时才加 GDD 目标字段 |
 | privileged-host-handoff | skill | software-development,work-management | runtime-agnostic | hidden | `skills/change-delivery/privileged-host-handoff/` | 人工代跑特权主机：先探测能力、钉住要跑的文件、交付自包含带闸门的命令块、先 dry run 再执行、把贴回的输出当证据核对 |
 | release-verify | skill | software-development | runtime-agnostic | hidden | `skills/change-delivery/release-verify/` | 发版：先补 changelog、同一 commit 的门禁、分派、按版本号核 registry、单独获批的清理 |
-| report-claim-audit | skill | work-management,software-development | runtime-agnostic | hidden | `skills/research-writing/report-claim-audit/` | 审计报告声明和遗漏，或用任务清单、实际发布与部署锁定版本核查阶段收尾 |
+| report-claim-audit | skill | work-management,software-development | runtime-agnostic | hidden | `skills/verification/report-claim-audit/` | 审计报告声明和遗漏，或用任务清单、实际发布与部署锁定版本核查阶段收尾 |
 | reverse-align | skill | self-management,software-development,work-management | runtime-agnostic | hidden | `skills/change-delivery/reverse-align/` | 在每个可验证小步增量上运行反向对齐回路：显影 AI 决策、隐含假设与过早加固项，按需白话建立直觉并每轮一问校准理解，双轨记录理解债与被纠正假设 |
 | revise-candidate | skill | work-management | runtime-agnostic | hidden | `skills/change-delivery/revise-candidate/` | 被驳回候选的返修轮：编号清单就是全部变更集，交的是字节不是辩解 |
 | rubric-judge | skill | software-development,work-management | runtime-agnostic | hidden | `skills/verification/rubric-judge/` | 按需启用（opt-in）的原生 decisions、Gemini Decisions、System One 与 chat-completions 结构化 Rubric 分类器，内置 10 大日常预设 |
@@ -83,6 +83,7 @@ targets:  runtime-agnostic | repo-only |
 | generalization-rubric | rule | software-development,work-management | repo-only | - | `rules/generalization-rubric.md` | 技能进入公开目录的唯一标准：陌生人在全新机器上能跑通——六道门槛、硬性失败项、回灌不变量 |
 | generated-means-generated | rule | software-development,work-management,self-management | repo-only | - | `rules/generated-means-generated.md` | 生成文件绝不手改；再生成随同一提交，漂移即 CI 失败 |
 | native-validation | rule | software-development | repo-only | - | `rules/native-validation.md` | 要求门禁、验证和 lint 使用权威结构化证据，并测试失败分支 |
+| skill-categories | rule | software-development | repo-only | - | `rules/skill-categories.md` | 选择技能的源码分类：六个按功能划分的分类各有归属判据，按 description 首句归类并有固定的平手顺序，不设兜底类，改判据后须盲测复核 |
 | skill-composition | rule | software-development | repo-only | - | `rules/skill-composition.md` | 隐藏子技能：一个可见性标记加 Codex 旁路文件，以 Read 链接串联扁平同级目录且只下一层，必守规则留在父技能，隐藏不等于授权 |
 | skill-naming | rule | software-development | repo-only | - | `rules/skill-naming.md` | 技能名是稳定 ID 和兜底路由信号：kebab-case 且与目录同名、族内按“族-对象-动词”排列、动词全库一义、禁用泛词、hoa- 只给技能库元技能族、改名走退役登记 |
 | adopt-a-pattern | workflow | software-development | repo-only | - | `workflows/adopt-a-pattern.md` | 把 ref 地图里的 what-to-steal 笔记变成落地、归类、带署名 artifact 的有限步骤 |

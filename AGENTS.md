@@ -79,10 +79,12 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 
 ## Composition contracts
 
-These contracts bind the curated catalog in `skills/`. Skills are grouped into five source-only
-categories — `gdd`, `engineering`, `productivity`, `research-writing`, `skill-authoring` — at
-`skills/<category>/<name>/`. Installation stays flat at `<skills-root>/<name>/` and a skill's name
-is its global identity across categories.
+These contracts bind the curated catalog in `skills/`. Skills are grouped into six functional,
+source-only categories — `change-delivery`, `repo-engineering`, `verification`, `research-writing`,
+`practice-reflection`, `agent-equipment` — at `skills/<category>/<name>/`;
+[`rules/skill-categories.md`](rules/skill-categories.md) holds each membership test and the
+tie-break order. Installation stays flat at `<skills-root>/<name>/` and a skill's name is its global
+identity across categories.
 
 Skills declare their role and artifacts in `metadata` as comma-separated strings:
 
@@ -118,6 +120,7 @@ diagnoses an installed set on a machine. Binding detail:
 **Naming.** A name is a global kebab-case identity, equal to its directory in any category, and
 categories are source-only: they never appear in an install name. A family uses
 `<family>-<object>-<verb>` with one meaning per verb; `hoa-` is only for the skill-library family.
+A prefix is never a category.
 A rename goes through `.harness/retired_skills.toml` in the same change; a category move keeps the
 name, creates no retired entry, and leaves the revision alone unless the package is also edited.
 Binding detail:
