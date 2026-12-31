@@ -97,12 +97,12 @@ def _identifier(node: ast.AST) -> str:
     return node.name if isinstance(node, ast.alias) else ""
 
 
-def _descriptions(tree: ast.Module, rel: str) -> set[int]:
+def _descriptions(tree: ast.Module, nodes: Iterable[ast.AST], rel: str) -> set[int]:
     """The ids of the literals that only describe: docstrings, and this module's registry."""
     documented = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
     found = {
         id(node.body[0].value)
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, documented)
         and node.body
         and isinstance(node.body[0], ast.Expr)
@@ -180,7 +180,7 @@ def references(data: bytes, rel: str) -> Refs | None:
     mentions: set[str] = set()
     package = PurePosixPath(rel).parent
     nodes = list(ast.walk(tree))
-    descriptions = _descriptions(tree, rel)
+    descriptions = _descriptions(tree, nodes, rel)
     own_name = _own_name(nodes, rel)
     steps = _path_steps(nodes)
     for node in nodes:

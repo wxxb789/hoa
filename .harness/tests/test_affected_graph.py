@@ -13,11 +13,10 @@ from pathlib import Path
 import pytest
 
 HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
-for _path in (str(HARNESS_DIR), str(HARNESS_DIR / "lib")):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
 
-import affected  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+from lib import affected  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 
 PACKAGE = "skills/cat/widget/"
 SCRIPTS = PACKAGE + "scripts/"
@@ -35,7 +34,7 @@ def package(source: str) -> dict[str, str]:
         SCRIPTS + "run.py": source,
         SCRIPTS + "widget.py": "",
         SCRIPTS + "other.py": "",
-        SCRIPTS + "routes/pi.py": "",
+        SCRIPTS + "routes/alpha.py": "",
         PACKAGE + "tests/test_run.py": "import run\n",
     }
 
@@ -74,8 +73,10 @@ def test_a_docstring_or_the_skills_own_name_is_not_a_read(
     assert (SCRIPTS + "widget.py" in found) is names
 
 
-WHOLE = {"widget/scripts/" + name for name in ("other.py", "routes/pi.py", "widget.py")}
-ROUTES = {"widget/scripts/routes/pi.py"}
+WHOLE = {
+    "widget/scripts/" + name for name in ("other.py", "routes/alpha.py", "widget.py")
+}
+ROUTES = {"widget/scripts/routes/alpha.py"}
 
 
 @pytest.mark.parametrize(
