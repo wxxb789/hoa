@@ -1,9 +1,9 @@
 # Goal 0017 — Python 3.14 baseline
 
-Status: ready
+Status: completed
 Cycle Budget: 2-4h (max 24h full cycle)
 Prerequisite: none
-Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md) §2
+Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../../plans/2026-12-27-session-log-decoders-design.md) §2
 
 ## Purpose & Intended Advance
 
