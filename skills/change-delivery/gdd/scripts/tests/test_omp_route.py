@@ -4,6 +4,8 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).absolute().parent))
 from runner_cases import PROMPT, RunnerCase, fold_fixture
 from agent_run import load_route
@@ -103,6 +105,34 @@ def test_stage_scoped_no_skills_and_exact_skill(tmp_path, monkeypatch, capsys):
         stage="implement", with_skills=False, skill=[],
     )
     assert route.argv(args, []) == base + ["--no-skills"]
+
+
+def test_hidden_stage_skill_is_attached_for_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # OMP leaves a hidden skill out of the worker's listing even when --skill passes it.
+    route = load_route("omp")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.delenv("GDD_OMP_STAGE_SKILLS", raising=False)
+    cases = {  # name: (frontmatter line, attached)
+        "manual-flag": ("disable-model-invocation: true\n", True),
+        "manual-hide": ("hide: true\r\n", True),
+        "listed": ("", False),
+        "listed-false": ("disable-model-invocation: false\n", False),
+        "listed-body-mention": ("---\ndisable-model-invocation: true\n", False),
+    }
+    expected = []
+    paths = []
+    for name, (line, attached) in cases.items():
+        skill_md = tmp_path / name / "SKILL.md"
+        skill_md.parent.mkdir()
+        skill_md.write_bytes(f"---\nname: {name}\n{line}---\n".encode())
+        paths.append(str(skill_md))
+        if attached:
+            expected.append(f"@{skill_md.resolve()}")
+    args = Namespace(name="s", model=None, thinking=None, schema=None, resume=None, profile=None,
+                     stage="review", with_skills=False, skill=paths)
+    argv = route.argv(args, ["--no-lsp"])
+    assert argv[argv.index("--no-lsp") + 1:] == expected  # last, where only the prompt follows
+    assert argv.count("--skill") == len(cases)
 
 
 def test_fold():

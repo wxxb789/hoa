@@ -22,7 +22,9 @@ For detachment, timeouts, cleanup, state and artifact formats, see
   Stage 3 (`review`), pass `--skill <name-or-path>` (or configure `GDD_OMP_STAGE_SKILLS`, e.g.
   `simplify=<skill>,review=<skill>`) to emit `--no-skills --skill <exact-skill-path>`; if a
   requested skill is absent on disk, the route warns on stderr and falls back cleanly to
-  `--no-skills`.
+  `--no-skills`. OMP keeps a hidden skill (`disable-model-invocation: true` or `hide: true`) out
+  of the worker's listing even under `--skill`, so the route also attaches that skill's
+  `SKILL.md` to the prompt as an `@file` argument.
 - The optional POSIX `scripts/omp-run.sh` (at `../../scripts/omp-run.sh` relative to this file)
   sets `GDD_AGENT=omp` and forwards to the shared runner; `OMP_RUN_SH` can override it. The
   legacy runner `--backend` is ignored with a warning; it does not select a supervisor.
