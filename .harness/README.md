@@ -33,7 +33,11 @@ Outside CI and without `--full`, the gate does only the work the working tree ne
   changes its key, because the checker is a file in the tree.
 - **Affected tests.** `lib/affected.py` builds a dependency graph from the Python sources (imports,
   files named in string literals, `sys.path`-loaded modules, `conftest.py`), parsing only files whose
-  blob changed. A test file re-runs when any file it can reach changed since it last passed. Tests
+  blob changed, and every file again after `affected.py` changes. Some strings are not reads: a
+  docstring, a skill's own name inside its package (unless the file turns names into modules), a
+  path's step through the file's own directory, and the paths and globs in `SCANS` and `LISTS`; the
+  module docstring states each rule. A test file re-runs when any file it can reach changed since it
+  last passed. Tests
   that scan whole directories are listed in `affected.SCANS` with the globs they read, and tests that
   list directories in `affected.LISTS` (adding or removing a match re-runs them); pytest's
   configuration files above a test are its inputs too. The graph and those lists were checked

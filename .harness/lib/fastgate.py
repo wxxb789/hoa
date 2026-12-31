@@ -6,7 +6,7 @@
    `git hash-object --no-filters` over every file; no size, modification time or git attribute
    conversion is trusted).
 2. `affected.build` parses only Python files whose blob is not in the parse memo, so a warm run
-   re-parses just the files that changed.
+   re-parses just the files that changed. A change to `affected.py` starts a new memo.
 3. A pure check is keyed by the whole tree and the real index, or, when it declares `entry`
    scripts, by the content of everything those scripts can reach; a test file is keyed by the
    content of every file it can reach and the names of every path it can list (`affected.inputs`).
