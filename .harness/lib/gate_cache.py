@@ -25,7 +25,7 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from affected import Refs
+import affected
 
 CACHE_ENV = "HOA_CHECK_CACHE_DIR"
 PYCACHE_ENV = "PYTHONPYCACHEPREFIX"
@@ -47,7 +47,13 @@ KEYED_ENV = (
 )
 KEYED_PREFIXES = ("PYTHON", "PYTEST_", "XDG_", "HOA_", "GDD_")
 UNKEYED_ENV = (CACHE_ENV, PYCACHE_ENV)
-REFS_FILE = "refs-v1.json"
+
+
+def _refs_file() -> str:
+    """The parse memo's name. The memo holds what `affected.references` returned, so the name carries
+    that module's bytes: after a rule changes, every source is parsed again."""
+    source = Path(affected.__file__).read_bytes()
+    return f"refs-{hashlib.sha256(source).hexdigest()[:16]}.json"
 
 
 def cache_dir(env: Mapping[str, str] | None = None) -> Path | None:
@@ -88,6 +94,7 @@ def blobs_key(blobs: Mapping[str, str], paths: Iterable[str]) -> str:
 class GateCache:
     def __init__(self, directory: Path | None) -> None:
         self.directory = directory
+        self.refs_file = _refs_file()
 
     def _path(self, key: str) -> Path | None:
         return (
@@ -118,11 +125,13 @@ class GateCache:
         if path is not None:
             _write(path, json.dumps({"key": key, "detail": detail}))
 
-    def load_refs(self) -> dict[str, Refs | None]:
+    def load_refs(self) -> dict[str, affected.Refs | None]:
         if self.directory is None:
             return {}
         try:
-            data = json.loads((self.directory / REFS_FILE).read_text(encoding="utf-8"))
+            data = json.loads(
+                (self.directory / self.refs_file).read_text(encoding="utf-8")
+            )
         except OSError, ValueError:
             return {}
         if not isinstance(data, dict):
@@ -132,9 +141,11 @@ class GateCache:
             for k, v in data.items()
         }
 
-    def save_refs(self, refs: Mapping[str, Refs | None]) -> None:
+    def save_refs(self, refs: Mapping[str, affected.Refs | None]) -> None:
         if self.directory is not None:
-            _write(self.directory / REFS_FILE, json.dumps(refs, separators=(",", ":")))
+            _write(
+                self.directory / self.refs_file, json.dumps(refs, separators=(",", ":"))
+            )
 
 
 def _write(path: Path, text: str) -> None:

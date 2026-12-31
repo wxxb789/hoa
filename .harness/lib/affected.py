@@ -9,6 +9,17 @@ files it names count too, but only one mention deep: a literal two scripts away 
 the script writes as one it reads, and following those chains makes every file depend on every
 other. Every test also depends on the `conftest.py` and pytest configuration files above it.
 
+Some literals are not reads, and only these are skipped:
+
+* a docstring is documentation;
+* in a skill package, the package's own name where its position shows it is no module: a step a
+  path goes on from (`join(home, "gdd", "runs")`), or the skill argument of the config API
+  (`skill_config.resolve("gdd", ...)`). Anywhere else it may be loaded as `gdd.py`, so it counts;
+* the file's own directory, when a path goes on from it (`root / "gdd" / "scripts" / "routes"` in
+  `scripts/`), is a step: what follows is read, and the whole directory only when the graph cannot
+  tell where that leads;
+* the paths in `SCANS` and `LISTS` below describe what other files read.
+
 The graph errs toward too much: a name that matches several files depends on the nearest ones, and
 a file the graph cannot parse makes `closure` include every file. Code that reads or lists whole
 directory trees (a scan of every skill, a glob for extension routes) cannot be seen this way:
@@ -21,6 +32,7 @@ import ast
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
@@ -42,6 +54,12 @@ DIRECTORY_REACH = 2
 # A file name shared by more files than this (`SKILL.md`, `README.md`, `openai.yaml`) names a kind
 # of file a walker looks for, not one file a test reads; tests that walk them are listed in SCANS.
 GENERIC_NAME = 3
+# Calls that join segments into one path, and the functions of `skill_config` whose first argument
+# is a skill's name.
+PATH_JOINS = frozenset({"join", "joinpath", "Path", "PurePath", "PurePosixPath"})
+CONFIG_API = frozenset({"resolve", "explain", "config_path"})
+# The one file whose `SCANS` and `LISTS` are the registry below, not reads of its own.
+REGISTRY_FILE = ".harness/lib/affected.py"
 # The files pytest reads while it decides what to collect and how to run it, in a test's directory
 # and every directory above it.
 PYTEST_FILES = frozenset(
@@ -59,8 +77,76 @@ PYTEST_FILES = frozenset(
 
 # (module names imported, literals mentioned) for one source file. Mentions carry a one-character
 # kind: "/" a bare word that may name a directory, "~" a bare identifier that may name a module,
-# "=" a package-relative module, "#" one path segment, "" a file name.
+# "=" a package-relative module, "#" one path segment, "^" what a path through the file's own
+# directory goes on to, "" a file name.
 Refs = tuple[list[str], list[str]]
+
+
+def _text(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _identifier(node: ast.AST) -> str:
+    """The name `node` refers to: `f` or `module.f`."""
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _descriptions(tree: ast.Module, nodes: Iterable[ast.AST], rel: str) -> set[int]:
+    """The ids of the literals that only describe: docstrings, and this module's registry."""
+    documented = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    found = {
+        id(node.body[0].value)
+        for node in nodes
+        if isinstance(node, documented)
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and _text(node.body[0].value) is not None
+    }
+    if rel == REGISTRY_FILE:
+        for node in tree.body:
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                if node.target.id in ("SCANS", "LISTS"):
+                    found.update(map(id, ast.walk(node)))
+    return found
+
+
+def _skill_arguments(nodes: Iterable[ast.AST]) -> set[int]:
+    """The ids of the literals that name a skill to the config API: the first argument of
+    `skill_config.resolve`, `.explain` or `.config_path`. Another object's `resolve` is not it."""
+    return {
+        id(node.args[0])
+        for node in nodes
+        if isinstance(node, ast.Call)
+        and node.args
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in CONFIG_API
+        and _identifier(node.func.value) == "skill_config"
+    }
+
+
+def _path_steps(nodes: Iterable[ast.AST]) -> dict[int, str]:
+    """For each literal a path goes on from, what follows it: `"x"` to `"y"` in `d / "x" / "y"` and
+    `join(d, "x", "y")`."""
+    steps: dict[int, str] = {}
+    for node in nodes:
+        pairs: Iterable[tuple[ast.expr, ast.expr]] = ()
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            left = node.left
+            if isinstance(left, ast.BinOp) and isinstance(left.op, ast.Div):
+                left = left.right
+            pairs = [(left, node.right)]
+        elif isinstance(node, ast.Call) and _identifier(node.func) in PATH_JOINS:
+            pairs = pairwise(node.args)
+        for segment, onward in pairs:
+            name = _text(onward)
+            # A glob, `.`, `..` or a computed name may still read the directory itself.
+            if name and name not in (".", "..") and WORD.fullmatch(name):
+                steps[id(segment)] = name
+    return steps
 
 
 def references(data: bytes, rel: str) -> Refs | None:
@@ -72,7 +158,14 @@ def references(data: bytes, rel: str) -> Refs | None:
     modules: set[str] = set()
     mentions: set[str] = set()
     package = PurePosixPath(rel).parent
-    for node in ast.walk(tree):
+    nodes = list(ast.walk(tree))
+    descriptions = _descriptions(tree, nodes, rel)
+    steps = _path_steps(nodes)
+    parts = PurePosixPath(rel).parts
+    skill = parts[2] if parts[0] == "skills" and len(parts) > 3 else None
+    # Where the skill's own name is shown to be that name, not a module's.
+    not_modules = steps.keys() | _skill_arguments(nodes)
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 modules.update(alias.name.split("."))
@@ -86,6 +179,7 @@ def references(data: bytes, rel: str) -> Refs | None:
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
             and len(node.value) < 200
+            and id(node) not in descriptions
         ):
             value = node.value
             if DOTTED_MODULE.fullmatch(value) and not FILE_SUFFIX.search(value):
@@ -94,14 +188,19 @@ def references(data: bytes, rel: str) -> Refs | None:
                 value
             ):  # a lazy export table {"name": ".compose"}
                 mentions.add("=" + value.lstrip(".").split(".")[0])
-            elif IDENTIFIER.fullmatch(value):
+            elif IDENTIFIER.fullmatch(value) and not (
+                value == skill and id(node) in not_modules
+            ):
                 mentions.add("~" + value)
             for part in value.split("/"):
                 if WORD.fullmatch(part):
                     mentions.add("#" + part)
             mentions.update(NAMED_FILE.findall(value))
             if WORD.fullmatch(value):
-                mentions.add("/" + value)
+                if value == package.name and id(node) in steps:
+                    mentions.add("^" + steps[id(node)])
+                else:
+                    mentions.add("/" + value)
     return sorted(modules), sorted(mentions)
 
 
@@ -145,6 +244,7 @@ class Graph:
                 by_name[pure.stem].append(path)
                 if pure.stem == "__init__":
                     by_name[pure.parent.name].append(path)
+        present = set(self.files)
         self.imports: dict[str, set[str]] = {}
         self.mentions: dict[str, set[str]] = {}
         for path, ref in refs.items():
@@ -177,6 +277,16 @@ class Graph:
                 elif kind == "/":
                     for base in near:
                         named.update(directories.get(f"{base}/{name}", ()))
+                elif kind == "^":
+                    onward = f"{pure.parent}/{name}"
+                    if onward in present or onward in directories:
+                        named.update(directories.get(onward, [onward]))
+                    elif not (NAMED_FILE.fullmatch(name) and name in by_name):
+                        # Cannot tell where the path leads: count the step as a bare name.
+                        for base in near:
+                            named.update(
+                                directories.get(f"{base}/{pure.parent.name}", ())
+                            )
                 elif kind != "#" and len(by_name.get(mention, ())) <= GENERIC_NAME:
                     named.update(by_name.get(mention, ()))
             imported.discard(path)
@@ -252,10 +362,16 @@ class Graph:
 # Files whose code reads whole directory trees the graph cannot name: the real repository's catalog,
 # every tracked code file, every gdd script, extension routes found by glob. Each maps to the globs
 # whose file contents it reads; a test reads the globs of every file it can reach. Measured, not
-# guessed: full-suite runs with an audit hook on "open", "os.listdir" and "os.scandir" found exactly
-# these reads outside the graph. A new scanning file that is missing here is still covered by CI,
+# guessed, by full-suite runs with an audit hook on "open", "os.listdir", "os.scandir" and
+# "_winapi.CopyFile2" (a Windows copy raises no "open"). A new scanning file that is missing here is still covered by CI,
 # which always runs the whole suite.
 SCANS: dict[str, tuple[str, ...]] = {
+    # `inspect_root` reads every catalog package's `SKILL.md`, agent metadata and references.
+    ".harness/tests/test_category_parity.py": (
+        "skills/*/*/SKILL.md",
+        "skills/*/*/agents/openai.yaml",
+        "skills/*/*/references/**/*.md",
+    ),
     ".harness/tests/test_check_file_size.py": (
         ".harness/**",
         "evals/**",
@@ -293,6 +409,18 @@ SCANS: dict[str, tuple[str, ...]] = {
     "evals/tests/test_next_change_eval.py": ("evals/_*.py",),
     # `discover_routes` loads every `gdd-route-*/scripts/route.py` beside the gdd package.
     "skills/change-delivery/gdd/scripts/agent_run.py": ("skills/change-delivery/gdd-route-*/**",),
+    # These two copy the package's scripts, without `tests/`, into a temporary install and run the
+    # copy.
+    "skills/change-delivery/gdd/scripts/tests/test_gdd_commit.py": (
+        "skills/change-delivery/gdd/scripts/*",
+        "skills/change-delivery/gdd/scripts/adapters/**",
+        "skills/change-delivery/gdd/scripts/routes/**",
+    ),
+    "skills/change-delivery/gdd/scripts/tests/test_route_loading.py": (
+        "skills/change-delivery/gdd/scripts/*",
+        "skills/change-delivery/gdd/scripts/adapters/**",
+        "skills/change-delivery/gdd/scripts/routes/**",
+    ),
     "skills/change-delivery/gdd/scripts/tests/test_no_window.py": ("skills/*/gdd*/**",),
     "tests/hoa_cli/test_personal.py": ("skills/**",),
     "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
@@ -305,8 +433,8 @@ SCANS: dict[str, tuple[str, ...]] = {
 # match, not on their bytes: adding, removing or renaming a match re-runs it, editing one does not
 # (what it reads is in its closure or SCANS). Measured with the same audit hook as SCANS.
 LISTS: dict[str, tuple[str, ...]] = {
-    # `inspect_root` walks every catalog package to classify its provenance.
-    ".harness/tests/test_category_parity.py": ("skills/*/*/SKILL.md",),
+    # `inspect_root` lists every package's `references/` tree for the documents in it.
+    ".harness/tests/test_category_parity.py": ("skills/*/*/references/**",),
     # `catalog_skill` finds a task's package among `skills/<category>/<name>`.
     "evals/test_necessity_eval.py": ("skills/*/*",),
     "evals/test_wsl_pi.py": ("skills/*/*",),

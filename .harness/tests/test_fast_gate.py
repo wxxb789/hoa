@@ -27,6 +27,7 @@ if str(HARNESS_DIR) not in sys.path:
 import check  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 
 import affected  # noqa: E402  # the module object the gate reads, on the path check.py sets
+from gate_cache import GateCache  # noqa: E402
 from lib.result import CheckContext, CheckResult, CheckSpec  # noqa: E402
 from lib.snapshot import Snapshot  # noqa: E402
 
@@ -273,6 +274,19 @@ def test_trees_a_test_reads_or_lists_are_inputs(
     (repo / change).write_bytes(b"changed\n")
     detail = str(gate(repo, [])["tests"]["detail"])
     assert ("1 of 2 test files affected" in detail) is reruns
+
+
+def test_the_parse_memo_is_not_reused_once_the_rules_that_wrote_it_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = GateCache(tmp_path / "cache")
+    parsed: dict[str, affected.Refs | None] = {"pkg/mod.py:1": (["os"], ["mod.py"])}
+    cache.save_refs(parsed)
+    assert cache.load_refs() == parsed
+    changed = tmp_path / "affected.py"
+    changed.write_bytes(Path(affected.__file__).read_bytes() + b"# a new rule\n")
+    monkeypatch.setattr(affected, "__file__", str(changed))
+    assert GateCache(tmp_path / "cache").load_refs() == {}
 
 
 def test_the_gate_imports_its_checkers_from_their_bytes_not_a_matching_stale_pyc(
