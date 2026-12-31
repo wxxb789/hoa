@@ -105,12 +105,7 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards(
         visible_skills = sorted(
             item["name"] for item in check_payload["skills"] if not item["hidden"]
         )
-        assert visible_skills == [
-            "define-goal",
-            "gdd",
-            "north-star",
-            "smoke-workflow",
-        ]
+        assert visible_skills == ["smoke-workflow"]  # capabilities stay hidden
         refs = check_payload["references"]
         assert {ref["target"] for ref in refs} == {"north-star", "gdd"}
         assert all(ref["status"] == "ok" for ref in refs)

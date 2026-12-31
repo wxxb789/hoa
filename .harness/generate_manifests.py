@@ -64,15 +64,15 @@ CODEX_SHORT_DESCRIPTION = (
     "Portable engineering, research, and goal-driven delivery (GDD) skills."
 )
 CODEX_LONG_DESCRIPTION = (
-    "HOA ships a default-lean six-skill personal base (north-star, define-goal, gdd, "
-    "hoa-skill-create, spec-convergence, verification-probes) with composed "
-    "user entry skills and hidden on-demand capabilities for zero unconditional "
-    "prompt injection."
+    "Every HOA skill ships hidden, so installing them all adds no skill listing to "
+    "the prompt. Mention one to load it, for example $hoa:north-star, or compose "
+    "your own entry skill with hoa personal."
 )
+# A hidden skill loads only when mentioned, and a plugin skill only under its plugin prefix.
 CODEX_DEFAULT_PROMPTS: tuple[str, ...] = (
-    "Use north-star to turn this idea into a short design doc and the first goals.",
-    "Use spec-convergence to turn this brief into a testable spec.",
-    "Use define-goal to draft a numbered GDD goal contract.",
+    "Use $hoa:north-star to turn this idea into a short design doc and the first goals.",
+    "Use $hoa:spec-convergence to turn this brief into a testable spec.",
+    "Use $hoa:define-goal to draft a numbered GDD goal contract.",
 )
 PLUGIN_KEYWORDS: tuple[str, ...] = (
     "agent-skills",
@@ -151,6 +151,11 @@ CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
         "Goal-Driven Delivery (GDD)",
         "docs/gdd.md",
         "Local-first headless GDD protocol, 1-day max full-cycle guards, agent routes, and opt-in orchestrator adapters",
+    ),
+    (
+        "Skill Catalog",
+        "index.md",
+        "Every curated skill with its path and the install commands; all ship hidden and load when invoked by name",
     ),
     (
         "Curated External Skill Packs",
@@ -450,11 +455,12 @@ def _render_llms_txt(skills: list[GeneralSkill]) -> str:
     for title, rel_path, summary in CORE_GUIDES:
         lines.append(f"- [{title}]({RAW_BASE}/{rel_path}): {summary}")
 
-    lines.extend(["", "## Curated Skills"])
     by_category: dict[str, list[GeneralSkill]] = {cat: [] for cat, *_ in CATEGORY_SPECS}
     for skill in skills:
         if not skill.hidden:
             by_category[skill.category].append(skill)
+    if any(by_category.values()):
+        lines.extend(["", "## Curated Skills"])
 
     for category, title, _desc, _market_cat in CATEGORY_SPECS:
         visible = by_category[category]

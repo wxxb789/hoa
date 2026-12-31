@@ -47,10 +47,11 @@ JsonObject = dict[str, Any]
 def test_host_policy_parity_and_expanded_discovery(tmp_path: Path) -> None:
     host = _scratch_host_with_base(tmp_path)
     for host_name in HOSTS:
-        assert P.host_visible_names(host, host_name) == sorted(BASE_SKILLS)
-        assert P.host_visible_names(ROOT / "skills", host_name) == sorted(BASE_SKILLS)
+        assert P.host_visible_names(host, host_name) == []
+        assert P.host_visible_names(ROOT / "skills", host_name) == []
     footprint_before = P.visible_footprint(host)
-    assert footprint_before["visible_skills"] == 6
+    assert footprint_before["visible_skills"] == 0
+    assert footprint_before["hidden_skills"] == len(BASE_SKILLS)
 
     ghc_source = next((ROOT / "skills").glob("*/ghc-search"))
     shutil.copytree(ghc_source, host / "ghc-search")
@@ -85,12 +86,10 @@ def test_host_policy_parity_and_expanded_discovery(tmp_path: Path) -> None:
     discover_payload = json.loads(out)
     assert "ghc-search" in discover_payload["enabled"]
     assert _tree_hash(ghc_source) == repo_ghc_before
-    assert discover_payload["source_footprint"]["visible_skills"] == 6
-    assert discover_payload["dest"]["footprint"]["visible_skills"] == 7
+    assert discover_payload["source_footprint"]["visible_skills"] == 0
+    assert discover_payload["dest"]["footprint"]["visible_skills"] == 1
     for host_name in HOSTS:
-        assert discover_payload["source_hosts"][host_name]["visible"] == sorted(
-            BASE_SKILLS
-        )
+        assert discover_payload["source_hosts"][host_name]["visible"] == []
     expanded = host / "ghc-search" / "SKILL.md"
     assert "disable-model-invocation" not in _frontmatter(expanded)
     sidecar_data = yaml.safe_load(sidecar.read_text(encoding="utf-8"))
@@ -99,7 +98,7 @@ def test_host_policy_parity_and_expanded_discovery(tmp_path: Path) -> None:
         assert "ghc-search" in P.host_visible_names(host, host_name)
     code, out, _err = _run_cli("personal", "check", "--dest", host, "--json")
     assert code == 0, out
-    assert P.visible_footprint(host)["visible_skills"] == 7
+    assert P.visible_footprint(host)["visible_skills"] == 1
     assert (
         P.visible_footprint(host)["visible_description_chars"]
         > footprint_before["visible_description_chars"]

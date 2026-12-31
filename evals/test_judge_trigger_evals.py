@@ -382,7 +382,8 @@ class JudgeCliTests(unittest.TestCase):
         self.assertEqual(q["type"], "choice")
         self.assertEqual(q["name"], "route")
         choice_vals = [c["value"] for c in q["choices"]]
-        self.assertIn("verification-probes", choice_vals)
+        self.assertIn("grilling", choice_vals)
+        self.assertNotIn("verification-probes", choice_vals)  # hidden: never offered
         self.assertIn("none", choice_vals)
 
         result_bad = self.run_judge(
@@ -687,14 +688,13 @@ class BaselineGateTests(unittest.TestCase):
     def test_retargeted_case_invalidates_the_recorded_flag(self) -> None:
         record = self.record()
         cases = _cases()
-        cases[0] = {**cases[0], "must_pick": ["gdd"]}
+        cases[0] = {**cases[0], "must_pick": ["none"]}
         errors = gate.baseline_errors(cases, record, gate._catalog_names())
         self.assertTrue(errors, "a case retargeted after recording must invalidate the baseline")
         message = next(error for error in errors if cases[0]["id"] in error)
         self.assertIn(repr(record["per_case"][0]["pick"]), message)
         self.assertIn("recomputes to passed=False", message)
         self.assertIn("passed=True", message)
-        self.assertIn("define-goal", message)
 
     def test_pick_must_name_a_catalog_artifact(self) -> None:
         per_case = self.record()["per_case"]
@@ -755,27 +755,15 @@ class BaselineGateTests(unittest.TestCase):
 
 
 class CombinedCatalogTests(unittest.TestCase):
-    BASE_SKILLS = {
-        "define-goal",
-        "gdd",
-        "hoa-skill-create",
-        "north-star",
-        "spec-convergence",
-        "verification-probes",
-    }
-
-    def test_full_visible_hoa_coverage_and_zero_repo_only_targets(self) -> None:
+    def test_every_curated_skill_is_hidden_and_no_case_targets_a_repo_only_doc(self) -> None:
         data = json.loads(CASES.read_text(encoding="utf-8"))
         errors, catalog = gate.validate_cases(data, root=ROOT, include_external=True)
         self.assertEqual(errors, [])
 
-        visible_hoa = gate.visible_routable_hoa_skill_names(root=ROOT)
-        self.assertEqual(visible_hoa, self.BASE_SKILLS)
+        self.assertEqual(gate.visible_routable_hoa_skill_names(root=ROOT), set())
         hidden_hoa = gate.hidden_hoa_skill_names(root=ROOT)
-        self.assertEqual(len(hidden_hoa), 38)
-        self.assertTrue(visible_hoa.isdisjoint(hidden_hoa))
+        self.assertEqual(hidden_hoa, {path.parent.name for path in ROOT.glob("skills/*/*/SKILL.md")})
         picked = {case["must_pick"][0] for case in data["cases"]}
-        self.assertEqual(sorted(visible_hoa - picked), [])
         self.assertTrue(picked.isdisjoint(hidden_hoa))
 
         repo_only = gate.repo_only_artifact_names(root=ROOT)
@@ -784,23 +772,6 @@ class CombinedCatalogTests(unittest.TestCase):
         for case in data["cases"]:
             self.assertNotIn(case["must_pick"][0], repo_only)
             self.assertTrue(set(case["distractors"]).isdisjoint(repo_only))
-
-    def test_top_live_overlap_pairs_have_bidirectional_disambiguation(self) -> None:
-        cases = _cases()
-        pairs = (
-            ("spec-convergence", "grilling"),
-            ("hoa-skill-create", "writing-for-agents"),
-        )
-        for left, right in pairs:
-            with self.subTest(pair=(left, right)):
-                has_left = any(
-                    case["must_pick"] == [left] and right in case["distractors"] for case in cases
-                )
-                has_right = any(
-                    case["must_pick"] == [right] and left in case["distractors"] for case in cases
-                )
-                self.assertTrue(has_left, f"missing disambiguation case: must_pick={left}, distractor={right}")
-                self.assertTrue(has_right, f"missing disambiguation case: must_pick={right}, distractor={left}")
 
     def test_hidden_skills_may_be_distractors_but_never_must_pick(self) -> None:
         data = json.loads(CASES.read_text(encoding="utf-8"))
@@ -813,9 +784,7 @@ class CombinedCatalogTests(unittest.TestCase):
             has_hidden_distractor,
             "expected hidden HOA skills to remain usable as distractors",
         )
-        base_case = next(
-            case for case in data["cases"] if case["must_pick"] == ["verification-probes"]
-        )
+        base_case = data["cases"][0]
         bad = {
             **data,
             "cases": [
@@ -840,16 +809,12 @@ class CombinedCatalogTests(unittest.TestCase):
             self.assertIn(ext, combined_names)
             self.assertNotIn(ext, hoa_only_names)
 
-        # Missing a visible HOA skill must fail coverage validation.
         data = json.loads(CASES.read_text(encoding="utf-8"))
-        trimmed = {
-            **data,
-            "cases": [c for c in data["cases"] if c["must_pick"] != ["verification-probes"]],
-        }
-        errors, _ = gate.validate_cases(trimmed, root=ROOT, include_external=True)
+        # A skill someone makes visible again must get a must_pick case.
+        with patch.object(gate, "visible_routable_hoa_skill_names", return_value={"opted-in"}):
+            errors, _ = gate.validate_cases(data, root=ROOT, include_external=True)
         self.assertTrue(
-            any("uncovered visible HOA skills" in e and "verification-probes" in e for e in errors),
-            errors,
+            any("uncovered visible HOA skills" in e and "opted-in" in e for e in errors), errors
         )
 
         # A repo-only target in must_pick or distractors must be rejected.

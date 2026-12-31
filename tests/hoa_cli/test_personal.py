@@ -43,40 +43,20 @@ from tests.hoa_cli.personal_support import (
 )
 
 
-def test_default_lean_catalog_and_checkout_fallback(
+def test_catalog_ships_hidden_and_checkout_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    visible: dict[str, dict] = {}
-    hidden: dict[str, dict] = {}
-    for skill_md in sorted((ROOT / "skills").glob("*/*/SKILL.md")):
-        fields = _frontmatter(skill_md)
-        if fields.get("disable-model-invocation") is True:
-            hidden[skill_md.parent.name] = fields
-        else:
-            visible[skill_md.parent.name] = fields
-    assert set(visible) == set(BASE_SKILLS)
-    assert len(visible) == 6
-    assert len(hidden) == 38
-    for name in hidden:
-        skill_dir = next((ROOT / "skills").glob(f"*/{name}"))
+    cards = sorted((ROOT / "skills").glob("*/*/SKILL.md"))
+    assert set(BASE_SKILLS) <= {card.parent.name for card in cards}
+    for card in cards:
+        fields = _frontmatter(card)
+        assert fields.get("disable-model-invocation") is True, card
+        assert fields.get("user-invocable") is not False, card
         sidecar = yaml.safe_load(
-            (skill_dir / "agents" / "openai.yaml").read_text(encoding="utf-8")
+            (card.parent / "agents" / "openai.yaml").read_text(encoding="utf-8")
         )
-        assert sidecar["policy"]["allow_implicit_invocation"] is False, name
-        assert hidden[name].get("user-invocable") is not False, name
-    for name in visible:
-        skill_dir = next((ROOT / "skills").glob(f"*/{name}"))
-        sidecar_path = skill_dir / "agents" / "openai.yaml"
-        if sidecar_path.is_file():
-            sidecar = yaml.safe_load(sidecar_path.read_text(encoding="utf-8"))
-            policy = sidecar.get("policy") if isinstance(sidecar, dict) else None
-            assert not (
-                isinstance(policy, dict)
-                and policy.get("allow_implicit_invocation") is False
-            )
+        assert sidecar["policy"]["allow_implicit_invocation"] is False, card
 
-    description_chars = sum(len(fields["description"]) for fields in visible.values())
-    assert description_chars < 10013
     monkeypatch.delenv("HOA_PERSONAL_SOURCE", raising=False)
     monkeypatch.chdir(tmp_path)
     code, out, err = _run_cli("personal", "discover", "--json")
@@ -84,12 +64,11 @@ def test_default_lean_catalog_and_checkout_fallback(
     payload = json.loads(out)
     assert Path(payload["source"]) == (ROOT / "skills").resolve()
     footprint = payload["source_footprint"]
-    assert footprint["visible_skills"] == 6
-    assert footprint["hidden_skills"] == 38
-    assert footprint["visible_description_chars"] == description_chars
-    assert footprint["estimated_visible_tokens"] == (description_chars + 3) // 4
+    assert footprint["visible_skills"] == 0
+    assert footprint["hidden_skills"] == len(cards)
+    assert footprint["estimated_visible_tokens"] == 0
     for host in HOSTS:
-        assert payload["source_hosts"][host]["visible"] == sorted(BASE_SKILLS)
+        assert payload["source_hosts"][host]["visible"] == []
 
 
 def test_personal_init_standalone_offline_and_harness_checks(tmp_path: Path) -> None:

@@ -53,7 +53,7 @@ Every review finding or failure belongs to one of four classes:
 as `repeated_failure`, `fixes_not_converging`, `diff_growth`, or `frozen_oracle_drift`), **do not
 reset the counter by switching agents, worktrees, or sessions.** Analyze the defect family, root
 cause, and evidence matrix, then make one explicit decision within authority:
-- **Redesign** (re-enter `Design` / `north-star` if a premise broke),
+- **Redesign** (re-enter `Design` if a premise broke; the user can run `north-star` for it),
 - **Reslice** (narrow into smaller verifiable Goals while preserving acceptance/evidence),
 - **Clarify** (settle a `missing_contract` gap with the owner),
 - **Justified retry** (explicitly change mechanism/model/oracle epoch via audited `oracle-reopen` or

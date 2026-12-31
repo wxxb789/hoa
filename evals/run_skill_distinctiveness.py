@@ -299,9 +299,11 @@ def choose(request, listing, visible, config, effort, max_tokens):
 
 
 def evaluate_llm(skills, queries, args, config):
-    visible = {name for name, skill in skills.items() if not skill["hidden"]}
+    # A --skills-dir snapshot is the listing under test; curated skills ship hidden, so list them too.
+    visible = {name for name, skill in skills.items() if args.include_hidden or not skill["hidden"]}
     if len(visible) < 2:
-        raise ValueError("--llm needs at least two model-visible skills for a top-3 ranking with none")
+        raise ValueError("--llm needs at least two model-visible skills for a top-3 ranking with none; "
+                         "pass --include-hidden to rank hidden skills")
     if args.orders > math.factorial(len(visible)):
         raise ValueError("--orders exceeds the number of distinct listings")
     eligible = {qid: q for qid, q in queries.items() if q["expected"] in visible | {"none"}}
@@ -397,6 +399,8 @@ def main(argv=None):
     parser.add_argument("--descriptions", type=Path, help="JSON object mapping skill names to draft descriptions")
     parser.add_argument("--output", type=Path, required=True, help="output path prefix; writes .md and .json")
     parser.add_argument("--llm", action="store_true")
+    parser.add_argument("--include-hidden", action="store_true",
+                        help="--llm also lists hidden skills, as if they had been enabled")
     parser.add_argument("--orders", type=positive_int, default=2, help="LLM listing shuffle count (default: 2)")
     parser.add_argument("--reasoning-effort", help="optional provider-specific reasoning_effort")
     parser.add_argument("--max-tokens", type=positive_int, default=8192, help="LLM response token limit")

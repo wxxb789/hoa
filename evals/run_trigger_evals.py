@@ -2,13 +2,13 @@
 
 trigger-cases.json is graded by an LLM judge in a fresh context (see its
 procedure); this script validates its structure AND cross-checks every case's
-must_pick / distractors against the runtime visible skill catalog (default-visible
+must_pick / distractors against the runtime visible skill catalog (model-visible
 HOA skills under skills/ plus included external skills from
-catalog/external-skills.yaml). Hidden HOA skills are never valid `must_pick`
-targets (R10); they may appear only as distractors, matching
-rules/skill-composition.md. Non-installed `repo-only` library docs are excluded
-from the runtime catalog, and every default-visible routable HOA skill must have
-at least one `must_pick` case.
+catalog/external-skills.yaml). Curated HOA skills ship hidden, and a hidden skill
+is never a valid `must_pick` target (R10); it may appear only as a distractor,
+matching rules/skill-composition.md. Non-installed `repo-only` library docs are
+excluded from the runtime catalog, and every model-visible routable HOA skill must
+have at least one `must_pick` case.
 
 It also validates a recorded evals/baseline.json when one exists: every case id
 exists, every pick names a runtime catalog skill or is `none`, each recorded
@@ -269,7 +269,7 @@ def validate_cases(
     include_external: bool = True,
     require_full_hoa_coverage: bool = True,
 ) -> tuple[list[str], set[str]]:
-    """Validate trigger-cases.json structure, runtime targets, and 100% visible HOA coverage."""
+    """Validate trigger-cases.json structure, runtime targets, and coverage of any visible HOA skill."""
     errors: list[str] = []
     if not isinstance(data, dict):
         return ["trigger-cases.json must be a JSON object"], set()

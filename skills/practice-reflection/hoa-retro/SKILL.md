@@ -5,7 +5,7 @@ description: >-
   only.
 disable-model-invocation: true
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "self-management,work-management"
   targets: "runtime-agnostic"
   summary: "periodic retro on the owner's own engineering practice across repos, sessions and memory: habits to stop, decisions never executed, unknown unknowns, each with two independent origins"
@@ -97,8 +97,8 @@ present at most three candidates from that ledger, using their finding ids.
 
 Only an approval that names a single candidate id records `accepted`. A vague or grouped approval
 ("looks good", "all of them") records nothing; ask which candidate the owner means. Record the
-named decision with `uv run scripts/findings.py decide <run> <id> accepted "<reason>"` and route
-creation to `hoa-skill-create` only after that succeeds.
+named decision with `uv run scripts/findings.py decide <run> <id> accepted "<reason>"`. Only after
+that succeeds, suggest the user run `hoa-skill-create` for it; the model cannot invoke it.
 
 ## Privacy
 

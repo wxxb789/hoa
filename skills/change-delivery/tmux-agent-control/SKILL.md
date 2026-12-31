@@ -6,7 +6,7 @@ description: >-
   prompt after the current turn, find the process and pane, read its terminal state, and wait
   until the TUI is idle before sending the instruction. Not for detached headless CLI runs (gdd).
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "drive a live TUI agent in tmux: find the pane, prove idle, send one complete instruction"
@@ -16,8 +16,8 @@ metadata:
 
 # Control an interactive tmux agent
 
-Monitor an existing TUI; use `gdd`'s built-in `omp` route or the supported headless route
-for unattended one-shot work. Sending, starting a new session, or restarting
+Monitor an existing TUI. Unattended one-shot work takes a headless CLI run instead; the user can
+run `gdd` for its built-in `omp` route. Sending, starting a new session, or restarting
 an agent needs explicit authority. Do not send into a shared composer or
 start a second writer in the same checkout.
 

@@ -1,11 +1,12 @@
 ---
 name: gdd
+disable-model-invocation: true
 description: >-
   Deliver a written repo goal through staged headless CLI runs (built-in
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "92"
+  revision: "93"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -23,8 +24,7 @@ Evidence-driven modes (**Explore**, **Design**, **Deliver**, **Learn**) replace 
 
 ## When to Use
 
-- "Start the next goal", "run the goal-driven flow", "finish this the usual way".
-- 中文同义说法同样触发：`开始下一个 goal`、`推进 goal driven 流程`、`按老流程把这个做完`。
+- "Start the next goal", "run the goal-driven flow", "finish this the usual way" (中文：`开始下一个 goal`、`推进 goal driven 流程`、`按老流程把这个做完`).
 - Multi-hour repo increments backed by written Goals + Core Design and machine-checkable gates, delegated end to end including merge.
 
 Not for: quick fixes, interactive tweaks, subjective UI/taste work (use Semi-Auto), or work whose result no machine can check.

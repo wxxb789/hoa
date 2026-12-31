@@ -1,73 +1,13 @@
 {
-  "purpose": "Trigger (routing) evals for the default-visible runtime skill catalog (the six base HOA skills under skills/ plus included external skills from catalog/external-skills.yaml): given a user request, which skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; hidden HOA skills are never valid must_pick targets but may appear as distractors alongside visible runtime skills that must NOT be picked.",
+  "purpose": "Trigger (routing) evals for the default runtime skill listing: the external skills included by catalog/external-skills.yaml. Every curated HOA skill under skills/ ships hidden, so none is listed or is a routing target. Given a user request, which listed skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; hidden HOA skills are never valid must_pick targets but may appear as distractors.",
   "procedure": [
-    "Build the runtime catalog: each default-visible HOA skill's name and SKILL.md frontmatter description plus visible included external skills from catalog/external-skills.yaml (excluding hidden and repo-only artifacts).",
+    "Build the runtime catalog: the name and SKILL.md frontmatter description of each model-visible HOA skill (none ships that way) plus the included external skills from catalog/external-skills.yaml (excluding hidden and repo-only artifacts).",
     "For each case, show a fresh-context judge the catalog and user request; ask for one skill name or 'none' if no skill applies.",
     "Grade: pass iff the judge's pick is in must_pick.",
     "Do not reveal must_pick or distractors to the judge.",
-    "This file is data, not a runner; evals/run_trigger_evals.py validates 100% default-visible HOA skill coverage, rejects hidden must_pick targets, and checks schema integrity offline in CI."
+    "This file is data, not a runner; evals/run_trigger_evals.py validates that every model-visible HOA skill has a case, rejects hidden must_pick targets, and checks schema integrity offline in CI."
   ],
   "cases": [
-    {
-      "id": "route-to-goal-definition",
-      "request": "Help me turn 'make our product enterprise-ready' into goal prompts I can run one at a time, getting an inspectable result roughly every half day without dictating implementation.",
-      "must_pick": [
-        "define-goal"
-      ],
-      "distractors": [
-        "spec-convergence",
-        "grilling",
-        "gdd"
-      ]
-    },
-    {
-      "id": "route-to-goal-refinement",
-      "request": "Goal 001 is complete. Help me refine the provisional 002 goal file from its results, keeping our ambitious direction and leaving later numbered goals open to learning. Do not implement it.",
-      "must_pick": [
-        "define-goal"
-      ],
-      "distractors": [
-        "hoa-skill-create",
-        "reverse-align",
-        "spec-convergence"
-      ]
-    },
-    {
-      "id": "route-recurring-pattern-direct-create",
-      "request": "This recurring deployment checklist is the capability I want. Create a reusable skill for it now, using this detailed checklist as the specification.",
-      "must_pick": [
-        "hoa-skill-create"
-      ],
-      "distractors": [
-        "writing-for-agents",
-        "hoa-skill-review",
-        "hoa-skill-port"
-      ]
-    },
-    {
-      "id": "route-to-skill-creation",
-      "request": "Create a portable agent skill for reviewing SQL migration plans from this defined capability and validate it.",
-      "must_pick": [
-        "hoa-skill-create"
-      ],
-      "distractors": [
-        "writing-for-agents",
-        "hoa-skill-review",
-        "hoa-skill-port"
-      ]
-    },
-    {
-      "id": "route-to-skill-evolution",
-      "request": "Our existing report-writing skill asks questions even when the request is complete. Revise the skill and validate that behavior without regressing its other paths.",
-      "must_pick": [
-        "hoa-skill-create"
-      ],
-      "distractors": [
-        "writing-for-agents",
-        "hoa-skill-review",
-        "define-goal"
-      ]
-    },
     {
       "id": "route-to-writing-for-agents-vs-hoa-skill-create",
       "request": "Tighten the wording and token economy of our repository's AGENTS.md and existing instruction prose so models follow the rules cleanly without creating or validating a new installable skill package.",
@@ -78,28 +18,6 @@
         "hoa-skill-create",
         "agent-contract",
         "unslop"
-      ]
-    },
-    {
-      "id": "route-detached-omp-stage-to-gdd",
-      "request": "Launch a detached oh-my-pi (omp -p) headless print-mode job with a timeout so it survives my session, poll its runner status, inspect the NDJSON event log, and resume from the saved session ID if a turn gets killed midway.",
-      "must_pick": [
-        "gdd"
-      ],
-      "distractors": [
-        "tmux-agent-control"
-      ]
-    },
-    {
-      "id": "route-to-spec-convergence",
-      "request": "这个需求边界还没想清楚，帮我把范围、排除项、测试边界和验收标准逐项问清楚并确认成书面 spec，先不要写代码。",
-      "must_pick": [
-        "spec-convergence"
-      ],
-      "distractors": [
-        "grilling",
-        "define-goal",
-        "gdd"
       ]
     },
     {
@@ -115,37 +33,6 @@
       ]
     },
     {
-      "id": "route-contract-increment-to-gdd",
-      "request": "这个增量我已经写好验收契约（可观测的通过条件、判定工件、失败对照都齐了），帮我从分支开始一路跑到合并，不用逐步问我。",
-      "must_pick": [
-        "gdd"
-      ],
-      "distractors": [
-        "accept-handoff",
-        "ce-babysit-pr"
-      ]
-    },
-    {
-      "id": "route-explicit-gdd",
-      "request": "跑 GDD：下一个 goal 端到端交付并合并，合并后直接起下一个分支。",
-      "must_pick": [
-        "gdd"
-      ],
-      "distractors": [
-        "report-claim-audit"
-      ]
-    },
-    {
-      "id": "route-lightweight-delegation-to-gdd",
-      "request": "Dispatch this written bugfix brief to an external coding CLI in an isolated Git worktree, then verify its diff and acceptance commands before integration; skip the stage ledger and PR.",
-      "must_pick": [
-        "gdd"
-      ],
-      "distractors": [
-        "accept-handoff"
-      ]
-    },
-    {
       "id": "route-to-ce-code-review-vs-accept-handoff",
       "request": "Run a structured multi-lens code review on my own PR diff for bugs, security risks, regressions, tests, and code standards before I ship it.",
       "must_pick": [
@@ -155,30 +42,6 @@
         "accept-handoff",
         "revise-candidate",
         "ce-simplify-code"
-      ]
-    },
-    {
-      "id": "route-boundaryless-initiative-to-north-star",
-      "request": "我想把团队的发布流程改成全自动，目标定大一点，顺便把这季度的计划排出来。但现在连这件事该包含什么、什么算做完了都还没想清楚。",
-      "must_pick": [
-        "north-star"
-      ],
-      "distractors": [
-        "spec-convergence",
-        "define-goal",
-        "gdd"
-      ]
-    },
-    {
-      "id": "route-boundaryless-change-to-spec-first",
-      "request": "我们要给现有的数据导出命令加一个增量模式，但什么算增量、什么结果算导出成功、哪些情况不管，现在都还没定。",
-      "must_pick": [
-        "spec-convergence"
-      ],
-      "distractors": [
-        "north-star",
-        "define-goal",
-        "grilling"
       ]
     },
     {
@@ -203,54 +66,6 @@
         "gdd-consolidate",
         "gdd",
         "codebase-design"
-      ]
-    },
-    {
-      "id": "route-to-verification-probes",
-      "request": "Prove that our new regression test actually fails on the pre-fix implementation and that the test suite is truly hermetic by shadowing external binaries on PATH and verifying byte-identical restore after the probe.",
-      "must_pick": [
-        "verification-probes"
-      ],
-      "distractors": [
-        "mechanical-gate-design",
-        "accept-handoff",
-        "ce-debug"
-      ]
-    },
-    {
-      "id": "route-vague-product-idea-to-north-star",
-      "request": "I have a rough idea for a team incident triage dashboard, and I am not even sure we should build a new web app vs simplifying our CLI alerts. Challenge my framing, sketch a couple of materially different options with a quick interactive mockup I can react to, and capture the living Core Design.",
-      "must_pick": [
-        "north-star"
-      ],
-      "distractors": [
-        "spec-convergence",
-        "define-goal",
-        "grilling"
-      ]
-    },
-    {
-      "id": "route-brownfield-evolution-to-north-star",
-      "request": "Our existing search indexer has accumulated two competing caching layers and users keep hitting stale results. Help me audit the shipped behavior, challenge whether we should consolidate or delete one layer, prototype the migration seam, and update our living Core Design invariants.",
-      "must_pick": [
-        "north-star"
-      ],
-      "distractors": [
-        "codebase-design",
-        "spec-convergence",
-        "gdd-consolidate"
-      ]
-    },
-    {
-      "id": "route-non-software-idea-to-north-star",
-      "request": "I keep thinking about turning my grandmother's recipes into a small cookbook for the family, maybe selling a few copies at the market, but I have no idea where to start or how much it would cost.",
-      "must_pick": [
-        "north-star"
-      ],
-      "distractors": [
-        "define-goal",
-        "writing",
-        "spec-convergence"
       ]
     },
     {

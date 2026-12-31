@@ -68,7 +68,7 @@ models. No credential commands are executed. Pass only a trusted endpoint:
 each request and the visible listing are sent to it.
 
 ```sh
-uv run --script evals/run_skill_distinctiveness.py --llm --orders 2 --output <artifacts-dir>/distinctiveness/llm
+uv run --script evals/run_skill_distinctiveness.py --llm --include-hidden --orders 2 --output <artifacts-dir>/distinctiveness/llm
 ```
 
 - **BM25:** Indexes names plus descriptions of all skills (including hidden
@@ -83,7 +83,8 @@ uv run --script evals/run_skill_distinctiveness.py --llm --orders 2 --output <ar
 - **TF-IDF:** A higher nearest-neighbor cosine means more lexical overlap, not
   proof of misrouting. Every skill can be a neighbor; the visible mean/max
   summarize only visible targets.
-- **LLM:** Only visible skills are listed; hidden and outside-catalog targets
+- **LLM:** Only visible skills are listed (curated skills ship hidden, so pass
+  `--include-hidden` to rank them as if enabled); hidden and outside-catalog targets
   are skipped. The tool records top-1, top-3, and `none` precision/recall per
   order and averages across orders. Invalid or failed calls count as misses,
   not abstentions; check coverage. Distinct shuffles start at seed 52026;

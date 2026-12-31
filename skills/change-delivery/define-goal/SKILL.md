@@ -1,11 +1,12 @@
 ---
 name: define-goal
+disable-model-invocation: true
 description: >-
   Decompose capabilities into verification-first rolling-wave GDD goal files sized to a 1-day max
   full cycle with mechanical Done-when and must-fail proofs, without dictating implementation. Not
   for problem/product design (north-star), narrow specs (spec-convergence), or running goals (gdd).
 metadata:
-  revision: "15"
+  revision: "16"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verification-first rolling-wave decomposition into smallest independently verifiable <=1-day GDD goals with positive and must-fail proofs"
