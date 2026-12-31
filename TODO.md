@@ -39,14 +39,6 @@
   of CI runs without the failure; if it recurs, the writer is something else.
 - **Pre-existing defects found by the PR #377 cross-model review (2026-12-31).** Each was
   reproduced and is unchanged from before the category move; fix each with a must-fail test:
-  - [agent_run.py](skills/change-delivery/gdd/scripts/agent_run.py) (P2): a content block whose
-    `text` is not a string raises `TypeError` in `text_parts` through `LiveView.observe`. The stdout
-    reader thread dies, the pipe stops draining, and the completion event is never folded. Keep only
-    string parts, and keep the reader alive on an observe error.
-  - agent_run.py (P3): `kill` reports success from the `finalized` marker even when the runner
-    noted that the agent survived TERM and KILL; check the recorded agent pid's liveness.
-  - [gdd_commit.py](skills/change-delivery/gdd/scripts/gdd_commit.py) (P3): a gate found through a
-    relative `PATH` entry resolves against the caller's directory, not `--repo`.
   - [batch_audit.py](skills/repo-engineering/gdd-consolidate/scripts/batch_audit.py) (P3, advisory
     output): an added line starting with `++` is taken for a file header, so its marker is lost and
     later line numbers shift; merge commits add no touched files; an added file in an existing

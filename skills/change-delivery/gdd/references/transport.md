@@ -135,6 +135,8 @@ Route documentation (configuration, input, and exit-0 success marker):
   KILL; Windows `taskkill /T /F`). If the runner is gone, kill requires a
   verified process start time. A reused PID counts as gone; a live,
   unverifiable PID is never signalled. Zombie-only groups count as stopped.
+  A `finalized` marker alone does not prove the stop: while the recorded agent
+  process is alive, `kill` exits 1 and names its PID.
 - **Recovery:** once startup grace expires, a reader finalizes abandoned
   running state as failed/-1 with `stale_recovered`, or killed if stop was
   requested. Dispatcher and ledger liveness reads report stale without writing,

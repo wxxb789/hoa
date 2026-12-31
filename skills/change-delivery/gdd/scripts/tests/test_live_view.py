@@ -88,6 +88,27 @@ class LiveViewTests(RunnerCase):
         self.assertEqual(live.snapshot()["current_tool"]["name"], "search")
         self.assertEqual(len(live.snapshot()["activity"]), 3)
 
+    def test_a_line_the_reader_cannot_handle_does_not_stop_the_fold(self) -> None:
+        def message(stop: str, tokens: int, *texts: object) -> str:
+            return json.dumps({"type": "message_end", "message": {
+                "role": "assistant", "stopReason": stop, "usage": {"input": tokens},
+                "content": [{"type": "text", "text": text} for text in texts]}})
+
+        cases = {  # (bad line, input tokens folded from the whole stream)
+            "text-block": (message("toolUse", 1, 42, "kept"), 3),  # the string part of the same message still folds
+            "fold-error": ('{"type": "message_end", "message": {"role": "assistant", "usage": {"input": 1e999}}}', 2),
+        }
+        for name, (bad, tokens) in cases.items():
+            with self.subTest(name=name):
+                fixture = os.path.join(self.tmp, f"{name}.ndjson")
+                write(fixture, f"{bad}\n{message('stop', 2, 'done')}\n")
+                self.start(name, "omp", env={"STUB_FIXTURE": fixture})
+                final = self.finished(name)
+                self.assertEqual((final["state"], final["exit"]), ("done", 0), final)
+                self.assertEqual(read(Path(self.run_dir(name)) / "answer.md"), "done")
+                self.assertEqual(final["usage"]["input_tokens"], tokens)
+                self.assertNotIn("stream_incomplete", final)
+
     def test_last_event_time_advances_with_the_stream_and_holds_while_it_pauses(self):
         path, release = self.paused("pause", "omp", 3)
         first = self.wait_state(path, lambda s: s.get("last_event_at") and len(s.get("activity") or []) == 3)
