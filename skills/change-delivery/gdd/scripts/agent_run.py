@@ -206,7 +206,8 @@ def new_acc(*, telemetry: bool = False) -> Acc:
 def text_parts(content):
     if not isinstance(content, list):
         return ""
-    return "".join(p.get("text") or "" for p in content if isinstance(p, dict) and p.get("type") == "text")
+    texts = (p.get("text") for p in content if isinstance(p, dict) and p.get("type") == "text")
+    return "".join(text for text in texts if isinstance(text, str))
 
 
 def fold_message_events(acc, event):
@@ -839,11 +840,17 @@ def run_agent(args):
             raise
 
         def read():
+            warned = False
             with stdout:
                 for raw in stdout:
                     with lock:
-                        fold_line(spec, acc, raw)
-                        live.observe(raw)
+                        try:
+                            fold_line(spec, acc, raw)
+                            live.observe(raw)
+                        except Exception as exc:  # one bad line must not stop the drain: completion follows it
+                            if not warned:
+                                print(f"agent_run: warning: skipped a stdout line: {exc!r}", file=sys.stderr)
+                                warned = True
 
         def feed():
             assert stdin is not None  # started only for a "stdin" prompt, which opens stdin=PIPE
