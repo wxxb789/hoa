@@ -877,32 +877,6 @@
         "lineCount": 1
       }
     ],
-    "skills/change-delivery/gdd/scripts/tests/nowindow/sitecustomize.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 4,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 4,
-        "endColumn": 25,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 4,
-        "endColumn": 13,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 4,
-        "endColumn": 16,
-        "lineCount": 1
-      }
-    ],
     "skills/change-delivery/gdd/scripts/tests/test_agent_run.py": [
       {
         "rule": "invalid-argument-type",

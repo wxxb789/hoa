@@ -37,6 +37,7 @@ FILES = {
     "tests/test_mod.py": "from pkg.mod import value\n\n\ndef test_value() -> None:\n    assert value() == 1\n",
     "tests/test_other.py": "from pkg.other import other\n\n\ndef test_other() -> None:\n    assert other() == 2\n",
     "docs/notes.md": "notes\n",
+    ".harness/pytest/plugin.py": "",
     "pytest.ini": "[pytest]\npythonpath = .\n",
     ".gitignore": "__pycache__/\n.pytest_cache/\n",
 }
@@ -145,6 +146,8 @@ def test_warm_run_reuses_every_pass_and_runs_only_impure_checks(repo: Path) -> N
         ("tests/test_other.py", {"pure", "impure", "tests"}, "1 of 2"),
         # pytest's configuration: every test below it.
         ("pytest.ini", {"pure", "impure", "tests"}, "2 of 2"),
+        # A plugin pytest.ini loads by name, which no import shows: every test below it.
+        (".harness/pytest/plugin.py", {"pure", "impure", "tests"}, "2 of 2"),
     ],
 )
 def test_an_edit_reruns_exactly_the_entries_whose_inputs_include_it(
@@ -329,7 +332,7 @@ def test_the_gate_imports_its_checkers_from_their_bytes_not_a_matching_stale_pyc
 def test_editing_a_checker_reruns_its_entries(repo: Path) -> None:
     runs: list[str] = []
     gate(repo, runs)
-    (repo / ".harness").mkdir()
+    (repo / ".harness").mkdir(exist_ok=True)
     (repo / ".harness" / "check.py").write_bytes(
         b"# the runner is an input of entry-keyed checks\n"
     )

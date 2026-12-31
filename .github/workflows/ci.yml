@@ -162,7 +162,7 @@ jobs:
           tmux -V
       - name: Shared gdd runner, dispatch, and watcher contracts
         env:
-          PYTHONPATH: ${{ runner.os == 'Windows' && format('{0}/skills/change-delivery/gdd/scripts/tests/nowindow', github.workspace) || '' }}
+          PYTHONPATH: ${{ runner.os == 'Windows' && format('{0}/.harness/pytest/nowindow', github.workspace) || '' }}
         run: uv run --locked python .harness/check.py --group gdd-runner
 
   gdd-runner-macos:
@@ -185,7 +185,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     env:
-      PYTHONPATH: ${{ github.workspace }}/skills/change-delivery/gdd/scripts/tests/nowindow
+      PYTHONPATH: ${{ github.workspace }}/.harness/pytest/nowindow
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
