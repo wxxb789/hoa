@@ -34,10 +34,10 @@ Outside CI and without `--full`, the gate does only the work the working tree ne
 - **Affected tests.** `lib/affected.py` builds a dependency graph from the Python sources (imports,
   files named in string literals, `sys.path`-loaded modules, `conftest.py`), parsing only files whose
   blob changed, and every file again after `affected.py` changes. Some strings are not reads: a
-  docstring, a skill's own name inside its package (unless the file turns names into modules), a
-  path's step through the file's own directory, and the paths and globs in `SCANS` and `LISTS`; the
-  module docstring states each rule. A test file re-runs when any file it can reach changed since it
-  last passed. Tests
+  docstring, a path's step through the file's own directory, the paths and globs in `SCANS` and
+  `LISTS`, and a skill's own name inside its package where a path goes on from it or it is the skill
+  argument of `skill_config` (anywhere else the name still counts as a module); the module docstring
+  states each rule. A test file re-runs when any file it can reach changed since it last passed. Tests
   that scan whole directories are listed in `affected.SCANS` with the globs they read, and tests that
   list directories in `affected.LISTS` (adding or removing a match re-runs them); pytest's
   configuration files above a test are its inputs too. The graph and those lists were checked

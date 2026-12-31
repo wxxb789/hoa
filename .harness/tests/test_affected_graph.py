@@ -49,21 +49,24 @@ def package(source: str) -> dict[str, str]:
         ('LAUNCH = ["python", "widget.py"]\n', True),
         ('def f() -> None:\n    run("widget.py")\n', True),
         ('"""Like other.py."""\nNAME = "widget.py"\n', True),
-        # The skill's own name is that name, unless the file turns names into modules.
-        ('config.resolve("widget", "KEY")\n', False),
+        # The skill's own name is that name only where its position says so.
+        ('skill_config.resolve("widget", "KEY")\n', False),
+        ('skill_config.explain("widget", "KEY")\n', False),
+        ('skill_config.config_path("widget")\n', False),
         ('os.path.join(state, "hoa", "widget", "ledger.tsv")\n', False),
-        ('SCRIPT = HERE / f".run-{NAME}.py"\nNAME = "widget"\n', False),
-        ('import importlib\nimportlib.import_module("widget")\n', True),
-        ('from importlib import import_module as load\nload("widget")\n', True),
-        ('__import__("widget")\n', True),
-        ('pytest.importorskip("widget")\n', True),
-        ('subprocess.run([sys.executable, "-m", "widget"])\n', True),
-        ('cli("-m", "widget")\n', True),
-        ('MODULE = "widget"\nrun([sys.executable, "-m", MODULE])\n', True),
-        ('run([sys.executable, "-m", "pytest"])\nNAME = "widget"\n', False),
-        ("SCRIPT = HERE / f\"{config.ask('widget')}.py\"\n", True),
-        ('SCRIPT = f"{HERE}/{NAME}.py"\nNAME = "widget"\n', True),
-        ('SCRIPT = "widget" + ".py"\n', True),
+        ('RUNS = STATE / "hoa" / "widget" / "runs"\n', False),
+        # Anywhere else it may be a module name, however the file goes on to load it.
+        (
+            'name = "widget"\n'
+            'runpy.run_path(Path(__file__).with_name(name).with_suffix(".py"))\n',
+            True,
+        ),
+        ('name = "widget"\nimportlib.util.spec_from_file_location(name, path)\n', True),
+        ('SourceFileLoader("widget", str(path)).load_module()\n', True),
+        ('runpy.run_path((HERE / "widget").with_suffix(".py"))\n', True),
+        ('registry.resolve("widget", root)\n', True),
+        ('skill_config.resolve(skill, "widget")\n', True),
+        ('skill_config.resolve("widget", "KEY")\nNAME = "widget"\n', True),
     ],
 )
 def test_a_docstring_or_the_skills_own_name_is_not_a_read(

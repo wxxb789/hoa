@@ -12,8 +12,9 @@ other. Every test also depends on the `conftest.py` and pytest configuration fil
 Some literals are not reads, and only these are skipped:
 
 * a docstring is documentation;
-* in a skill package, the package's own name (`resolve("gdd", ...)` in gdd) is the skill, not
-  `gdd.py`, unless the file turns names into modules (`import_module`, `-m`, `f"{name}.py"`);
+* in a skill package, the package's own name where its position shows it is no module: a step a
+  path goes on from (`join(home, "gdd", "runs")`), or the skill argument of the config API
+  (`skill_config.resolve("gdd", ...)`). Anywhere else it may be loaded as `gdd.py`, so it counts;
 * the file's own directory, when a path goes on from it (`root / "gdd" / "scripts" / "routes"` in
   `scripts/`), is a step: what follows is read, and the whole directory only when the graph cannot
   tell where that leads;
@@ -53,11 +54,10 @@ DIRECTORY_REACH = 2
 # A file name shared by more files than this (`SKILL.md`, `README.md`, `openai.yaml`) names a kind
 # of file a walker looks for, not one file a test reads; tests that walk them are listed in SCANS.
 GENERIC_NAME = 3
-# Functions that load a module by the name in a string, and calls that join segments into one path.
-MODULE_LOADERS = frozenset(
-    "import_module __import__ importorskip run_module find_spec resolve_name".split()
-)
+# Calls that join segments into one path, and the functions of `skill_config` whose first argument
+# is a skill's name.
 PATH_JOINS = frozenset({"join", "joinpath", "Path", "PurePath", "PurePosixPath"})
+CONFIG_API = frozenset({"resolve", "explain", "config_path"})
 # The one file whose `SCANS` and `LISTS` are the registry below, not reads of its own.
 REGISTRY_FILE = ".harness/lib/affected.py"
 # The files pytest reads while it decides what to collect and how to run it, in a test's directory
@@ -89,12 +89,10 @@ def _text(node: ast.AST) -> str | None:
 
 
 def _identifier(node: ast.AST) -> str:
-    """The name `node` refers to: `f`, `module.f` or `from module import f`."""
+    """The name `node` refers to: `f` or `module.f`."""
     if isinstance(node, ast.Attribute):
         return node.attr
-    if isinstance(node, ast.Name):
-        return node.id
-    return node.name if isinstance(node, ast.alias) else ""
+    return node.id if isinstance(node, ast.Name) else ""
 
 
 def _descriptions(tree: ast.Module, nodes: Iterable[ast.AST], rel: str) -> set[int]:
@@ -116,37 +114,18 @@ def _descriptions(tree: ast.Module, nodes: Iterable[ast.AST], rel: str) -> set[i
     return found
 
 
-def _builds_module_file(node: ast.AST) -> bool:
-    """`f"{name}.py"`, `f"{folder}/{name}.py"` and `name + ".py"`: a module file made from a name."""
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        return _text(node.right) == ".py"
-    if not isinstance(node, ast.JoinedStr):
-        return False
-    parts = node.values
-    return any(
-        isinstance(stem, ast.FormattedValue)
-        and _text(suffix) == ".py"
-        and (i == 0 or (_text(parts[i - 1]) or "").endswith("/"))
-        for i, (stem, suffix) in enumerate(pairwise(parts))
-    )
-
-
-def _own_name(nodes: Iterable[ast.AST], rel: str) -> str:
-    """The skill package name `rel` only passes around as a name; "" when it may mean a module."""
-    parts = PurePosixPath(rel).parts
-    if parts[0] != "skills" or len(parts) < 4:
-        return ""
-    name = parts[2]
-    for node in nodes:
-        if _identifier(node) in MODULE_LOADERS or _builds_module_file(node):
-            return ""
-        if isinstance(node, ast.List | ast.Tuple | ast.Call):
-            argv = node.args if isinstance(node, ast.Call) else node.elts
-            # `-m` then the name, or then a value the graph cannot read.
-            for flag, module in pairwise(map(_text, argv)):
-                if flag == "-m" and module in (name, None):
-                    return ""
-    return name
+def _skill_arguments(nodes: Iterable[ast.AST]) -> set[int]:
+    """The ids of the literals that name a skill to the config API: the first argument of
+    `skill_config.resolve`, `.explain` or `.config_path`. Another object's `resolve` is not it."""
+    return {
+        id(node.args[0])
+        for node in nodes
+        if isinstance(node, ast.Call)
+        and node.args
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in CONFIG_API
+        and _identifier(node.func.value) == "skill_config"
+    }
 
 
 def _path_steps(nodes: Iterable[ast.AST]) -> dict[int, str]:
@@ -181,8 +160,11 @@ def references(data: bytes, rel: str) -> Refs | None:
     package = PurePosixPath(rel).parent
     nodes = list(ast.walk(tree))
     descriptions = _descriptions(tree, nodes, rel)
-    own_name = _own_name(nodes, rel)
     steps = _path_steps(nodes)
+    parts = PurePosixPath(rel).parts
+    skill = parts[2] if parts[0] == "skills" and len(parts) > 3 else None
+    # Where the skill's own name is shown to be that name, not a module's.
+    not_modules = steps.keys() | _skill_arguments(nodes)
     for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -206,7 +188,9 @@ def references(data: bytes, rel: str) -> Refs | None:
                 value
             ):  # a lazy export table {"name": ".compose"}
                 mentions.add("=" + value.lstrip(".").split(".")[0])
-            elif IDENTIFIER.fullmatch(value) and value != own_name:
+            elif IDENTIFIER.fullmatch(value) and not (
+                value == skill and id(node) in not_modules
+            ):
                 mentions.add("~" + value)
             for part in value.split("/"):
                 if WORD.fullmatch(part):
