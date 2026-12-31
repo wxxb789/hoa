@@ -12,7 +12,7 @@ from hoa_cli.decisions import client
 from hoa_cli.io import read_json, read_jsonl, write_jsonl
 from hoa_cli.rubrics import bridge
 
-_AUDIT = Path(__file__).resolve().parents[2] / "skills/skill-authoring/hoa-retro/scripts/audit.py"
+_AUDIT = Path(__file__).resolve().parents[2] / "skills/practice-reflection/hoa-retro/scripts/audit.py"
 
 
 def _run(*args):

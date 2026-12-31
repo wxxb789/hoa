@@ -20,8 +20,9 @@ npm 依赖。仓库已启用 Dependabot alerts 和 security updates。
 
 仓库没有自带安装器。请用生成的[安装一节](../index.zh-CN.md#安装)：有同级依赖的
 skill 会有一条将整个闭包装入同一个 skills 根目录的命令。没有此类安装行的 skill
-没有同级依赖。源码树中每个 skill 位于 `skills/<category>/<name>/`；分类只属于
-源码树——安装仍为扁平的 `<skills-root>/<name>/`，所有命令都按名称执行。
+没有同级依赖。源码树中每个 skill 位于 `skills/<category>/<name>/`；分类同时也是
+插件包和安装路径，但安装仍为扁平的 `<skills-root>/<name>/`，所有命令都按名称执行。
+新 skill 归到哪一类，按[分类规则](../rules/skill-categories.md)里的归属判据决定。
 若要安装全部 skill、列举或更新：
 
 ```sh
@@ -41,7 +42,7 @@ npx skills update -g -y
   `npx skills ls -g`，再使用生成的移除命令，去掉从其他来源安装的同名 skill。
   移除按名称匹配，未安装的名称不受影响。复装时使用当前生成的命令，不用旧副本。
   替代项记录在[退役 skill 注册表](../.harness/retired_skills.toml)。
-- 用 [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md) 诊断同级依赖闭包
+- 用 [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md) 诊断同级依赖闭包
   缺失或分裂、重复和遮蔽。根目录与链接细节见[跨平台规则](../rules/cross-platform-skills.md)。
 
 在各 runtime 手动调用隐藏 skill 时，按[各 host 的调用语法](../rules/skill-composition.md#visibility)操作。
@@ -50,12 +51,12 @@ npx skills update -g -y
 
 | 需求 | Skill | 结果 |
 |---|---|---|
-| 评审行为或拟议改动 | [hoa-skill-review](../skills/skill-authoring/hoa-skill-review/SKILL.md) | 带证据的发现，不修改被评审的 skill |
-| 创建、演进或组合一项已定义的能力 | [hoa-skill-create](../skills/skill-authoring/hoa-skill-create/SKILL.md) | 改动、验证结果及未验证路径 |
-| 复盘跨仓库和 agent 会话的实践 | [hoa-retro](../skills/skill-authoring/hoa-retro/SKILL.md)（仅显式调用） | 带证据的发现和重复工作候选，不自动创建 |
-| 审查单个仓库的实践与运作机制 | [hoa-reckon](../skills/skill-authoring/hoa-reckon/SKILL.md)（仅显式调用的提示词） | 自由格式报告，按严重程度排列发现并附证据 |
-| 审计会话实际可用的 skill 集合 | [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md)（仅显式调用） | 集合级发现和必要性结论，不做改动 |
-| 根据近期工作推荐 skill | [hoa-skill-curate](../skills/skill-authoring/hoa-skill-curate/SKILL.md) | 带证据的建议，不做改动 |
+| 评审行为或拟议改动 | [hoa-skill-review](../skills/agent-equipment/hoa-skill-review/SKILL.md) | 带证据的发现，不修改被评审的 skill |
+| 创建、演进或组合一项已定义的能力 | [hoa-skill-create](../skills/agent-equipment/hoa-skill-create/SKILL.md) | 改动、验证结果及未验证路径 |
+| 复盘跨仓库和 agent 会话的实践 | [hoa-retro](../skills/practice-reflection/hoa-retro/SKILL.md)（仅显式调用） | 带证据的发现和重复工作候选，不自动创建 |
+| 审查单个仓库的实践与运作机制 | [hoa-reckon](../skills/practice-reflection/hoa-reckon/SKILL.md)（仅显式调用的提示词） | 自由格式报告，按严重程度排列发现并附证据 |
+| 审计会话实际可用的 skill 集合 | [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md)（仅显式调用） | 集合级发现和必要性结论，不做改动 |
+| 根据近期工作推荐 skill | [hoa-skill-curate](../skills/agent-equipment/hoa-skill-curate/SKILL.md) | 带证据的建议，不做改动 |
 
 先做聚焦的行为检查；覆盖范围、风险或证据冲突有需要时，再扩展到多个变体、model
 或 runtime。复盘候选须经负责人逐项批准后才能创建；直接请求明确定义的 skill 不用走
@@ -69,11 +70,17 @@ Claude Code 原生的 `plugin eval` 测试 plugin 形态的包；Anthropic 的 `
 
 ## Revision 与双语政策
 
-没有项目版本或发布包：`npx skills` 直接从 GitHub 默认分支安装。每个 skill 用
-整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill 目录，就将其加一。
+没有发布包：`npx skills` 直接从 GitHub 默认分支安装。`pyproject.toml` 中的
+`project.version` 是 `hoa-cli` 包和生成的 plugin manifest 的版本号，不管 skill 本身。
+PR 只要改动了任何分发给用户的 skill 或插件包，就要递增 `project.version`，因为 Claude Code 只有在该版本号
+变化时才会刷新已安装的 plugin。在 pull request 上，只要 `skills/`、`.claude-plugin/`、`.cursor-plugin/`、
+`.codex-plugin/`、`.agents/plugins/` 或 `package.json` 有改动，而 `project.version` 不高于 origin/main
+上的版本，`check-revisions` 就会失败：先运行 `uv version --bump patch`，再运行 `uv run --locked python .harness/generate_manifests.py`。
+每个 skill 用整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill
+目录，就将其加一，但只加 revision 并不能把改动送到 Claude Code 用户手上。
 新名称（包括改名）从 `"1"` 开始，改名须登记到
-[退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移不算变更：保留原 revision，
-也不需要退役登记；平移并改动包内任何文件则必须加一。
+[退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移不算对 skill 的变更：保留原 revision，
+也不需要退役登记（但仍须递增 `project.version`）；平移并改动包内任何文件则必须加一。
 运行 `uv run --locked python .harness/version.py check-revisions`。
 [变更日志](../CHANGELOG.md)按日期编排，可选；早期条目保留历史项目和单 skill 版本。
 

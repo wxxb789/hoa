@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,7 +18,16 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 
 TYPED = "def add(a: int, b: int) -> int:\n    return a + b\n"
 UNTYPED = "def add(a, b):\n    return a + b\n"
-BASE = '[lint]\nselect = ["F", "ANN"]\n[lint.per-file-ignores]\n"old.py" = ["ANN"]\n'
+# Enough unchanged lines that git still pairs an edited file with its old path.
+PADDING = "".join(f"C{number} = {number}\n" for number in range(12))
+
+
+def _waiving(*files: str) -> str:
+    entries = "".join(f'"{name}" = ["ANN"]\n' for name in files)
+    return f'[lint]\nselect = ["F", "ANN"]\n[lint.per-file-ignores]\n{entries}'
+
+
+BASE = _waiving("old.py")
 
 
 def _git(root: Path, *args: str) -> str:
@@ -176,6 +186,76 @@ def test_pull_request_cannot_add_a_waiver(
     result = _run(tmp_path, monkeypatch, base)
     assert result.status == "FAIL"
     assert result.lines == ("new.py: new ANN waiver; annotate the file instead",)
+
+
+def _fail_git_diff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make `git diff` exit non-zero and let every other call through."""
+    real_run = subprocess.run
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:  # noqa: ANN401  passthrough
+        if argv[:2] == ["git", "diff"]:
+            return subprocess.CompletedProcess(argv, 128, "", "fatal: stubbed")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+@pytest.mark.parametrize(
+    ("move", "edits", "waived", "lookup_fails", "status", "named"),
+    [
+        pytest.param(
+            ("old.py", "moved.py"),
+            {"moved.py": UNTYPED + PADDING + "X = 1\n"},
+            ("moved.py",),
+            False,
+            "PASS",
+            (),
+            id="renamed-keeps",
+        ),
+        pytest.param(
+            ("typed.py", "moved.py"),
+            {"moved.py": UNTYPED + PADDING},
+            ("old.py", "moved.py"),
+            False,
+            "FAIL",
+            ("moved.py",),
+            id="renamed-new-debt",
+        ),
+        pytest.param(
+            None,
+            {"added.py": UNTYPED},
+            ("old.py", "added.py"),
+            False,
+            "FAIL",
+            ("added.py",),
+            id="new-file",
+        ),
+        pytest.param(None, {}, ("old.py",), True, "FAIL", (), id="rename-lookup-fails"),
+    ],
+)
+def test_pull_request_waivers_follow_renames(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    move: tuple[str, str] | None,
+    edits: dict[str, str],
+    waived: tuple[str, ...],
+    lookup_fails: bool,
+    status: str,
+    named: tuple[str, ...],
+) -> None:
+    _repo(tmp_path, BASE, {"old.py": UNTYPED + PADDING, "typed.py": TYPED + PADDING})
+    base = _commit(tmp_path)
+    if move:
+        _git(tmp_path, "mv", *move)
+    _write(tmp_path, {**edits, "ruff.toml": _waiving(*waived)})
+    _git(tmp_path, "add", "--all")
+    if lookup_fails:
+        _fail_git_diff(monkeypatch)
+    result = _run(tmp_path, monkeypatch, base)
+    assert result.status == status
+    assert tuple(line.partition(":")[0] for line in result.lines) == named
+    if lookup_fails:
+        assert base in result.detail
 
 
 def test_first_pull_request_seeds_the_list(

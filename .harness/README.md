@@ -45,9 +45,9 @@ Outside CI and without `--full`, the gate does only the work the working tree ne
   (`PR_BASE_SHA`, `PUSH_BEFORE`, ...) also keys on the commits they and HEAD resolve to.
 
 Not cached (always run): `pep723-imports` (reads the native parser outside the tree) and
-`skill-revisions` (compares with `origin/main`). CI-only locally: `secrets` (gitleaks; CI requires it
-on every push and PR, and the local privacy scan covers keys, tokens and home paths). `--list` marks
-each check's `scope`.
+`skill-revisions` (compares with `origin/main`, and also checks `project.version` against it). CI-only
+locally: `secrets` (gitleaks; CI requires it on every push and PR, and the local privacy scan covers
+keys, tokens and home paths). `--list` marks each check's `scope`.
 
 Cache: `${XDG_CACHE_HOME:-~/.cache}/hoa/check/` (Windows: `%LOCALAPPDATA%/cache/hoa/check/`);
 `HOA_CHECK_CACHE_DIR` overrides it and an empty value turns it off. Deleting it is always safe.

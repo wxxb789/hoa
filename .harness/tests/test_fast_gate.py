@@ -398,5 +398,5 @@ def test_a_tracked_file_an_ignore_rule_matches_stays_in_the_snapshot(
 
 def test_the_wheel_test_reads_the_package_and_the_bundled_base_skills() -> None:
     reads = affected.SCANS[".harness/tests/test_wheel_packaging.py"]
-    for path in ("pyproject.toml", "src/hoa_cli/cli.py", "skills/gdd/gdd/SKILL.md"):
+    for path in ("pyproject.toml", "src/hoa_cli/cli.py", "skills/change-delivery/gdd/SKILL.md"):
         assert any(Path(path).full_match(glob) for glob in reads), path

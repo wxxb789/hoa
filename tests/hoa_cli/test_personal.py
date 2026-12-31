@@ -17,6 +17,8 @@ import yaml
 from hoa_cli import personal as P
 from hoa_cli.personal import mutation
 from tests.hoa_cli.personal_support import (
+    CATEGORY,
+    _add_capability,
     _run_cli,
     _frontmatter,
     _write_skill,
@@ -279,9 +281,11 @@ def test_personal_update_preserves_user_edits_and_is_idempotent(tmp_path: Path) 
     _personal_json(host, "rollback")
     assert skill_md.read_bytes() == stable_bytes
     assert not (host / "gamma-cap").exists()
+    assert (host / "alpha-cap" / "SKILL.md").is_file()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["base_refs"] == ["alpha-cap"]
     assert len(manifest["snapshots"]) == 1
+    assert manifest["rollbacks"] == [{"snapshot_id": "snap-0002", "reason": "update"}]
     assert _block(skill_md.read_text(encoding="utf-8"), "preferences")[2] == edited_body
 
     bad_text = _replace_block_body(
@@ -429,10 +433,7 @@ def test_commit_rejects_invalid_updated_block_owner_without_writes(
 )
 def test_rollback_preflights_snapshot_before_writes(tmp_path: Path, fault: str) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-    )
+    _add_capability(host, source)
     manifest_path = _manifest(host)
     manifest = json.loads(manifest_path.read_bytes())
     (entry,) = manifest["snapshots"]
@@ -454,7 +455,8 @@ def test_rollback_preflights_snapshot_before_writes(tmp_path: Path, fault: str) 
         entry["siblings"]["unrelated"] = entry["siblings"]["beta-cap"]
     manifest_path.write_bytes(json.dumps(manifest).encode("utf-8"))
 
-    _assert_rollback_refused(host, "snapshot")
+    finding = "snapshot sibling digest mismatch" if fault == "sibling" else "snapshot"
+    _assert_rollback_refused(host, finding)
 
 
 @pytest.mark.parametrize(
@@ -484,10 +486,7 @@ def test_rollback_rejects_malformed_snapshot_state(
     value: object,
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-    )
+    _add_capability(host, source)
     manifest_path = _manifest(host)
     manifest = json.loads(manifest_path.read_bytes())
     (snapshot,) = manifest["snapshots"]
@@ -513,10 +512,7 @@ def test_rollback_keeps_sibling_needed_by_another_entry(
     tmp_path: Path, reference: str
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(
-        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-    )
+    _add_capability(host, source)
     other = host / "other-flow"
     capabilities = (
         ["alpha-cap"]
@@ -584,13 +580,7 @@ def test_rollback_keeps_sibling_with_a_historical_reference_into_a_subdirectory(
     reference: str,
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
-    beta = _write_skill(source / "skills", "engineering", "beta-cap")
-    docs = beta / "references"
-    docs.mkdir()
-    (docs / "notes.md").write_text("Capability notes.\n", encoding="utf-8")
-    _personal_json(
-        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-    )
+    _add_capability(host, source, {"references/notes.md": b"Capability notes.\n"})
     P.init_skill(
         name="other-flow",
         dest=host,
@@ -655,16 +645,7 @@ def test_rollback_checks_digest_valid_snapshot_in_projected_root(
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
     if remove_sibling:
-        _write_skill(source / "skills", "engineering", "beta-cap")
-        _personal_json(
-            host,
-            "update",
-            "--apply",
-            "--add-capability",
-            "beta-cap",
-            "--source",
-            source,
-        )
+        _add_capability(host, source)
     else:
         _personal_json(host, "apply", "--file", FIXTURE, "--apply")
     manifest_path = _manifest(host)
@@ -713,11 +694,11 @@ def test_add_capability_validates_projected_graph(tmp_path: Path, defect: str) -
     beta_ref = "../dep/SKILL.md"
     if defect == "traversal":
         beta_ref = "../dep/../../outside/SKILL.md"
-    _write_skill(skills, "engineering", "beta-cap", body_extra=f"Read {beta_ref}")
+    _write_skill(skills, CATEGORY, "beta-cap", body_extra=f"Read {beta_ref}")
     if defect != "missing":
         _write_skill(
             skills,
-            "engineering",
+            CATEGORY,
             "dep",
             description="" if defect == "invalid" else None,
         )
@@ -816,7 +797,7 @@ def test_directory_link_requires_matching_lexical_and_physical_closure(
     outside = tmp_path / "outside"
     user_skill = _write_skill(
         outside,
-        "engineering",
+        CATEGORY,
         "user-skill",
         body_extra="Read ../dep/SKILL.md (relative to this skill's directory) and follow it.",
     )
@@ -828,7 +809,7 @@ def test_directory_link_requires_matching_lexical_and_physical_closure(
         assert code == 1
         findings = json.loads(out)["findings"]
         lexical = host / "dep" / "SKILL.md"
-        physical = outside / "engineering" / "dep" / "SKILL.md"
+        physical = outside / CATEGORY / "dep" / "SKILL.md"
         assert any(
             "broken sibling closure" in item
             and str(lexical) in item

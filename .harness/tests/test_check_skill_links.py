@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import TypedDict
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -19,10 +20,360 @@ SCRIPT = HARNESS_DIR / "checks" / "check_skill_links.py"
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR / "checks", HARNESS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+
+from lib.skill_metadata import CATEGORIES  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("check_skill_links", SCRIPT)
 links = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = links  # dataclass field resolution needs the module registered
 spec.loader.exec_module(links)
+
+CATEGORY, OTHER_CATEGORY = CATEGORIES[:2]
+TOOL = f"skills/{CATEGORY}/tool"
+OK = "check_skill_links: declared sibling dependencies OK; script commands OK"
+PEP_723 = "# /// script\n# requires-python = \">=3.13\"\n# dependencies = []\n# ///\n"
+
+
+class Package(TypedDict, total=False):
+    """The `skill()` arguments one dependency case sets."""
+
+    body: str
+    files: dict[str, str]
+    category: str
+    declaration: str | None
+
+
+def needs(*targets: str) -> str:
+    """A dependency declaration with one entry per `skill/path` target."""
+    return "".join(f'[[dependencies]]\nskill = "{skill}"\npath = "{path}"\n'
+                   for skill, path in (target.split("/", 1) for target in targets))
+
+
+# Only the typed declaration counts: none of these mentions of missing skills is a dependency.
+PROSE_MENTIONS = ("Read [rows](../child/references/table.md#a).\n"
+                  "<!-- Read ../gone/SKILL.md -->\nA string: `Read ../ghost/SKILL.md`.\n")
+
+# case -> (packages by name, one fragment per expected finding)
+SIBLING_CASES: dict[str, tuple[dict[str, Package], tuple[str, ...]]] = {
+    "same-category": (
+        {"parent": {"body": PROSE_MENTIONS, "declaration": needs("child/references/table.md")},
+         "child": {"files": {"references/table.md": "rows\n"}}},
+        (),
+    ),
+    "cross-category": (
+        {"parent": {"declaration": needs("child/SKILL.md")},
+         "child": {"category": OTHER_CATEGORY}},
+        ("sibling skill 'child' belongs to a different category",),
+    ),
+    "missing-sibling-and-target-file": (
+        {"parent": {"declaration": needs("gone/SKILL.md", "child/references/missing.md")},
+         "child": {}},
+        ("sibling skill 'gone' is missing", "child/references/missing.md"),
+    ),
+    "target-path-case": (
+        {"parent": {"declaration": needs("child/references/Guide.md")},
+         "child": {"files": {"References/Guide.md": "Guide.\n"}}},
+        ("child/references/Guide.md",),
+    ),
+    "target-without-declaration": (
+        {"parent": {"declaration": needs("child/SKILL.md")}, "child": {"declaration": None}},
+        (f"{Path('child', 'skill-dependencies.toml')}: missing dependency declaration",),
+    ),
+    "cycle": (
+        {"parent": {"declaration": needs("child/SKILL.md")},
+         "child": {"declaration": needs("leaf/SKILL.md")},
+         "leaf": {"declaration": needs("parent/SKILL.md")}},
+        ("skill dependency cycle",),
+    ),
+}
+
+Line = str | tuple[str, str]  # a SKILL.md body line, with its finding when it must be reported
+
+
+def bare(line: str, script: str = "scripts/run.py") -> tuple[str, str]:
+    return line, f"bare python runs {TOOL}/{script}"
+
+
+def unheaded(line: str, script: str) -> tuple[str, str]:
+    return line, f"uv run target {TOOL}/{script} has no PEP 723 '# /// script' block"
+
+
+def unresolved(line: str, target: str) -> tuple[str, str]:
+    return line, f"uv run target {target} does not resolve to a file under skills/"
+
+
+HEADED = ("run.py", "worktree-scope.py", "my check.py", "a\u2019b.py", "c\u201dd.py")
+SCRIPTS = {f"scripts/{name}": PEP_723 for name in HEADED} | {
+    "scripts/plain.py": "print()\n", "scripts/no header.py": "print()\n", "a.md": "ok\n",
+}
+
+# Each case is one SKILL.md body. A plain string line must not be reported.
+COMMAND_CASES: dict[str, tuple[Line, ...]] = {
+    "indented-code-and-mixed-case-fence": (
+        "Para.",
+        "",
+        bare("    python3 scripts/run.py"),
+        "",
+        "```PowerShell",  # the dialect is case-insensitive: a backtick escapes the `;`
+        "echo `; python scripts/run.py",
+        "```",
+    ),
+    "nested-fences-and-odd-backticks": (
+        "````markdown",
+        "```bash",
+        bare("python3 -X utf8 scripts/run.py"),
+        "```",
+        "````",
+        "",
+        bare('Odd backtick ``python3 -X utf8 scripts/run.py # `tick` `` and `unclosed "quote`.'),
+        "",
+        "```bash",
+        bare("python3 -X utf8 scripts/run.py"),
+        unheaded('uv run "scripts/no header.py"', "scripts/no header.py"),
+        unresolved('uv run "scripts/missing space.py"', "scripts/missing space.py"),
+        "echo 'unclosed quote should not crash",
+        "```",
+    ),
+    "uv-run-forms-that-reach-a-headed-script": (
+        "```bash",
+        'uv run "scripts/my check.py" --flag',
+        'uv run "$(dirname "$S")/scripts/my check.py"',
+        "uv run --script scripts/run.py",
+        "uv run --python-platform windows scripts/run.py",
+        "```",
+    ),
+    "separators-uv-arity-and-python-flags": (
+        "```bash",
+        bare("(echo ok); python scripts/run.py"),
+        'echo "&&" python scripts/run.py',  # a quoted separator is an argument
+        unheaded("uv run --script scripts/plain.py", "scripts/plain.py"),  # takes no value
+        unheaded("uv run --python-platform windows scripts/plain.py", "scripts/plain.py"),
+        bare("python3 -uX utf8 scripts/run.py"),
+        "```",
+        "",
+        "```powershell",
+        bare(r"python scripts\worktree-scope.py", "scripts/worktree-scope.py"),
+        "```",
+        "",
+        bare(r"Inline windows `python scripts\worktree-scope.py` and",
+             "scripts/worktree-scope.py"),
+        '[link](a.md "multi',  # a multiline link title keeps later line numbers exact
+        bare('line title") `python3 -uX utf8 scripts/run.py`.'),
+    ),
+    "escapes-per-dialect": (
+        "```bash",
+        bare("echo foo#bar ; python3 scripts/run.py"),  # a mid-token `#` is no comment
+        "echo ok # comment ; python3 scripts/run.py",
+        "```",
+        "",
+        "```powershell",
+        r"echo `; python scripts\run.py",
+        bare(r'echo "hello `"world`"" ; python scripts\run.py'),
+        "```",
+        "",
+        "```cmd",
+        r"echo ^&^& python scripts\run.py",
+        bare(r"echo foo#bar && python scripts\run.py"),
+        r"REM python scripts\run.py",
+        "```",
+    ),
+    "comment-apostrophes-and-cmd-rem": (
+        "```bash",
+        bare("python3 scripts/run.py # don't skip this command"),
+        "```",
+        "",
+        "```powershell",
+        bare(r"python scripts\run.py # can't skip powershell either"),
+        "```",
+        "",
+        "```cmd",
+        r"@REM don't run & python scripts\run.py",
+        r"echo a; python scripts\run.py",  # `;` separates nothing in cmd
+        r"echo ok & @REM trailing & python scripts\run.py",
+        "```",
+        "",
+        "```   ",
+        bare("python3 scripts/run.py"),
+        "```",
+    ),
+    "cmd-rem-forms-and-wrapper-value-flags": (
+        "```cmd",
+        r"@REM&python scripts\run.py",
+        bare(r"REM. & python scripts\run.py"),  # native cmd runs what follows `REM.`
+        "```",
+        "",
+        "```powershell",
+        bare(r"python scripts\run.py <# don't skip this #>"),
+        bare(r"<# can't break #> python scripts\run.py"),
+        "```",
+        "",
+        "```bash",
+        bare("env -u FOO python3 scripts/run.py"),
+        bare("sudo -u nobody python3 scripts/run.py"),
+        bare("timeout -s TERM 10s python3 scripts/run.py"),
+        "```",
+    ),
+    "cmd-rem-punctuation-and-env-flags": (
+        "```cmd",
+        bare(r"REM) & python scripts\run.py"),
+        bare(r'REM"x" & python scripts\run.py'),
+        "```",
+        "",
+        "```powershell",
+        "<#",
+        r"python scripts\run.py",
+        "don't flag inside multiline comment",
+        bare(r"#> python scripts\run.py"),
+        "```",
+        "",
+        "```bash",
+        bare("env --block-signal python3 scripts/run.py"),
+        bare("env -iu FOO python3 scripts/run.py"),
+        bare("sudo -Eu nobody python3 scripts/run.py"),
+        "```",
+    ),
+    "ps-midtoken-and-herestring-openers": (
+        "```powershell",
+        bare(r"echo foo<#literal ; python scripts\run.py"),
+        "$s = @'",
+        "<# not a block comment",
+        "'@",
+        bare(r"python scripts\run.py"),
+        '$d = @"',
+        "<# also not a block comment",
+        '"@',
+        bare(r"python scripts\run.py"),
+        bare(r'echo "<# quoted" ; python scripts\run.py'),
+        bare(r"{<# real block comment don't skip #> python scripts\run.py }"),
+        "```",
+    ),
+    "ps-comma-comment-and-herestring-closers": (
+        "```powershell",
+        bare(r"echo foo,<# don't break #>bar ; python scripts\run.py"),
+        "$s = @'",
+        "<# inside here-string",
+        "'@# note after closer",
+        bare(r"python scripts\run.py"),
+        '$d = @"',
+        "<# inside double here-string",
+        bare(r'"@; python scripts\run.py'),
+        bare("python ${PSScriptRoot}/scripts/run.py"),
+        bare(r"python ${PSScriptRoot}\scripts\run.py"),
+        "```",
+    ),
+    "ps-plus-minus-and-braced-variables": (
+        "```powershell",
+        bare(r"Write-Output value+<# ; python scripts\run.py"),
+        bare(r"Write-Output value+#notcomment ; python scripts\run.py"),
+        bare(r"Write-Output value-<# ; python scripts\run.py"),
+        bare(r"Write-Output value-#notcomment ; python scripts\run.py"),
+        'Write-Output x@"',  # pwsh reads through `"@` as one multiline argument
+        r"python scripts\run.py",
+        '"@',
+        bare(r"python scripts\run.py"),
+        bare("python ${script:Working Dir}/scripts/run.py"),
+        bare("python ${my;dir}/scripts/run.py"),
+        bare("python ${my,<#dir}/scripts/run.py"),
+        bare("python ${my#dir}/scripts/run.py"),
+        "```",
+    ),
+    "ps-expression-comments-and-herestrings": (
+        "```powershell",
+        r"$n=1+<# python scripts\run.py #>2",
+        r"$n=<# python scripts\run.py #>2",
+        r"$n=1+# python scripts\run.py",
+        '[string]$text=@"',
+        r"python scripts\run.py",
+        '"@',
+        '$text="prefix"+@"',
+        r"python scripts\run.py",
+        '"@',
+        'Write-Output x@"',
+        r"python scripts\run.py",
+        '"@',
+        bare('python "${my"dir}/scripts/run.py"'),
+        bare("python ${my`}/dir}/scripts/run.py"),
+        bare('python "${my`}/dir}/scripts/run.py"'),
+        "```",
+    ),
+    "ps-indented-and-parenthesized": (
+        "```powershell",
+        "  $n=1+<#",
+        r"python scripts\run.py",
+        "  #>2",
+        '  $text=@"',
+        '"',
+        '"@',
+        bare(r"python scripts\run.py"),
+        bare(r"(Write-Output value+#note); python scripts\run.py"),
+        bare(r"(Write-Output value+<#); python scripts\run.py"),
+        bare(r"(1+<# python scripts\run.py #>2); python scripts\run.py"),
+        "```",
+    ),
+    "ps-assignment-and-paren-leading-comment": (
+        "```powershell",
+        bare(r"Write-Output x; $result = Write-Output value+#note; python scripts\run.py"),
+        bare(r"Write-Output x; $result = Write-Output value+<#; python scripts\run.py"),
+        bare(r"$result = <# lead #> Write-Output value+#note; python scripts\run.py"),
+        bare(r"(<# lead #> 1+<# python scripts\run.py #>2); python scripts\run.py"),
+        bare(r"(<# lead #> Write-Output value+#note); python scripts\run.py"),
+        "```",
+    ),
+    "ps-unary-operators-stay-in-expression-mode": (
+        "```powershell",
+        bare(r"$r = -not $x+<# note #>2; python scripts\run.py"),
+        bare(r"$r = -bnot $x+<# note #>2; python scripts\run.py"),
+        bare(r"$r = !$x+<# note #>2; python scripts\run.py"),
+        bare(r"$r = +$x+<# note #>2; python scripts\run.py"),
+        bare(r"$r = -$x+<# note #>2; python scripts\run.py"),
+        bare(r"(-not $x+<# python scripts\run.py #>2); python scripts\run.py"),
+        "```",
+    ),
+    "ps-spaced-unary-and-bang-command": (
+        "```powershell",
+        bare(r"$r = + $x+<# note #>2; python scripts\run.py"),
+        bare(r"$r = - $x+<# note #>2; python scripts\run.py"),
+        bare(r"$r = ! $x+<# note #>2; python scripts\run.py"),
+        bare(r"$r = !cmd+#note; python scripts\run.py"),  # `!cmd` is argument mode
+        bare(r"$r = !cmd+<# ; python scripts\run.py"),
+        "```",
+    ),
+    "ps-curly-quotes-after-unary": (
+        "```powershell",
+        bare("$r = !\u201cstr\u201d<# python scripts\\run.py #>; python scripts\\run.py"),
+        bare("$r = !\u201cstr\u201d+<# python scripts\\run.py #>2; python scripts\\run.py"),
+        bare("$r = !\u2018str\u2019+<# python scripts\\run.py #>2; python scripts\\run.py"),
+        bare("$r = +\u201c1\u201d+<# python scripts\\run.py #>2; python scripts\\run.py"),
+        bare("$r = -\u20181\u2019+<# python scripts\\run.py #>2; python scripts\\run.py"),
+        "```",
+    ),
+    "ps-smart-quote-herestrings-and-doubled-quotes": (
+        "```powershell",
+        "@\u201c",
+        "data \u201d inside",
+        "python scripts/run.py",
+        "\u201d@",
+        bare("python scripts/run.py"),
+        "@\u2018",
+        "data \u2019 inside",
+        "python scripts/run.py",
+        "\u2019@",
+        bare("python scripts/run.py"),
+        "& \u2018py\u2019\u2018thon\u2019 scripts/run.py",  # the command is py'thon
+        "& 'py''thon' scripts/run.py",
+        "& \u201cpy\u201d\u201cthon\u201d scripts/run.py",
+        '& "py""thon" scripts/run.py',
+        "```",
+    ),
+    # A doubled smart quote keeps its own code point (verified on pwsh 7.7.1).
+    "ps-doubled-smart-quotes": (
+        "```powershell",
+        bare("python \u2018scripts/a\u2019\u2019b.py\u2019", "scripts/a\u2019b.py"),
+        bare("python \u201cscripts/c\u201d\u201dd.py\u201d", "scripts/c\u201dd.py"),
+        "python 'scripts/a''b.py'",  # ASCII `''` names a'b.py, which does not exist
+        "```",
+    ),
+}
 
 
 def make_temp_root() -> Path:
@@ -37,7 +388,7 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.skills.mkdir()
 
     def skill(self, name: str, body: str = "", files: dict[str, str] | None = None,
-              category: str = "engineering", declaration: str | None = "dependencies = []\n") -> Path:
+              category: str = CATEGORY, declaration: str | None = "dependencies = []\n") -> Path:
         directory = self.skills / category / name
         directory.mkdir(parents=True)
         (directory / "SKILL.md").write_text(f"---\nname: {name}\n---\n{body}\n",
@@ -56,47 +407,20 @@ class CheckSkillLinksTests(unittest.TestCase):
             code = links.main(["--root", str(self.tmp)])
         return code, out.getvalue(), err.getvalue()
 
-    def test_only_typed_declaration_establishes_a_dependency(self):
-        self.skill("child", files={"references/table.md": "rows\n"})
-        self.skill("parent", (
-            "Read [rows](../child/references/table.md#a).\n"
-            "<!-- Read ../gone/SKILL.md -->\nA string: `Read ../ghost/SKILL.md`.\n"
-        ), declaration='dependencies = [ { path = "references/table.md", skill = "child" } ]\n')
-        code, out, err = self.run_main()
-        self.assertEqual((code, err), (0, ""), out)
-
-    def test_missing_sibling_or_target_file_fails(self):
-        self.skill("child")
-        self.skill("parent", declaration=(
-            '[[dependencies]]\nskill = "gone"\npath = "SKILL.md"\n'
-            '[[dependencies]]\nskill = "child"\npath = "references/missing.md"\n'
-        ))
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertIn("sibling skill 'gone' is missing", out)
-        self.assertIn("child/references/missing.md", out)
-
-    def test_cross_category_declared_target_fails(self):
-        self.skill("child", category="productivity")
-        self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
-        code, out, _ = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertIn("belongs to a different category", out)
-
-    def test_declared_target_requires_actual_path_case(self):
-        self.skill("child", files={"References/Guide.md": "Guide.\n"})
-        self.skill("parent", declaration='dependencies = [{skill="child",path="references/Guide.md"}]\n')
-        code, out, _ = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertIn("child/references/Guide.md", out)
-
-    def test_missing_dependency_declaration_does_not_mean_leaf(self):
-        self.skill("child", declaration=None)
-        self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
-        code, out, _ = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertIn("child", out)
-        self.assertIn("missing dependency declaration", out)
+    def test_declared_sibling_dependencies_must_resolve(self) -> None:
+        for case, (packages, fragments) in SIBLING_CASES.items():
+            with self.subTest(case=case):
+                for name, package in packages.items():
+                    self.skill(name, **package)
+                code, out, err = self.run_main()
+                shutil.rmtree(self.skills)
+                lines = out.splitlines()
+                if not fragments:
+                    self.assertEqual((code, lines, err), (0, [OK], ""))
+                    continue
+                self.assertEqual((code, len(lines)), (1, len(fragments)), out)
+                for line, fragment in zip(lines, fragments):
+                    self.assertIn(fragment, line)
 
     def test_malformed_toml_and_nonportable_structured_targets_fail(self):
         malformed = ("dependencies = [", 'dependencies = "child"',
@@ -110,18 +434,8 @@ class CheckSkillLinksTests(unittest.TestCase):
         for number in range(len(malformed)):
             self.assertIn(f"malformed-{number}", out)
 
-    def test_declared_cycle_is_rejected(self):
-        self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
-        self.skill("child", declaration='dependencies = [{skill="leaf",path="SKILL.md"}]\n')
-        self.skill("leaf", declaration='dependencies = [{skill="parent",path="SKILL.md"}]\n')
-        code, out, _ = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertIn("skill dependency cycle", out)
-
-    PEP_723 = "# /// script\n# requires-python = \">=3.13\"\n# dependencies = []\n# ///\n"
-
     def test_script_commands_that_follow_the_uv_convention_pass(self):
-        self.skill("other", files={"scripts/shared.py": self.PEP_723})
+        self.skill("other", files={"scripts/shared.py": PEP_723})
         self.skill("tool", "Without uv: run the script with `python3` (`python` on Windows).\n"
                            "```bash\nuv run scripts/run.py --flag\n"
                            "uv run \"$TOOL_DIR/scripts/run.py\" x\n"
@@ -131,7 +445,7 @@ class CheckSkillLinksTests(unittest.TestCase):
                            "python3 -c 'import sys'\npython3 scripts/test_run.py\n"
                            "python3 <repo>/tools/own.py\n```\n"
                            "Run `uv run ../other/scripts/shared.py`; prose python3 scripts/plain.py.",
-                   files={"scripts/run.py": "#!/usr/bin/env -S uv run --script\n" + self.PEP_723,
+                   files={"scripts/run.py": "#!/usr/bin/env -S uv run --script\n" + PEP_723,
                           "scripts/plain.py": "print()\n",
                           "scripts/test_run.py": "#!/usr/bin/env python3\n",
                           "scripts/tests/stub.py": "#!/usr/bin/env python3\n",
@@ -148,42 +462,30 @@ class CheckSkillLinksTests(unittest.TestCase):
                            "uv run scripts/run.py && uv run \"$(uv run scripts/plain.py scope)\"\n"
                            "uv run --with pyyaml python -c 'import yaml'\n```\n"
                            "Measure with `python3\nscripts/run.py draft.md`.",
-                   files={"scripts/run.py": self.PEP_723, "scripts/plain.py": "print()\n",
-                          "scripts/legacy.py": "#!/usr/bin/env python3\n" + self.PEP_723,
+                   files={"scripts/run.py": PEP_723, "scripts/plain.py": "print()\n",
+                          "scripts/legacy.py": "#!/usr/bin/env python3\n" + PEP_723,
                           "scripts/probe.sh": "#!/bin/sh\npython3 - \"$KEY\" <<'PY'\nPY\n"})
         code, out, err = self.run_main()
         self.assertEqual(code, 1)
         self.assertEqual(out.splitlines(), [
-            "skills/engineering/tool/SKILL.md:5: uv run target skills/engineering/tool/scripts/plain.py "
+            f"{TOOL}/SKILL.md:5: uv run target {TOOL}/scripts/plain.py "
             "has no PEP 723 '# /// script' block",
-            "skills/engineering/tool/SKILL.md:6: uv run target scripts/gone.py does not resolve to a "
+            f"{TOOL}/SKILL.md:6: uv run target scripts/gone.py does not resolve to a "
             "file under skills/",
-            "skills/engineering/tool/SKILL.md:7: bare python runs skills/engineering/tool/scripts/run.py; "
+            f"{TOOL}/SKILL.md:7: bare python runs {TOOL}/scripts/run.py; "
             "write uv run scripts/run.py",
-            "skills/engineering/tool/SKILL.md:8: uv run target skills/engineering/tool/scripts/plain.py "
+            f"{TOOL}/SKILL.md:8: uv run target {TOOL}/scripts/plain.py "
             "has no PEP 723 '# /// script' block",
-            "skills/engineering/tool/SKILL.md:9: uv run python without --no-project syncs the user's "
+            f"{TOOL}/SKILL.md:9: uv run python without --no-project syncs the user's "
             "project; write uv run --no-project python",
-            "skills/engineering/tool/SKILL.md:11: bare python runs skills/engineering/tool/scripts/run.py; "
+            f"{TOOL}/SKILL.md:11: bare python runs {TOOL}/scripts/run.py; "
             "write uv run scripts/run.py",
-            "skills/engineering/tool/scripts/legacy.py:1: shebang '#!/usr/bin/env python3' bypasses uv; "
+            f"{TOOL}/scripts/legacy.py:1: shebang '#!/usr/bin/env python3' bypasses uv; "
             "write #!/usr/bin/env -S uv run --script",
-            "skills/engineering/tool/scripts/probe.sh:2: bare python in a launcher; write uv run "
+            f"{TOOL}/scripts/probe.sh:2: bare python in a launcher; write uv run "
             "<script> or uv run --no-project python",
         ])
         self.assertIn("8 error(s)", err)
-
-    def test_indented_code_and_uppercase_fence_info_are_checked(self):
-        # The fence dialect is case-insensitive: in PowerShell a backtick escapes the `;`.
-        self.skill("tool", "Para.\n\n    python3 scripts/run.py\n\n"
-                           "```PowerShell\necho `; python scripts/run.py\n```\n",
-                   files={"scripts/run.py": self.PEP_723})
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertEqual(out.splitlines(), [
-            "skills/engineering/tool/SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py; "
-            "write uv run scripts/run.py",
-        ])
 
     def test_link_destination_is_normalized_before_url_parsing(self):
         # urlsplit deletes a raw tab, which would turn the link into one to the existing ab.md.
@@ -202,648 +504,19 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertIn("scripts/probe.sh:2: script references missing references/missing.md", out)
         self.assertNotIn("references/real.md", out)
 
-    def test_nested_fences_odd_backticks_and_shlex_command_bypasses(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "````markdown",
-                    "```bash",
-                    "python3 -X utf8 scripts/run.py",
-                    "```",
-                    "````",
-                    "",
-                    "Odd backtick ``python3 -X utf8 scripts/run.py # `tick` `` and `unclosed \"quote`.",
-                    "",
-                    "```bash",
-                    "python3 -X utf8 scripts/run.py",
-                    'uv run "scripts/my check.py"',
-                    'uv run "scripts/missing space.py"',
-                    "echo 'unclosed quote should not crash",
-                    "```",
-                ]
-            ),
-            files={
-                "scripts/run.py": self.PEP_723,
-                "scripts/my check.py": "print('no pep 723')\n",
-            },
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        self.assertTrue(
-            any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in line for line in lines),
-            out,
-        )
-        self.assertTrue(
-            any(
-                "SKILL.md:14: uv run target skills/engineering/tool/scripts/my check.py has no PEP 723"
-                in line
-                for line in lines
-            ),
-            out,
-        )
-        self.assertTrue(
-            any(
-                "SKILL.md:15: uv run target scripts/missing space.py does not resolve to a file under skills/"
-                in line
-                for line in lines
-            ),
-            out,
-        )
-        self.assertTrue(
-            any("SKILL.md:10: bare python runs skills/engineering/tool/scripts/run.py" in line for line in lines),
-            out,
-        )
-        self.assertTrue(
-            any("SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py" in line for line in lines),
-            out,
-        )
-
-    def test_uv_run_quoted_script_with_spaces_passes_when_pep723_present(self):
-        self.skill(
-            "tool",
-            '```bash\nuv run "scripts/my check.py" --flag\n'
-            'uv run "$(dirname "$S")/scripts/my check.py"\n```\n',
-            files={"scripts/my check.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("script commands OK", out)
-
-    def test_shlex_separators_windows_paths_uv_arity_combined_python_flags_and_multiline_lines(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```bash",
-                    "(echo ok); python scripts/run.py",
-                    'echo "&&" python scripts/run.py',
-                    "uv run --script scripts/plain.py",
-                    "uv run --python-platform windows scripts/plain.py",
-                    "python3 -uX utf8 scripts/run.py",
-                    "```",
-                    "",
-                    "```powershell",
-                    r"python scripts\worktree-scope.py",
-                    "```",
-                    "",
-                    'Inline windows `python scripts\\worktree-scope.py` and',
-                    '[link](a.md "multi',
-                    'line title") `python3 -uX utf8 scripts/run.py`.',
-                ]
-            ),
-            files={
-                "scripts/run.py": self.PEP_723,
-                "scripts/plain.py": "print('plain')\n",
-                "scripts/worktree-scope.py": self.PEP_723,
-            },
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5: (echo ok); python scripts/run.py (adj separator `);`)
-        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 6: echo "&&" python scripts/run.py must NOT trigger (quoted separator is an arg to echo)
-        self.assertFalse(any("SKILL.md:6:" in l for l in lines), out)
-        # Line 7: uv run --script scripts/plain.py (--script is a boolean flag, not a value option!)
-        self.assertTrue(any("SKILL.md:7: uv run target skills/engineering/tool/scripts/plain.py has no PEP 723" in l for l in lines), out)
-        # Line 8: uv run --python-platform windows scripts/plain.py (--python-platform consumes 'windows')
-        self.assertTrue(any("SKILL.md:8: uv run target skills/engineering/tool/scripts/plain.py has no PEP 723" in l for l in lines), out)
-        # Line 9: python3 -uX utf8 scripts/run.py (combined short flags)
-        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 13: powershell fence Windows backslash path
-        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/worktree-scope.py" in l for l in lines), out)
-        # Line 16: inline code Windows backslash path
-        self.assertTrue(any("SKILL.md:16: bare python runs skills/engineering/tool/scripts/worktree-scope.py" in l for l in lines), out)
-        # Line 18: inline code after multiline link title reports exact line 18 (not line 16/17)
-        self.assertTrue(any("SKILL.md:18: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-
-    def test_uv_run_script_flag_and_platform_option_pass_with_pep723(self):
-        self.skill(
-            "tool",
-            "```bash\nuv run --script scripts/run.py\nuv run --python-platform windows scripts/run.py\n```\n",
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("script commands OK", out)
-
-    def test_dialect_escapes_bash_midtoken_hash_powershell_backtick_and_cmd_caret(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```bash",
-                    "echo foo#bar ; python3 scripts/run.py",
-                    "echo ok # comment ; python3 scripts/run.py",
-                    "```",
-                    "",
-                    "```powershell",
-                    r'echo `; python scripts\run.py',
-                    r'echo "hello `"world`"" ; python scripts\run.py',
-                    "```",
-                    "",
-                    "```cmd",
-                    r"echo ^&^& python scripts\run.py",
-                    r"echo foo#bar && python scripts\run.py",
-                    r"REM python scripts\run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5: bash mid-token `#` is NOT a comment, so `; python3 scripts/run.py` IS flagged
-        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 6: bash token-start `#` IS a comment, must NOT flag
-        self.assertFalse(any("SKILL.md:6:" in l for l in lines), out)
-        # Line 10: powershell backtick-escaped `;` is a literal argument to echo, must NOT flag
-        self.assertFalse(any("SKILL.md:10:" in l for l in lines), out)
-        # Line 11: powershell backtick-escaped quotes close cleanly before `; python scripts\run.py`, MUST flag
-        self.assertTrue(any("SKILL.md:11: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 15: cmd caret-escaped `^&^&` is literal, must NOT flag
-        self.assertFalse(any("SKILL.md:15:" in l for l in lines), out)
-        # Line 16: cmd does not treat `#` as comment, so `&& python scripts\run.py` MUST flag
-        self.assertTrue(any("SKILL.md:16: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 17: cmd `REM` comment must NOT flag
-        self.assertFalse(any("SKILL.md:17:" in l for l in lines), out)
-
-    def test_r3_comment_apostrophes_cmd_at_rem_semicolon_and_whitespace_fence_info(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```bash",
-                    "python3 scripts/run.py # don't skip this command",
-                    "```",
-                    "",
-                    "```powershell",
-                    r"python scripts\run.py # can't skip powershell either",
-                    "```",
-                    "",
-                    "```cmd",
-                    r"@REM don't run & python scripts\run.py",
-                    r"echo a; python scripts\run.py",
-                    r"echo ok & @REM trailing & python scripts\run.py",
-                    "```",
-                    "",
-                    "```   ",
-                    "python3 scripts/run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5: bash command before `# don't ...` comment MUST still be checked and flagged
-        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 9: powershell command before `# can't ...` comment MUST still be checked and flagged
-        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 13: cmd `@REM ... & python` comments out rest of line including `&`, must NOT flag
-        self.assertFalse(any("SKILL.md:13:" in l for l in lines), out)
-        # Line 14: cmd `;` is NOT a command separator, so `echo a; python ...` is one echo cmd, must NOT flag
-        self.assertFalse(any("SKILL.md:14:" in l for l in lines), out)
-        # Line 15: cmd `@REM` after `&` comments out trailing `& python`, must NOT flag
-        self.assertFalse(any("SKILL.md:15:" in l for l in lines), out)
-        # Line 19: whitespace-only fence info (` ```   `) must NOT raise IndexError and still checks body
-        self.assertTrue(any("SKILL.md:19: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-
-    def test_r4_cmd_rem_rules_powershell_block_comments_and_wrapper_value_flags(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```cmd",
-                    r"@REM&python scripts\run.py",
-                    r"REM. & python scripts\run.py",
-                    "```",
-                    "",
-                    "```powershell",
-                    r"python scripts\run.py <# don't skip this #>",
-                    r"<# can't break #> python scripts\run.py",
-                    "```",
-                    "",
-                    "```bash",
-                    "env -u FOO python3 scripts/run.py",
-                    "sudo -u nobody python3 scripts/run.py",
-                    "timeout -s TERM 10s python3 scripts/run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5: `@REM&python ...` is a comment in native cmd.exe, must NOT flag
-        self.assertFalse(any("SKILL.md:5:" in l for l in lines), out)
-        # Line 6: `REM. & python ...` runs `python` in native cmd.exe, MUST flag
-        self.assertTrue(any("SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 10 & 11: PowerShell `<# don't ... #>` block comments stripped before lexing, MUST flag both
-        self.assertTrue(any("SKILL.md:10: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:11: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 15, 16, 17: wrapper value-taking options skipped cleanly, MUST flag all three
-        self.assertTrue(any("SKILL.md:15: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:16: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:17: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-
-    def test_r5_cmd_rem_paren_quote_multiline_ps_block_comment_and_env_flags(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```cmd",
-                    r"REM) & python scripts\run.py",
-                    r'REM"x" & python scripts\run.py',
-                    "```",
-                    "",
-                    "```powershell",
-                    "<#",
-                    r"python scripts\run.py",
-                    r"don't flag inside multiline comment",
-                    r"#> python scripts\run.py",
-                    "```",
-                    "",
-                    "```bash",
-                    "env --block-signal python3 scripts/run.py",
-                    "env -iu FOO python3 scripts/run.py",
-                    "sudo -Eu nobody python3 scripts/run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5 & 6: native cmd.exe runs `& python` after `REM)` and `REM"x"`, MUST flag both
-        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 11 (inside multiline `<# ... #>`) must NOT flag; line 13 (after `#>`) MUST flag with exact line 13
-        self.assertFalse(any("SKILL.md:11:" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 17, 18, 19: optional-arg `--block-signal` and clustered `-iu`/`-Eu` MUST flag all three
-        self.assertTrue(any("SKILL.md:17: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:18: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:19: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-
-    def test_r6_powershell_midtoken_and_herestring_block_comment_literals(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"echo foo<#literal ; python scripts\run.py",
-                    "$s = @'",
-                    "<# not a block comment",
-                    "'@",
-                    r"python scripts\run.py",
-                    '$d = @"',
-                    "<# also not a block comment",
-                    '"@',
-                    r"python scripts\run.py",
-                    r'echo "<# quoted" ; python scripts\run.py',
-                    r"{<# real block comment don't skip #> python scripts\run.py }",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5: `foo<#literal` is mid-token (not a comment), so `; python scripts\run.py` MUST flag
-        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 9: after single-quoted here-string containing `<#`, `python scripts\run.py` MUST flag
-        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 13: after double-quoted here-string containing `<#`, `python scripts\run.py` MUST flag
-        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 14: `<#` inside double-quoted string does not open comment, `; python` MUST flag
-        self.assertTrue(any("SKILL.md:14: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 15: `<# ... #>` right after `{` IS a real block comment; following `python` MUST flag
-        self.assertTrue(any("SKILL.md:15: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-
-    def test_r7_powershell_comma_comment_herestring_comment_closer_and_braced_variable(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"echo foo,<# don't break #>bar ; python scripts\run.py",
-                    "$s = @'",
-                    "<# inside here-string",
-                    "'@# note after closer",
-                    r"python scripts\run.py",
-                    '$d = @"',
-                    "<# inside double here-string",
-                    r'"@; python scripts\run.py',
-                    r"python ${PSScriptRoot}/scripts/run.py",
-                    r"python ${PSScriptRoot}\scripts\run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5: `,` before `<# don't break #>` is a valid PowerShell comment start; `; python` MUST flag
-        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 9: `'@# note` closes the here-string cleanly; following `python` MUST flag
-        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 12: `"@; python` closes the here-string and runs `python` on the same line; MUST flag
-        self.assertTrue(any("SKILL.md:12: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Line 13 & 14: `${PSScriptRoot}/scripts/run.py` and `${PSScriptRoot}\scripts\run.py` stay intact; MUST flag both
-        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:14: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-
-    def test_r8_powershell_plus_minus_comment_glued_herestring_and_complex_braced_vars(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"Write-Output value+<# ; python scripts\run.py",
-                    r"Write-Output value+#notcomment ; python scripts\run.py",
-                    r"Write-Output value-<# ; python scripts\run.py",
-                    r"Write-Output value-#notcomment ; python scripts\run.py",
-                    'Write-Output x@"',
-                    r"python scripts\run.py",
-                    '"@',
-                    r"python scripts\run.py",
-                    r"python ${script:Working Dir}/scripts/run.py",
-                    r"python ${my;dir}/scripts/run.py",
-                    r"python ${my,<#dir}/scripts/run.py",
-                    r"python ${my#dir}/scripts/run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Lines 5..8: `+`/`-` inside unquoted args do NOT start a comment (`<#` or `#`); `; python` MUST flag on all 4
-        for ln in (5, 6, 7, 8):
-            self.assertTrue(
-                any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
-                f"missing line {ln} in:\n{out}",
-            )
-        # Line 10 is inside the multiline generic argument `x@"\n...\n"@` (verified with pwsh), so line 10 must NOT flag;
-        # line 12 (immediately after `"@`) MUST flag!
-        self.assertFalse(any("SKILL.md:10:" in l for l in lines), out)
-        self.assertTrue(any("SKILL.md:12: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Lines 13..16: `${script:Working Dir}`, `${my;dir}`, `${my,<#dir}`, `${my#dir}` stay intact; MUST flag all 4
-        for ln in (13, 14, 15, 16):
-            self.assertTrue(
-                any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
-                f"missing line {ln} in:\n{out}",
-            )
-
-    def test_r9_powershell_expr_comments_typed_herestring_multiline_generic_and_escaped_braced_vars(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"$n=1+<# python scripts\run.py #>2",
-                    r"$n=<# python scripts\run.py #>2",
-                    r"$n=1+# python scripts\run.py",
-                    '[string]$text=@"',
-                    r"python scripts\run.py",
-                    '"@',
-                    '$text="prefix"+@"',
-                    r"python scripts\run.py",
-                    '"@',
-                    'Write-Output x@"',
-                    r"python scripts\run.py",
-                    '"@',
-                    r'python "${my"dir}/scripts/run.py"',
-                    r"python ${my`}/dir}/scripts/run.py",
-                    r'python "${my`}/dir}/scripts/run.py"',
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Lines 5..16 are comments / here-string bodies / multiline generic arg body — NONE may false-flag!
-        for ln in range(5, 17):
-            self.assertFalse(
-                any(f"SKILL.md:{ln}:" in l for l in lines),
-                f"unexpected false-positive on line {ln} in:\n{out}",
-            )
-        # Lines 17..19: double-quoted `${my"dir}` and backtick-escaped `${my`}/dir}` MUST ALL flag!
-        for ln in (17, 18, 19):
-            self.assertTrue(
-                any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
-                f"missing expected bare-python finding on line {ln} in:\n{out}",
-            )
-
-    def test_r10_powershell_indented_expr_herestring_and_paren_command_mode(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"  $n=1+<#",
-                    r"python scripts\run.py",
-                    r"  #>2",
-                    '  $text=@"',
-                    '"',
-                    '"@',
-                    r"python scripts\run.py",
-                    r"(Write-Output value+#note); python scripts\run.py",
-                    r"(Write-Output value+<#); python scripts\run.py",
-                    r"(1+<# python scripts\run.py #>2); python scripts\run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 6 is inside indented `$n=1+<# ... #>2` multiline comment — must NOT flag.
-        self.assertFalse(any("SKILL.md:6:" in l for l in lines), out)
-        # Line 11: real `python` right after indented `$text=@"\n"\n"@` MUST flag.
-        self.assertTrue(any("SKILL.md:11: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Lines 12..14: `(Write-Output value+#note); python`, `(Write-Output value+<#); python`,
-        # and `(1+<# python ... #>2); python` MUST flag the trailing `python` (and only once on line 14).
-        for ln in (12, 13, 14):
-            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
-            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
-
-    def test_r11_powershell_assignment_command_rhs_and_paren_leading_block_comment(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"Write-Output x; $result = Write-Output value+#note; python scripts\run.py",
-                    r"Write-Output x; $result = Write-Output value+<#; python scripts\run.py",
-                    r"$result = <# lead #> Write-Output value+#note; python scripts\run.py",
-                    r"(<# lead #> 1+<# python scripts\run.py #>2); python scripts\run.py",
-                    r"(<# lead #> Write-Output value+#note); python scripts\run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Lines 5..9: all 5 trailing `python scripts\run.py` commands MUST flag exactly once
-        # (and line 8's inner `<# python scripts\run.py #>` comment must NOT false-flag).
-        for ln in (5, 6, 7, 8, 9):
-            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
-            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
-
-    def test_r15_powershell_smart_quote_herestrings_and_doubled_quotes(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    "@\u201c",
-                    "data \u201d inside",
-                    "python scripts/run.py",
-                    "\u201d@",
-                    "python scripts/run.py",
-                    "@\u2018",
-                    "data \u2019 inside",
-                    "python scripts/run.py",
-                    "\u2019@",
-                    "python scripts/run.py",
-                    "& \u2018py\u2019\u2018thon\u2019 scripts/run.py",
-                    "& 'py''thon' scripts/run.py",
-                    "& \u201cpy\u201d\u201cthon\u201d scripts/run.py",
-                    '& "py""thon" scripts/run.py',
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Lines 7 & 12 (inside smart-quote here-strings) and lines 15..18 (doubled quotes => py'thon / py"thon)
-        # MUST NOT false-flag!
-        for ln in (7, 12, 15, 16, 17, 18):
-            self.assertFalse(any(f"SKILL.md:{ln}:" in l for l in lines), f"false positive on line {ln}:\n{out}")
-        # Lines 9 & 14 (real `python scripts/run.py` right after closing smart-quote here-strings) MUST flag!
-        for ln in (9, 14):
-            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
-            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
-
-    def test_r16_powershell_doubled_smart_quote_preserves_second_codepoint(self):
-        # Verified against pwsh 7.7.1: doubled smart quotes inside PowerShell quoted strings
-        # preserve the second quote code point verbatim (e.g. U+2019 / U+201D, NOT ASCII `'` / `"`).
-        smart_s = "scripts/a\u2019b.py"
-        smart_d = "scripts/c\u201dd.py"
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    "python \u2018scripts/a\u2019\u2019b.py\u2019",
-                    "python \u201cscripts/c\u201d\u201dd.py\u201d",
-                    "python 'scripts/a''b.py'",
-                    "```",
-                ]
-            ),
-            files={
-                smart_s: self.PEP_723,
-                smart_d: self.PEP_723,
-            },
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Line 5 (`scripts/a’b.py` via `’’`) and line 6 (`scripts/c”d.py` via `””`) MUST resolve & flag;
-        # line 7 (`scripts/a'b.py` via ASCII `''`) has no matching ASCII file and MUST NOT false-flag!
-        self.assertTrue(any(f"SKILL.md:5: bare python runs skills/engineering/tool/{smart_s}" in l for l in lines), out)
-        self.assertTrue(any(f"SKILL.md:6: bare python runs skills/engineering/tool/{smart_d}" in l for l in lines), out)
-        self.assertFalse(any("SKILL.md:7:" in l for l in lines), out)
-
-    def test_r14_powershell_curly_quotes_after_unary_operators(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    "$r = !\u201cstr\u201d<# python scripts\\run.py #>; python scripts\\run.py",
-                    "$r = !\u201cstr\u201d+<# python scripts\\run.py #>2; python scripts\\run.py",
-                    "$r = !\u2018str\u2019+<# python scripts\\run.py #>2; python scripts\\run.py",
-                    "$r = +\u201c1\u201d+<# python scripts\\run.py #>2; python scripts\\run.py",
-                    "$r = -\u20181\u2019+<# python scripts\\run.py #>2; python scripts\\run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        for ln in (5, 6, 7, 8, 9):
-            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
-            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
-
-    def test_r12_powershell_unary_operators_stay_in_expression_mode(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"$r = -not $x+<# note #>2; python scripts\run.py",
-                    r"$r = -bnot $x+<# note #>2; python scripts\run.py",
-                    r"$r = !$x+<# note #>2; python scripts\run.py",
-                    r"$r = +$x+<# note #>2; python scripts\run.py",
-                    r"$r = -$x+<# note #>2; python scripts\run.py",
-                    r"(-not $x+<# python scripts\run.py #>2); python scripts\run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        for ln in (5, 6, 7, 8, 9, 10):
-            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
-            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
-
-    def test_r13_powershell_spaced_unary_plus_vs_bang_command(self):
-        self.skill(
-            "tool",
-            "\n".join(
-                [
-                    "```powershell",
-                    r"$r = + $x+<# note #>2; python scripts\run.py",
-                    r"$r = - $x+<# note #>2; python scripts\run.py",
-                    r"$r = ! $x+<# note #>2; python scripts\run.py",
-                    r"$r = !cmd+#note; python scripts\run.py",
-                    r"$r = !cmd+<# ; python scripts\run.py",
-                    "```",
-                ]
-            ),
-            files={"scripts/run.py": self.PEP_723},
-        )
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1)
-        lines = out.splitlines()
-        # Lines 5..7: spaced unary `+ $x`, `- $x`, `! $x` stay in expression mode so `<# note #>` is comment;
-        # Lines 8..9: `!cmd+#note` and `!cmd+<#` are bare command invocations (argument mode), so trailing `; python` MUST flag!
-        for ln in (5, 6, 7, 8, 9):
-            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
-            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
+    def test_python_commands_are_reported_on_exactly_the_marked_lines(self) -> None:
+        for case, rows in COMMAND_CASES.items():
+            with self.subTest(case=case):
+                body = "\n".join(row if isinstance(row, str) else row[0] for row in rows)
+                # The fixture frontmatter is three lines, so the body starts on line 4.
+                expected = [f"{TOOL}/SKILL.md:{number}: {row[1]}"
+                            for number, row in enumerate(rows, 4) if isinstance(row, tuple)]
+                self.skill("tool", body, files=SCRIPTS)
+                code, out, err = self.run_main()
+                shutil.rmtree(self.skills)
+                found = [line.split("; write ")[0] for line in out.splitlines()]
+                self.assertEqual((code, found), (1, expected) if expected else (0, [OK]), err)
+                self.assertEqual(bool(err), bool(expected), err)
 
 
 if __name__ == "__main__":

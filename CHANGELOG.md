@@ -1,8 +1,73 @@
 # Changelog
 
-Entries are dated and optional; no CI gate requires one. There is no project version: each skill
-counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
-`VERSION` numbers and historical per-skill versions.
+Entries are dated and optional; no CI gate requires one. Each skill counts its own iterations in
+`metadata.revision`; `project.version` in `pyproject.toml` versions the `hoa-cli` package and the
+generated plugin manifests, not the skills, but any PR that changes a shipped skill or the packs
+must bump it. Earlier entries retain the retired project `VERSION` numbers and historical per-skill
+versions.
+
+## 2026-12-31
+
+- **Breaking for pack users: six functional categories replace the five old ones.** The packs are
+  now `hoa-change-delivery`, `hoa-repo-engineering`, `hoa-verification`, `hoa-research-writing`,
+  `hoa-practice-reflection` and `hoa-agent-equipment`; `hoa` is still the full catalog. 38 of 44
+  packages moved to `skills/<category>/`; skill names are unchanged. The tests that decide a
+  category are in [`rules/skill-categories.md`](rules/skill-categories.md).
+  - Claude Code: `hoa-gdd`, `hoa-engineering`, `hoa-productivity` and `hoa-skill-authoring` are
+    removed, because each one's skills now live in more than one pack. Run
+    `/plugin marketplace update hoa`: Claude Code drops their `enabledPlugins` keys and shows
+    `Removed from the "hoa" marketplace`. Then:
+    - Install the new packs that hold the skills you use, with `/plugin install <pack>@hoa`:
+      - `hoa-gdd`: `north-star`, `define-goal`, `gdd` to `hoa-change-delivery`; `gdd-consolidate`
+        to `hoa-repo-engineering`.
+      - `hoa-engineering`: `accept-handoff`, `bench-evidence`, `inference-latency`,
+        `mechanical-gate-design`, `secret-leak-audit`, `ssh-access-forensics`,
+        `verification-probes`, `web-perf-audit` to `hoa-verification`; `dotnet-repo-workflow`,
+        `git-auto-sync`, `harness-engineering`, `site-media`, `upstream-tree-carry` to
+        `hoa-repo-engineering`; `privileged-host-handoff`, `release-verify`, `tmux-agent-control`
+        to `hoa-change-delivery`.
+      - `hoa-productivity`: `reverse-align`, `revise-candidate`, `spec-convergence`, `spin-breaker`
+        to `hoa-change-delivery`; `rubric-judge`, `rubric-tune` to `hoa-verification`;
+        `agent-contract`, `harness-parity` to `hoa-agent-equipment`; `exact-deliverable` to
+        `hoa-research-writing`.
+      - `hoa-research-writing`: `report-claim-audit` to `hoa-verification`; the other six stay.
+      - `hoa-skill-authoring`: `hoa-skill-create`, `hoa-skill-review`, `hoa-skill-port`,
+        `hoa-skill-curate`, `hoa-skill-audit` to `hoa-agent-equipment`; `hoa-mine`, `hoa-retro`,
+        `hoa-reckon` to `hoa-practice-reflection`.
+    - Uninstall each removed pack you had, one `claude plugin uninstall <pack>@hoa` per pack.
+      Until then it stays listed as disabled at 0.1.0, and re-enabling it reports success but
+      loads nothing (observed in Claude Code 2.1.358).
+    - Update what you keep. `hoa-research-writing` has the same name but new members
+      (`report-claim-audit` left, `exact-deliverable` joined): run
+      `claude plugin update hoa-research-writing@hoa`. Full-catalog users run
+      `claude plugin update hoa@hoa`. `project.version` goes from 0.1.0 to 0.2.0 because an
+      installed plugin refreshes only when its version changes.
+    - Skill commands from a category pack take the new pack's namespace: `/hoa-gdd:gdd` is now
+      `/hoa-change-delivery:gdd`.
+  - `npx skills`: run `npx skills update`. It finds each moved skill by its unique name and
+    rewrites that skill's path in the lock. Until then, `hoa-skill-curate`'s upstream freshness
+    check reports moved skills as `ERR`, because it builds raw URLs from the old paths.
+  - Gemini CLI: reinstall with the new `--path skills/<category>` paths.
+  - Pi: `pi.skills` in `package.json` lists the six new directories.
+  - Source checkouts: no action is needed. The checks now skip leftover git-ignored files, such
+    as `__pycache__`, under the old category folders.
+  - `gdd-consolidate` now bundles `gdd_process.py` and names gdd's `probe_mandate.py` and
+    `pr-merge-check.py` as optional reference tools, because a declared dependency may not cross
+    categories. gdd's worktree-scope fallback no longer hard-codes a category, and the
+    annotation-debt ratchet follows git renames against the PR base.
+  - Why: `hoa-mine`, `hoa-retro` and `hoa-reckon` create no skills; they sat in `skill-authoring`
+    only because a naming rule was read as a category. The old gdd, engineering and productivity
+    packs mixed jobs: 7 of the 10 skills now in change delivery are not GDD-specific. The model
+    reads a category in its pack's Claude Code namespace, and a person reads it in `/plugin` and
+    in Gemini install paths, so a wrong one misdescribes a skill to both. In a blind check of
+    the final wording, readers from three model families (Claude Sonnet 5.6, GPT 6.2 Sol,
+    Gemini 4 Neon) got each skill's name, description and index summary. Given the tests without
+    their examples or the pack descriptions, 131 of 132 votes matched the intended category;
+    given both, 132 of 132. No reader needed the tie-break order.
+- `check-revisions` now also fails a pull request that changes anything shipped to plugin users
+  (`skills/` or a file `generate_manifests.py` writes) unless `project.version` is above origin/main's, so
+  Claude Code refreshes installed packs. `generate_manifests.py` also writes
+  `src/hoa_cli/__init__.py`, so one run updates every version-bearing file after a bump.
 
 ## 2026-12-30
 

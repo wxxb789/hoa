@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "gdd" / "gdd" / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "change-delivery" / "gdd" / "scripts"
 sys.path.insert(0, str(SCRIPTS / "tests"))
 from gdd_test_support import run_python_cli  # noqa: E402
 GOAL = "0123"

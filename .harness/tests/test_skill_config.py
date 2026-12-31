@@ -695,7 +695,12 @@ def test_vendored_cli_with_empty_repo_root_skips_untrusted_cwd_config(
 ) -> None:
     isolated = tmp_path / "skill_config.py"
     shutil.copyfile(
-        HARNESS_DIR.parent / "skills" / "gdd" / "gdd" / "scripts" / "skill_config.py",
+        HARNESS_DIR.parent
+        / "skills"
+        / "change-delivery"
+        / "gdd"
+        / "scripts"
+        / "skill_config.py",
         isolated,
     )
     write(

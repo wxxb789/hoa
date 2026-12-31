@@ -21,13 +21,16 @@ if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
 from checks import check_contract_graph as cg  # noqa: E402
+from lib.skill_metadata import CATEGORIES  # noqa: E402
+
+CATEGORY = CATEGORIES[0]
 
 
 def make_temp_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="hoa-contract-graph-"))
 
 
-def make_skill(root: Path, name: str, *, category="engineering", kind=None, consumes=None,
+def make_skill(root: Path, name: str, *, category=CATEGORY, kind=None, consumes=None,
                produces=None, hidden=False):
     d = root / "skills" / category / name
     d.mkdir(parents=True)
@@ -117,19 +120,19 @@ class ContractGraphTests(unittest.TestCase):
     def test_r1_invalid_kind(self):
         make_skill(self.tmp, "bad-kind", kind="widget")
         line = self.assert_rule("R1")
-        self.assertIn("skills/engineering/bad-kind/SKILL.md", line)
+        self.assertIn(f"skills/{CATEGORY}/bad-kind/SKILL.md", line)
         self.assertIn("'widget'", line)
 
     def test_r2_consumes_without_kind(self):
         make_skill(self.tmp, "decorated", consumes="work-report", produces="result")
         write_registry(self.tmp, external=["work-report"])
         line = self.assert_rule("R2")
-        self.assertIn("skills/engineering/decorated/SKILL.md", line)
+        self.assertIn(f"skills/{CATEGORY}/decorated/SKILL.md", line)
 
     def test_r3_dangling_consume_and_registry_external(self):
         make_skill(self.tmp, "consumer", kind="stage",
                    consumes="work-report", produces="result")
-        self.assertIn("R3", self.assert_rule("R3"))
+        self.assertIn("'work-report'", self.assert_rule("R3"))
         write_registry(self.tmp, external=["work-report"],
                        terminal={"result": "the operator reads it"})
         self.assertEqual(self.violations(), [])
@@ -157,7 +160,7 @@ class ContractGraphTests(unittest.TestCase):
             {"id": "route-to-loud", "must_pick": ["loud"], "distractors": ["quiet"]},
         ])
         line = self.assert_rule("R10")
-        self.assertIn("skills/engineering/quiet/SKILL.md", line)
+        self.assertIn(f"skills/{CATEGORY}/quiet/SKILL.md", line)
         self.assertIn("route-to-quiet", line)
         write_trigger_cases(self.tmp, [
             {"id": "route-to-loud", "must_pick": ["loud"], "distractors": ["quiet"]},
@@ -178,16 +181,11 @@ class ContractGraphTests(unittest.TestCase):
         make_skill(self.tmp, "hidden-runner", kind="mechanism", hidden=True)
         parent = make_skill(self.tmp, "gate-runner-extra", kind="entry")
         line = self.assert_rule("R11")
-        self.assertIn("skills/engineering/gate-runner/SKILL.md", line)
+        self.assertIn(f"skills/{CATEGORY}/gate-runner/SKILL.md", line)
 
         reference = parent / "references" / "runner.md"
         reference.parent.mkdir()
         reference.write_text("Read `../../gate-runner/SKILL.md`.\n", encoding="utf-8")
-        self.assertEqual(self.violations(), [])
-
-    def test_r5_valid_controller(self):
-        make_skill(self.tmp, "router", kind="controller", produces="chain-plan")
-        write_registry(self.tmp, terminal={"chain-plan": "the operator routes"})
         self.assertEqual(self.violations(), [])
 
     def test_r6_duplicate_producer_and_shared_allowlist(self):
@@ -202,12 +200,8 @@ class ContractGraphTests(unittest.TestCase):
     def test_r7_skill_missing_kind(self):
         make_skill(self.tmp, "bare")
         line = self.assert_rule("R7")
-        self.assertIn("skills/engineering/bare/SKILL.md", line)
+        self.assertIn(f"skills/{CATEGORY}/bare/SKILL.md", line)
         self.assertIn("does not declare kind", line)
-
-    def test_r7_entry_without_artifacts_passes(self):
-        make_skill(self.tmp, "plain", kind="entry")
-        self.assertEqual(self.violations(), [])
 
     def test_r8_controller_over_cap(self):
         skill_md = make_skill(self.tmp, "router", kind="controller",
@@ -231,33 +225,22 @@ class ContractGraphTests(unittest.TestCase):
         self.assertIn("'producer'", line)
         self.assertIn("terminal:", line)
 
-    def test_r9_consumed_artifact_passes(self):
-        make_skill(self.tmp, "producer", kind="stage", produces="handoff")
-        make_skill(self.tmp, "consumer", kind="stage",
-                   consumes="handoff", produces="verdict")
-        write_registry(self.tmp, terminal={"verdict": "the operator reads it"})
-        self.assertEqual(self.violations(), [])
-
-    def test_r9_terminal_exemption_requires_a_reason(self):
+    def test_r9_terminal_exempts_only_with_a_one_line_reason(self) -> None:
         make_skill(self.tmp, "producer", kind="stage", produces="orphan")
         write_registry(self.tmp, terminal={"orphan": "the operator reads it"})
         self.assertEqual(self.violations(), [])
-        write_registry(self.tmp, terminal={"orphan": ""})
-        with self.assertRaises(ValueError) as caught:
-            self.graph()
-        self.assertIn("needs a one-line reason", str(caught.exception))
-
-    def test_r9_terminal_rejects_multiline_reason_and_wrong_shape(self):
-        make_skill(self.tmp, "producer", kind="stage", produces="orphan")
-        write_raw_registry(self.tmp, "terminal:\n  orphan: |-\n    first\n    second\n")
-        with self.assertRaises(ValueError) as caught:
-            self.graph()
-        self.assertIn("reason must be one line", str(caught.exception))
-
-        write_raw_registry(self.tmp, "terminal: []\n")
-        with self.assertRaises(ValueError) as caught:
-            self.graph()
-        self.assertIn("terminal must be a mapping", str(caught.exception))
+        rejected = {
+            "empty": ("terminal:\n  orphan:\n", "needs a one-line reason"),
+            "multiline": ("terminal:\n  orphan: |-\n    first\n    second\n",
+                          "reason must be one line"),
+            "not-a-mapping": ("terminal: []\n", "terminal must be a mapping"),
+        }
+        for case, (text, message) in rejected.items():
+            with self.subTest(case=case):
+                write_raw_registry(self.tmp, text)
+                with self.assertRaises(ValueError) as caught:
+                    self.graph()
+                self.assertIn(message, str(caught.exception))
 
     def test_r9_external_artifacts_are_exempt(self):
         make_skill(self.tmp, "producer", kind="stage", produces="request")

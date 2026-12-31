@@ -22,9 +22,11 @@ The repo has no custom installer. Use the generated [Install section](../index.m
 each command for a skill with sibling dependencies installs its whole closure
 into one skills root. Skills without such a row have no sibling dependencies.
 In the source tree each skill lives at
-`skills/<category>/<name>/`; categories are source-only — installs stay flat at
-`<skills-root>/<name>/` and every command is name-based. To include every skill,
-or to list or update:
+`skills/<category>/<name>/`; a category is also a plugin pack and an install
+path, but installs stay flat at `<skills-root>/<name>/` and every command is
+name-based. Choose a new skill's category with the membership tests in
+[skill categories](../rules/skill-categories.md).
+To include every skill, or to list or update:
 
 ```sh
 npx skills add wxxb789/hoa -g -s '*' -y
@@ -47,7 +49,7 @@ npx skills update -g -y
   sources. Removal is by name and a no-op for names not installed. Reinstall
   using the current generated commands, not saved ones. Replacements are
   recorded in the [retired skill registry](../.harness/retired_skills.toml).
-- Use [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md) to diagnose
+- Use [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md) to diagnose
   missing or split sibling closures, duplicates, and shadowing. See the
   [cross-platform rules](../rules/cross-platform-skills.md) for root and link details.
 
@@ -58,12 +60,12 @@ For manual invocation of hidden skills across runtimes, follow the
 
 | Need | Skill | Result |
 |---|---|---|
-| Review behavior or a proposed change | [hoa-skill-review](../skills/skill-authoring/hoa-skill-review/SKILL.md) | Evidence-backed findings, no edits to the reviewed skill |
-| Create, evolve, or compose a defined capability | [hoa-skill-create](../skills/skill-authoring/hoa-skill-create/SKILL.md) | A change, validation results, and any unverified paths |
-| Review practice across repos and agent sessions | [hoa-retro](../skills/skill-authoring/hoa-retro/SKILL.md) (explicit only) | Evidence-backed findings and recurring-work candidates, no automatic creation |
-| Review one repo's practices and machinery | [hoa-reckon](../skills/skill-authoring/hoa-reckon/SKILL.md) (explicit prompt shortcut) | Free-form report with ranked, evidence-backed findings |
-| Audit the set of skills offered to a session | [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md) (explicit only) | Set-level findings and necessity verdicts, no changes |
-| Recommend skills based on recent work | [hoa-skill-curate](../skills/skill-authoring/hoa-skill-curate/SKILL.md) | Evidence-backed recommendations, no changes |
+| Review behavior or a proposed change | [hoa-skill-review](../skills/agent-equipment/hoa-skill-review/SKILL.md) | Evidence-backed findings, no edits to the reviewed skill |
+| Create, evolve, or compose a defined capability | [hoa-skill-create](../skills/agent-equipment/hoa-skill-create/SKILL.md) | A change, validation results, and any unverified paths |
+| Review practice across repos and agent sessions | [hoa-retro](../skills/practice-reflection/hoa-retro/SKILL.md) (explicit only) | Evidence-backed findings and recurring-work candidates, no automatic creation |
+| Review one repo's practices and machinery | [hoa-reckon](../skills/practice-reflection/hoa-reckon/SKILL.md) (explicit prompt shortcut) | Free-form report with ranked, evidence-backed findings |
+| Audit the set of skills offered to a session | [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md) (explicit only) | Set-level findings and necessity verdicts, no changes |
+| Recommend skills based on recent work | [hoa-skill-curate](../skills/agent-equipment/hoa-skill-curate/SKILL.md) | Evidence-backed recommendations, no changes |
 
 Start with focused behavior checks and expand to variants, models, or runtimes
 as reach, risk, or conflicting evidence warrants. Retro candidates need owner
@@ -79,13 +81,22 @@ distinguishes the implementations and their evidence limits.
 
 ## Revisions and bilingual policy
 
-There is no project version or release bundle: `npx skills` installs directly
-from the GitHub default branch. Each skill tracks its own integer-string
-`metadata.revision`. Raise it by one for each skill directory the PR changes.
-New skill names, including renames, start at `"1"`; register a rename in the
+There is no release bundle: `npx skills` installs directly from the GitHub
+default branch. `project.version` in `pyproject.toml` versions the `hoa-cli`
+package and the generated plugin manifests, not the skills. Bump it in any PR that
+changes a shipped skill or the packs, because Claude Code refreshes an installed
+plugin only when that version changes. On a pull request, `check-revisions` fails
+when anything changed under `skills/`, `.claude-plugin/`, `.cursor-plugin/`,
+`.codex-plugin/` or `.agents/plugins/`, or in `package.json`, and
+`project.version` is not above origin/main's: run `uv version --bump patch`, then
+`uv run --locked python .harness/generate_manifests.py`. Each skill tracks its
+own integer-string `metadata.revision`. Raise it by one for each skill directory
+the PR changes; that alone does not deliver the change to Claude Code users. New
+skill names, including renames, start at `"1"`; register a rename in the
 [retired skill registry](../.harness/retired_skills.toml). A pure category move
-is not a change: it keeps the old revision and needs no retired entry, while a
-move plus any package edit must bump that skill.
+is not a change to the skill: it keeps the old revision and needs no retired
+entry (the `project.version` bump still applies), while a move plus any package
+edit must bump that skill.
 Run `uv run --locked python .harness/version.py check-revisions`. The
 [changelog](../CHANGELOG.md) is dated and optional; earlier entries preserve
 historical project and per-skill versions.

@@ -43,13 +43,12 @@ A standing constraint for naming a new skill and for renaming one. Visibility an
    bounded training trials and a blind holdout; `mine` extracts durable operational guardrails and
    unknown unknowns from local session history and memory stores; `retro` reviews cross-repo
    engineering practice over a period.
-5. **Prefixes.** `hoa-` is only for the skill-library family (skills that act on skills or on the
-   agent's own usage history). A domain skill takes its tool or domain as prefix (`tmux-`, `ghc-`).
-   The explicit-only `hoa-mine` and `hoa-retro` cover the owner's usage history
-   and engineering practice.
-   `hoa-reckon` keeps its name as an explicit prompt shortcut for a repository review,
-   an owner-approved exception to the prefix scope, not a precedent for unrelated repository
-   skills.
+5. **Prefixes.** `hoa-` is only for the skill-library family: skills that act on skills or on the
+   owner's usage history. A domain skill takes its tool or domain as prefix (`tmux-`, `ghc-`). A
+   prefix never decides a category; see [skill-categories.md](skill-categories.md). The
+   explicit-only `hoa-mine` and `hoa-retro` cover the owner's usage history and engineering
+   practice. `hoa-reckon` keeps its name as an explicit prompt shortcut for a repository review, an
+   owner-approved exception to the prefix scope, not a precedent for unrelated repository skills.
 6. **Banned words.** `work`, `do`, `handle`, `helper`, `utils`, `tools`, `misc`; a single generic word
    as the whole name; a verb that misdescribes the behaviour; superlatives (`best`, `ultimate`);
    numeric suffixes; implementation details (`cdp`, `headless`) in a new name. `workflow`,
@@ -68,6 +67,7 @@ A standing constraint for naming a new skill and for renaming one. Visibility an
 
 A category move (same name, different `skills/<category>/` parent) is not a rename: it keeps the
 name, creates no retired entry, and does not reset the revision unless the package is also edited.
+It changes the skill's pack, so bump `project.version` ([skill-categories.md](skill-categories.md)).
 
 Rename only for: a banned or misleading word, a single-word name, a break in a chained family's
 pattern, or an exact clash with an installed skill. A clash with an upstream skill the owner has

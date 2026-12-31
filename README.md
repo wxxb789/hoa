@@ -10,18 +10,18 @@
 ## Why HOA? Two Engineering Modes + Zero-Overhead Guarantee
 
 1. **Semi-Auto (Daily Interactive Engineering).** Composable, harness-agnostic skills for the hard parts of real software engineering: hermetic verification probes (`verification-probes`), fail-closed gate design (`mechanical-gate-design`), LLM & browser latency attribution (`inference-latency`, `web-perf-audit`), pre-commit/post-incident secret-leak audits (`secret-leak-audit`), spec convergence (`spec-convergence`), and reverse-alignment checkpoints (`reverse-align`) — paired with curated external packs (`ce-*`, `mattpocock/skills`, `backnotprop/pstack`) installed in one command via `hoa deps install`.
-2. **Full-Auto GDD (Mode-Driven Goal Delivery: `Explore` / `Design` / `Deliver` / `Learn`).** Pair a project starting point, a design doc and first goals for any project ([`north-star`](skills/gdd/north-star/SKILL.md)), with verification-first rolling-wave Goals ([`define-goal`](skills/gdd/define-goal/SKILL.md), `<= 1 day` max full cycle) with [`gdd`](docs/gdd.md) for staged autonomous runs, operator-run gates, and head-pinned scripted PR merges — triggering [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md) on measured churn/duplication evidence rather than a fixed calendar.
+2. **Full-Auto GDD (Mode-Driven Goal Delivery: `Explore` / `Design` / `Deliver` / `Learn`).** Pair a project starting point, a design doc and first goals for any project ([`north-star`](skills/change-delivery/north-star/SKILL.md)), with verification-first rolling-wave Goals ([`define-goal`](skills/change-delivery/define-goal/SKILL.md), `<= 1 day` max full cycle) with [`gdd`](docs/gdd.md) for staged autonomous runs, operator-run gates, and head-pinned scripted PR merges — triggering [`gdd-consolidate`](skills/repo-engineering/gdd-consolidate/SKILL.md) on measured churn/duplication evidence rather than a fixed calendar.
 3. **C++ Zero-Overhead Guarantee.** You pay **zero** prompt tokens, runtime latency, or schema noise for anything you do not enable:
    - **Default-lean base:** only six entry skills (`north-star`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`) are model-visible out of 44; the other 38 HOA skills are hidden (`disable-model-invocation: true` + Codex sidecar) yet remain explicitly invocable by name and readable on demand via `Read ../<skill>/SKILL.md`.
-   - Install the full general catalog (`hoa`) or a single category pack (`hoa-gdd`, `hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`) so unused packs cost **0 listing bytes**.
+   - Install the full general catalog (`hoa`) or a single category pack (`hoa-change-delivery`, `hoa-repo-engineering`, `hoa-verification`, `hoa-research-writing`, `hoa-practice-reflection`, `hoa-agent-equipment`) so unused packs cost **0 listing bytes**.
    - Zero unconditional context-file injection (no root `GEMINI.md` / `contextFileName`).
-   - Orchestrators ([Orca](skills/gdd/gdd/scripts/adapters/orca-run.py), [Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)) and decision rubrics (`hoa decide`) are strictly opt-in.
+   - Orchestrators ([Orca](skills/change-delivery/gdd/scripts/adapters/orca-run.py), [Paseo](skills/change-delivery/gdd/scripts/adapters/paseo-run.py)) and decision rubrics (`hoa decide`) are strictly opt-in.
 
 See the [Development Paradigm](docs/development-paradigm.md) for the full Semi-Auto vs Full-Auto decision boundary.
 
 ## 30-Second Install
 
-Pick your harness below. General skills live in source under `skills/<category>/<name>/` (5 categories); installed packages land flat at `<skills-root>/<name>/`.
+Pick your harness below. General skills live in source under `skills/<category>/<name>/` (6 functional categories); installed packages land flat at `<skills-root>/<name>/`.
 
 <details open>
 <summary><strong>Claude Code</strong> (native plugin marketplace — full catalog or opt-in category packs)</summary>
@@ -43,12 +43,15 @@ claude plugin install hoa@hoa
 Or install only the category packs you want (zero listing bytes for unused packs):
 
 ```sh
-/plugin install hoa-gdd@hoa
-/plugin install hoa-engineering@hoa
-/plugin install hoa-productivity@hoa
+/plugin install hoa-change-delivery@hoa
+/plugin install hoa-repo-engineering@hoa
+/plugin install hoa-verification@hoa
 /plugin install hoa-research-writing@hoa
-/plugin install hoa-skill-authoring@hoa
+/plugin install hoa-practice-reflection@hoa
+/plugin install hoa-agent-equipment@hoa
 ```
+
+The packs were reorganized on 2026-12-31, and the old `hoa-gdd`, `hoa-engineering`, `hoa-productivity` and `hoa-skill-authoring` packs were removed. The [changelog](CHANGELOG.md) maps every skill to its new pack and lists the upgrade steps.
 
 </details>
 
@@ -94,11 +97,12 @@ npx skills add wxxb789/hoa -g -s '*' -y
 <summary><strong>Gemini CLI</strong> (native <code>gemini skills install</code> — zero unconditional <code>GEMINI.md</code> injection)</summary>
 
 ```sh
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/gdd
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/engineering
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/productivity
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/change-delivery
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/repo-engineering
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/verification
 gemini skills install https://github.com/wxxb789/hoa.git --path skills/research-writing
-gemini skills install https://github.com/wxxb789/hoa.git --path skills/skill-authoring
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/practice-reflection
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/agent-equipment
 ```
 
 Install only the category packs you need, or install all general skills in one command via `npx skills`:
@@ -146,7 +150,7 @@ hoa deps status           # inspect installed vs missing skills
 hoa deps install --dry-run  # preview exact `npx skills add` commands
 ```
 
-Optional decision-model setup (only needed for `hoa decide` / `rubric-judge` / `hoa-practice-*`): set `HOA_DECISION_PROVIDER=openai|gemini|typesafe` plus the matching API key and run `hoa decide --check`.
+Optional decision-model setup (only needed for `hoa decide` / `rubric-judge`): set `HOA_DECISION_PROVIDER=openai|gemini|typesafe` plus the matching API key and run `hoa decide --check`.
 
 </details>
 
@@ -239,7 +243,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 |---|---|---|
 | **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); English BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
 | **Trigger-eval offline gate** | **25** curated routing cases validated offline (6 default-visible base skills, 5 visible external skills, 6 `none`; hidden HOA skills as distractors only); live judge baseline recorded on demand via `--record` | [`evals/trigger-cases.json`](evals/trigger-cases.json) · [`evals/README.md`](evals/README.md) |
-| **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
+| **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/change-delivery/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/change-delivery/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
 | **Single-command repo gate** | `uv run --locked python .harness/check.py` enforces contract graph, frontmatter & Turn-1 byte budgets, doc/skill hygiene, privacy scan, wheel exclusion, and manifest/index drift | [`.harness/README.md`](.harness/README.md) · [CI gate map](docs/architecture.md#what-ci-runs) |
@@ -249,11 +253,12 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 Browse the full generated catalog and sibling install commands in [`index.md`](index.md).
 [`llms.txt`](llms.txt) lists core guides and the six default-visible skills, not the full catalog.
 
-- **`hoa-gdd` (`skills/gdd/`)** — Project starting points and Goal-Driven Delivery (`north-star`, `define-goal`, `gdd` with all 8 CLI routes built in, `gdd-consolidate`).
-- **`hoa-engineering` (`skills/engineering/`)** — Fail-closed gates (`mechanical-gate-design`), hermetic probes (`verification-probes`), latency & benchmark attribution (`inference-latency`, `web-perf-audit`, `bench-evidence`), security & release hygiene (`secret-leak-audit`, `ssh-access-forensics`, `release-verify`, `upstream-tree-carry`, `git-auto-sync`, `site-media`), handoff & host ops (`accept-handoff`, `harness-engineering`, `privileged-host-handoff`, `tmux-agent-control`, `dotnet-repo-workflow`).
-- **`hoa-productivity` (`skills/productivity/`)** — Upstream clarity & alignment (`spec-convergence`, `reverse-align`, `exact-deliverable`, `revise-candidate`), cross-harness config & operating contracts (`harness-parity`, `agent-contract`), plus explicit-only decision rubrics and anti-spin controls (`rubric-judge`, `rubric-tune`, `spin-breaker`).
-- **`hoa-research-writing` (`skills/research-writing/`)** — Sourced analytical writing & verification (`sourced-analysis`, `claim-boundary`, `report-claim-audit`, `llm-corpus-structuring`, `merge-research`, `writing`, `ghc-search`).
-- **`hoa-skill-authoring` (`skills/skill-authoring/`)** — Full skill lifecycle (`hoa-skill-create`, `hoa-skill-review`, `hoa-skill-port`, `hoa-skill-curate`, `hoa-skill-audit`) and explicit-only retrospectives (`hoa-mine`, `hoa-retro`, `hoa-reckon`).
+- **`hoa-change-delivery` (`skills/change-delivery/`)** — Decide, hand off, steer and ship a change: design docs, specs, goal files, staged CLI runs, tmux agent panes, operator-run hosts, alignment checks, spin breaks, candidate revision, releases (`north-star`, `define-goal`, `spec-convergence`, `gdd`, `reverse-align`, `spin-breaker`, `revise-candidate`, `tmux-agent-control`, `privileged-host-handoff`, `release-verify`).
+- **`hoa-repo-engineering` (`skills/repo-engineering/`)** — Build or restructure code and repo machinery correctly: .NET builds and NuGet locks, static-site image pipelines, vendored upstream trees, check harnesses, scheduled Git sync, consolidation sweeps (`dotnet-repo-workflow`, `site-media`, `upstream-tree-carry`, `harness-engineering`, `git-auto-sync`, `gdd-consolidate`).
+- **`hoa-verification` (`skills/verification/`)** — Verdicts and diagnoses on what already exists: hermetic probes, fail-closed gates, handoff and report audits, benchmarks, LLM and web latency, secret leaks, SSH forensics, rubric scoring and tuning (`verification-probes`, `accept-handoff`, `mechanical-gate-design`, `bench-evidence`, `inference-latency`, `web-perf-audit`, `report-claim-audit`, `secret-leak-audit`, `ssh-access-forensics`, `rubric-judge`, `rubric-tune`).
+- **`hoa-research-writing` (`skills/research-writing/`)** — Find sources and write from them: web and X search, OCR corpus extraction, research-run merging, sourced analysis, claim boundaries, exact-count drafts and publishable prose (`ghc-search`, `llm-corpus-structuring`, `merge-research`, `sourced-analysis`, `claim-boundary`, `writing`, `exact-deliverable`).
+- **`hoa-practice-reflection` (`skills/practice-reflection/`)** — Look back over completed work, never the current session: mine session history and memory for guardrails, retro practice across repos, reckon with one repository's practices. Reports only (`hoa-mine`, `hoa-retro`, `hoa-reckon`).
+- **`hoa-agent-equipment` (`skills/agent-equipment/`)** — Skills and what agents run on: create, review, port, curate and audit skills; rewrite standing instructions, persona and permissions; keep model and approval settings equal across coding CLIs (`hoa-skill-create`, `hoa-skill-review`, `hoa-skill-audit`, `hoa-skill-curate`, `hoa-skill-port`, `agent-contract`, `harness-parity`).
 
 ### Also in This Repository
 

@@ -12,10 +12,8 @@ import pytest
 
 
 @pytest.fixture
-def observe(tmp_path, monkeypatch):
-    scripts = Path(__file__).resolve().parents[1] / "skills" / "gdd" / "gdd" / "scripts"
-    monkeypatch.syspath_prepend(str(scripts))
-    rules = importlib.import_module("nonconvergence")
+def observe(tmp_path, monkeypatch, stop_rules):
+    rules = stop_rules
     gate = tmp_path / "gate.py"
     gate.write_text(
         "import sys\nfrom pathlib import Path\n"
@@ -68,7 +66,7 @@ def diagnostics(*failures):
 
 @pytest.fixture
 def stop_rules(monkeypatch):
-    scripts = Path(__file__).resolve().parents[1] / "skills" / "gdd" / "gdd" / "scripts"
+    scripts = Path(__file__).resolve().parents[1] / "skills" / "change-delivery" / "gdd" / "scripts"
     monkeypatch.syspath_prepend(str(scripts))
     return importlib.import_module("nonconvergence")
 

@@ -5,6 +5,7 @@ import json
 import pytest
 
 from hoa_cli.cli import main
+from tests.hoa_cli.personal_support import CATEGORY, _write_skill
 
 TARGET = "release-flow"
 TRIGGER = "Ship release"
@@ -27,15 +28,11 @@ def hoa(capsys):
 @pytest.fixture
 def composition(tmp_path):
     catalog = tmp_path / "catalog"
-    package = catalog / "skills" / "engineering" / "release-notes"
-    package.mkdir(parents=True)
-    (package / "SKILL.md").write_text(
-        "---\nname: release-notes\ndescription: Draft release notes.\n"
-        "metadata:\n  revision: '1'\n  kind: entry\n  areas: software-development\n"
-        "  targets: runtime-agnostic\n  summary: Draft release notes.\n---\n\n"
-        "# Release notes\n\nDraft release notes.\n",
-        encoding="utf-8",
-        newline="\n",
+    _write_skill(
+        catalog / "skills",
+        CATEGORY,
+        "release-notes",
+        description="Draft release notes.",
     )
     return ("--source", catalog, "--capability", "release-notes", "--trigger", TRIGGER)
 

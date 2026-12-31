@@ -84,7 +84,7 @@ duplicate paragraph rather than keeping two versions.
   user just stated the state; rule 5 lists candidate causes only on request.
 - Added in hoa: audience scope, warning-before-command in rule 1, the owner in the next
   action, the re-entry card, the open-loop limit, decision batching, and the
-  [spin-breaker](../skills/productivity/spin-breaker/SKILL.md) pointer. Rule 8's
+  [spin-breaker](../skills/change-delivery/spin-breaker/SKILL.md) pointer. Rule 8's
   fact-keeping clause adapts shuorenhua's preserve-propositions rule.
 
 ## Smoke check after install

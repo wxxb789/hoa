@@ -15,6 +15,8 @@ import yaml
 from hoa_cli import personal as P
 from hoa_cli.personal import skillfile
 from tests.hoa_cli.personal_support import (
+    CATEGORY,
+    OTHER_CATEGORY,
     _run_cli,
     _frontmatter,
     _write_skill,
@@ -131,7 +133,7 @@ def test_explicit_invalid_source_never_falls_back(
 
 def test_enable_can_install_an_already_visible_source_skill(tmp_path: Path) -> None:
     source = _source(tmp_path, "alpha-cap")
-    package = source / "skills" / "engineering" / "alpha-cap"
+    package = source / "skills" / CATEGORY / "alpha-cap"
     host = tmp_path / "host"
     code, out, err = _run_cli(
         "personal",
@@ -200,7 +202,7 @@ def test_enable_preflights_unselected_source_sidecar(
         tmp_path, "selected", "unselected", hidden=("selected", "unselected")
     )
     sidecar = (
-        source / "skills" / "productivity" / "unselected" / "agents" / "openai.yaml"
+        source / "skills" / OTHER_CATEGORY / "unselected" / "agents" / "openai.yaml"
     )
     sidecar.write_bytes(invalid)
     host = tmp_path / "host"
@@ -228,7 +230,7 @@ def test_enable_preflights_unselected_source_sidecar(
 def test_multi_enable_is_atomic(tmp_path: Path, bad_name: str) -> None:
     source = _source(tmp_path, "valid-cap", hidden=("valid-cap",))
     _write_skill(
-        source / "skills", "engineering", "over-cap", hidden=True, description="a" * 351
+        source / "skills", CATEGORY, "over-cap", hidden=True, description="a" * 351
     )
     host = tmp_path / "host"
     _write_skill(host, "", "resident")

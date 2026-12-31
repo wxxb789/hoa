@@ -5,7 +5,7 @@ version from root ``pyproject.toml`` and discovers general curated skills under
 ``skills/<category>/<name>/SKILL.md``.
 
 Outputs (all generated deterministically with LF line endings):
-  - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 5 opt-in zero-overhead category packs)
+  - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 6 opt-in zero-overhead category packs)
   - ``.cursor-plugin/plugin.json``
   - ``.cursor-plugin/marketplace.json``
   - ``.codex-plugin/plugin.json``
@@ -13,6 +13,8 @@ Outputs (all generated deterministically with LF line endings):
   - ``package.json`` (Pi / OMP ``pi.skills`` manifest, zero npm dependencies)
   - ``.opencode/INSTALL.md``
   - ``llms.txt`` (llmstxt.org Markdown index of guides and visible general skills)
+  - ``src/hoa_cli/__init__.py`` (``__version__``, so one run updates every version-bearing file
+    after a ``project.version`` bump)
 
 Note on Gemini CLI: Gemini CLI's extension loader scans ``<ext>/skills/`` at depth 1
 only (``SKILL.md`` and ``*/SKILL.md``), so a root ``gemini-extension.json`` on HOA's
@@ -42,7 +44,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
-from lib import catalog, generated  # noqa: E402
+from lib import catalog, generated, skill_paths  # noqa: E402
 from lib import skill_metadata as sm  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
@@ -82,39 +84,57 @@ PLUGIN_KEYWORDS: tuple[str, ...] = (
     "research",
 )
 
-# Source-only category ordering and opt-in pack metadata.
+# Category order and opt-in pack metadata.
 CATEGORY_SPECS: tuple[tuple[str, str, str, str], ...] = (
     (
-        "gdd",
-        "Goal-Driven Delivery (GDD)",
-        "Goal-driven delivery: project starting points, a design doc and first goals for any project (north-star), verification-first goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and architectural consolidation (gdd-consolidate).",
+        "change-delivery",
+        "Change Delivery",
+        "Decide, hand off, steer and ship a change: design docs, specs, goal files, staged CLI runs, tmux agent panes, operator-run hosts, alignment checks, spin breaks, candidate revision, releases.",
         "engineering",
     ),
     (
-        "engineering",
-        "Engineering",
-        "Core engineering skills: fail-closed mechanical gates, verification probes, latency and benchmark attribution, handoff acceptance, release verification, and host ops.",
+        "repo-engineering",
+        "Repository Engineering",
+        "Build or restructure code and repo machinery correctly: .NET builds and NuGet locks, static-site image pipelines, vendored upstream trees, check harnesses, scheduled Git sync, consolidation sweeps.",
         "engineering",
     ),
     (
-        "productivity",
-        "Productivity",
-        "Spec convergence, reverse-alignment loops, exact deliverables, candidate revision, harness parity, agent contracts, and explicit-only decision rubrics.",
-        "productivity",
+        "verification",
+        "Verification & Diagnosis",
+        "Verdicts and diagnoses on what already exists: hermetic probes, fail-closed gates, handoff and report audits, benchmarks, LLM and web latency, secret leaks, SSH forensics, rubric scoring and tuning.",
+        "engineering",
     ),
     (
         "research-writing",
         "Research & Writing",
-        "Sourced analytical writing, claim boundaries, report claim audits, corpus structuring, research merging, and technical prose.",
+        "Find sources and write from them: web and X search, OCR corpus extraction, research-run merging, sourced analysis, claim boundaries, exact-count drafts and publishable prose.",
         "research",
     ),
     (
-        "skill-authoring",
-        "Skill Authoring",
-        "Skill creation, porting, curation, review, skill-set audits, and explicit-only practice retrospectives for HOA-compatible catalogs.",
+        "practice-reflection",
+        "Practice Reflection",
+        "Look back over completed work, never the current session: mine session history and memory for guardrails, retro practice across repos, reckon with one repository's practices. Reports only.",
+        "productivity",
+    ),
+    (
+        "agent-equipment",
+        "Skills & Agent Equipment",
+        "Skills and what agents run on: create, review, port, curate and audit skills; rewrite standing instructions, persona and permissions; keep model and approval settings equal across coding CLIs.",
         "authoring",
     ),
 )
+
+# Former Claude Code pack names, oldest first. A pack is renamed only when all of its skills
+# moved to one pack. A pack whose skills now live in more than one pack maps to None, so Claude
+# Code reports it removed instead of silently changing what a user has installed.
+# Append-only: an install can still hold any former name, and Claude Code follows the chain
+# from the oldest one, so a later rename adds an entry and leaves the earlier ones as they are.
+PACK_RENAMES: dict[str, str | None] = {
+    "hoa-gdd": None,
+    "hoa-engineering": None,
+    "hoa-productivity": None,
+    "hoa-skill-authoring": None,
+}
 
 CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
     (
@@ -149,7 +169,7 @@ CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
 class GeneralSkill:
     name: str
     category: str
-    rel_dir: str  # e.g. "skills/gdd/gdd"
+    rel_dir: str  # e.g. "skills/change-delivery/gdd"
     summary: str
     hidden: bool
 
@@ -177,11 +197,13 @@ def collect_general_skills(root: Path = ROOT, *, ctx: CheckContext | None = None
     seen_names: set[str] = set()
 
     for category_dir in sorted(skills_root.iterdir()):
-        if category_dir.is_dir() and category_dir.name not in sm.CATEGORIES:
+        if (category_dir.is_dir() and category_dir.name not in sm.CATEGORIES
+                and skill_paths.holds_manifest(category_dir)):
             raise ValueError(
                 f"unknown skills/ category {category_dir.name!r}; expected one of {', '.join(sm.CATEGORIES)}"
             )
-    for skill_dir in ctx.skill_dirs():
+    for skill_dir in (*ctx.skill_dirs(),
+                      *skill_paths.manifestless_dirs(skills_root, sm.CATEGORIES)):
         skill_md = skill_dir / "SKILL.md"
         if not skill_md.is_file():
             raise ValueError(f"skill directory without SKILL.md: {skill_dir}")
@@ -224,6 +246,28 @@ def _skill_rel_paths(
     ]
 
 
+def _check_pack_renames(renames: dict[str, str | None], emitted: set[str]) -> None:
+    """Require every former pack name to lead to None or to an emitted pack.
+
+    A target may itself be a former name; `claude plugin validate` follows that chain.
+    """
+    for former, target in renames.items():
+        chain = [former]
+        while target is not None and target in renames and target not in chain:
+            chain.append(target)
+            target = renames[target]
+        path = " -> ".join([*chain, str(target)])
+        if former in emitted:
+            problem = "former name is still an emitted pack"
+        elif target in chain:
+            problem = "chain is a cycle"
+        elif target is not None and target not in emitted:
+            problem = "chain ends at neither None nor an emitted pack"
+        else:
+            continue
+        raise ValueError(f"PACK_RENAMES[{former!r}]: {problem}: {path}")
+
+
 def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
     # Scope every plugin entry under `./skills` (never `./`) so Claude Code never
     # scans repo-only `agents/skill-scout.md` or non-skill repo directories.
@@ -261,6 +305,7 @@ def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
                 "skills": pack_rel_skills,
             }
         )
+    _check_pack_renames(PACK_RENAMES, {plugin["name"] for plugin in plugins})
     payload = {
         "name": "hoa",
         "owner": {"name": AUTHOR_NAME, "url": AUTHOR_URL},
@@ -269,6 +314,7 @@ def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
             "catalog (`hoa`) or opt-in zero-overhead category packs."
         ),
         "plugins": plugins,
+        "renames": PACK_RENAMES,
     }
     return _dump_json(payload)
 
@@ -438,6 +484,7 @@ def render_all(root: Path = ROOT, *, ctx: CheckContext | None = None) -> dict[st
         "package.json": _render_package_json(version),
         ".opencode/INSTALL.md": _render_opencode_install(),
         "llms.txt": _render_llms_txt(skills),
+        "src/hoa_cli/__init__.py": f'__version__ = "{version}"\n',
     }
 
 
@@ -448,11 +495,6 @@ def _diff_expected(root: Path, expected: dict[str, str]) -> list[str]:
     # CRLF/CR compare equal to LF, so Windows `core.autocrlf=true` checkouts pass
     # (Git index LF enforcement lives in `.harness/check.py`'s `_check_eol`).
     return generated.check(root, expected, tool="generate_manifests", fix=FIX)
-
-
-def check_drift(root: Path = ROOT) -> list[str]:
-    """Return drift diagnostics for any missing or stale generated manifest/llms.txt."""
-    return _diff_expected(root, render_all(root))
 
 
 def run(ctx: CheckContext) -> CheckResult:

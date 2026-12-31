@@ -2,12 +2,12 @@
 
 > [English](gdd.md) · **简体中文** · [仓库首页](../README.zh-CN.md)
 
-当书面目标定义了一项可机器检查的仓库增量时，使用 [gdd 协议](../skills/gdd/gdd/SKILL.md)。
+当书面目标定义了一项可机器检查的仓库增量时，使用 [gdd 协议](../skills/change-delivery/gdd/SKILL.md)。
 它协调每阶段独立的 authoring run、由操作者运行的 gate、脚本化的合并检查和可恢复的
 ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的地方。
 
 将范围明确的书面任务交给一个外部编码 CLI 时，使用
-[轻量委派](../skills/gdd/gdd/SKILL.md#lightweight-delegation)。
+[轻量委派](../skills/change-delivery/gdd/SKILL.md#lightweight-delegation)。
 在隔离的 worktree 中运行，再独立验收结果；无需阶段 ledger、PR、合并门禁或合并。
 
 ## 外部 skill 依赖
@@ -30,7 +30,7 @@ hoa deps install --source compound-engineering-plugin --source pstack --dry-run
 ## 本地优先的 headless run
 
 默认 transport 为本地 headless：随附的
-[`agent_run.py`](../skills/gdd/gdd/scripts/agent_run.py) runner 在当前仓库中
+[`agent_run.py`](../skills/change-delivery/gdd/scripts/agent_run.py) runner 在当前仓库中
 启动所选 CLI。它不需要 daemon、server 或编排器状态；退出状态与产物是
 `GDD_RUN_ROOT` 下的磁盘文件，ledger 由 `GDD_STATE_FILE` 指定。默认路径不读取任何
 编排器 transport 文档。
@@ -48,21 +48,21 @@ authoring stage（`implement`、`apply`、`fix`）prompt 注入一条 `Read firs
 
 | Agent | `GDD_AGENT` | 内置路由模块 | 路由说明 |
 |---|---|---|---|
-| OMP | `omp` | `scripts/routes/omp.py` | [omp.md](../skills/gdd/gdd/references/routes/omp.md) |
-| DeepSeek Harness | `dsh` | `scripts/routes/dsh.py` | [dsh.md](../skills/gdd/gdd/references/routes/dsh.md) |
-| Codex | `codex` | `scripts/routes/codex.py` | [codex.md](../skills/gdd/gdd/references/routes/codex.md) |
-| Claude Code | `claude` | `scripts/routes/claude.py` | [claude.md](../skills/gdd/gdd/references/routes/claude.md) |
-| Pi | `pi` | `scripts/routes/pi.py` | [pi.md](../skills/gdd/gdd/references/routes/pi.md) |
-| OpenCode | `opencode` | `scripts/routes/opencode.py` | [opencode.md](../skills/gdd/gdd/references/routes/opencode.md) |
-| Omo | `omo` | `scripts/routes/omo.py` | [omo.md](../skills/gdd/gdd/references/routes/omo.md) |
-| GitHub Copilot | `copilot` | `scripts/routes/copilot.py` | [copilot.md](../skills/gdd/gdd/references/routes/copilot.md) |
+| OMP | `omp` | `scripts/routes/omp.py` | [omp.md](../skills/change-delivery/gdd/references/routes/omp.md) |
+| DeepSeek Harness | `dsh` | `scripts/routes/dsh.py` | [dsh.md](../skills/change-delivery/gdd/references/routes/dsh.md) |
+| Codex | `codex` | `scripts/routes/codex.py` | [codex.md](../skills/change-delivery/gdd/references/routes/codex.md) |
+| Claude Code | `claude` | `scripts/routes/claude.py` | [claude.md](../skills/change-delivery/gdd/references/routes/claude.md) |
+| Pi | `pi` | `scripts/routes/pi.py` | [pi.md](../skills/change-delivery/gdd/references/routes/pi.md) |
+| OpenCode | `opencode` | `scripts/routes/opencode.py` | [opencode.md](../skills/change-delivery/gdd/references/routes/opencode.md) |
+| Omo | `omo` | `scripts/routes/omo.py` | [omo.md](../skills/change-delivery/gdd/references/routes/omo.md) |
+| GitHub Copilot | `copilot` | `scripts/routes/copilot.py` | [copilot.md](../skills/change-delivery/gdd/references/routes/copilot.md) |
 
-配置、答案读取、完成规则和平台证据见 [transport 契约](../skills/gdd/gdd/references/transport.md)。
+配置、答案读取、完成规则和平台证据见 [transport 契约](../skills/change-delivery/gdd/references/transport.md)。
 
 ## 原生 Orca 适配器（可选启用）
 
 把 `GDD_LAUNCHER` 指向
-[`adapters/orca-run.py`](../skills/gdd/gdd/scripts/adapters/orca-run.py)，
+[`adapters/orca-run.py`](../skills/change-delivery/gdd/scripts/adapters/orca-run.py)，
 即可把每个 stage 作为 Orca worker 运行，而不是本地进程。适配器调用 `orca` CLI，
 因此需要可达的 Orca server 和该 CLI；可达性从不自动改变所选 launcher。
 
@@ -84,7 +84,7 @@ authoring stage（`implement`、`apply`、`fix`）prompt 注入一条 `Read firs
 
 ## 原生 Paseo 适配器（可选启用）
 
-[`adapters/paseo-run.py`](../skills/gdd/gdd/scripts/adapters/paseo-run.py)
+[`adapters/paseo-run.py`](../skills/change-delivery/gdd/scripts/adapters/paseo-run.py)
 把各 stage 作为 Paseo agent 运行。它需要可达的 Paseo daemon 和 `paseo` CLI；
 `PASEO_BIN` 可覆盖可执行文件。它与 Orca 适配器相互独立：用 `GDD_LAUNCHER`
 只选择其中一个。两者都是可选项，transport 契约分别记录原生与 headless 的平台证据。

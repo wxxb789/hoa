@@ -118,7 +118,7 @@ def _spelled(target: str, importer: str, words: set[str]) -> bool:
     """The importer spells the way to `target`'s directory, so a bare module name can load it.
 
     `importlib.import_module("nonconvergence")` works after the file puts a directory on `sys.path`,
-    built from literals (`ROOT / "skills" / "gdd" / "gdd" / "scripts"`). A bare word resolves to a
+    built from literals (`ROOT / "skills" / "change-delivery" / "gdd" / "scripts"`). A bare word resolves to a
     module only when every directory name between the two trees appears among the file's literals,
     so a dict key that equals a module name elsewhere (`"report"`) does not qualify.
     """
@@ -268,17 +268,18 @@ SCANS: dict[str, tuple[str, ...]] = {
     # It lists `.github/workflows/` and asserts over every workflow in it.
     ".harness/tests/test_ci_parity.py": (".github/workflows/**",),
     ".harness/tests/test_generate_manifests.py": ("skills/**",),
+    ".harness/tests/test_skill_audit_catalog.py": ("skills/**",),
     # It builds and installs the wheel from `pyproject.toml`'s `only-include` trees, then runs
     # the installed CLI: what it observes is the package sources and the bundled base skills.
     ".harness/tests/test_wheel_packaging.py": (
         "pyproject.toml",
         "src/hoa_cli/**",
-        "skills/engineering/verification-probes/**",
-        "skills/gdd/north-star/**",
-        "skills/gdd/define-goal/**",
-        "skills/gdd/gdd/**",
-        "skills/productivity/spec-convergence/**",
-        "skills/skill-authoring/hoa-skill-create/**",
+        "skills/verification/verification-probes/**",
+        "skills/change-delivery/north-star/**",
+        "skills/change-delivery/define-goal/**",
+        "skills/change-delivery/gdd/**",
+        "skills/change-delivery/spec-convergence/**",
+        "skills/agent-equipment/hoa-skill-create/**",
     ),
     "evals/test_necessity_eval.py": ("skills/*/report-claim-audit/**",),
     "evals/test_judge_trigger_evals.py": (
@@ -291,15 +292,11 @@ SCANS: dict[str, tuple[str, ...]] = {
     ),
     "evals/tests/test_next_change_eval.py": ("evals/_*.py",),
     # `discover_routes` loads every `gdd-route-*/scripts/route.py` beside the gdd package.
-    "skills/gdd/gdd/scripts/agent_run.py": ("skills/gdd/gdd-route-*/**",),
-    "skills/gdd/gdd/scripts/tests/test_no_window.py": ("skills/gdd/gdd*/**",),
+    "skills/change-delivery/gdd/scripts/agent_run.py": ("skills/change-delivery/gdd-route-*/**",),
+    "skills/change-delivery/gdd/scripts/tests/test_no_window.py": ("skills/*/gdd*/**",),
     "tests/hoa_cli/test_personal.py": ("skills/**",),
     "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
-    "tests/hoa_cli/test_personal_third_party.py": (
-        "skills/gdd/north-star/**",
-        "skills/gdd/define-goal/**",
-        "skills/gdd/gdd-consolidate/**",
-    ),
+    "tests/hoa_cli/test_personal_third_party.py": ("skills/change-delivery/**",),
 }
 
 
@@ -308,11 +305,13 @@ SCANS: dict[str, tuple[str, ...]] = {
 # match, not on their bytes: adding, removing or renaming a match re-runs it, editing one does not
 # (what it reads is in its closure or SCANS). Measured with the same audit hook as SCANS.
 LISTS: dict[str, tuple[str, ...]] = {
+    # `inspect_root` walks every catalog package to classify its provenance.
+    ".harness/tests/test_category_parity.py": ("skills/*/*/SKILL.md",),
     # `catalog_skill` finds a task's package among `skills/<category>/<name>`.
     "evals/test_necessity_eval.py": ("skills/*/*",),
     "evals/test_wsl_pi.py": ("skills/*/*",),
     # omp's `_find_skill_in_root` looks for `<category>/<name>/SKILL.md`.
-    "skills/gdd/gdd/scripts/tests/test_gdd_config_and_omp_skills.py": (
+    "skills/change-delivery/gdd/scripts/tests/test_gdd_config_and_omp_skills.py": (
         "skills/*/*/SKILL.md",
     ),
 }

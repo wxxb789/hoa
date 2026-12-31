@@ -553,11 +553,11 @@
         "lineCount": 1
       }
     ],
-    "skills/engineering/accept-handoff/scripts/tests/test_no_window.py": [
+    "skills/agent-equipment/agent-contract/scripts/tests/test_no_window.py": [
       {
         "rule": "invalid-argument-type",
-        "startColumn": 49,
-        "endColumn": 53,
+        "startColumn": 52,
+        "endColumn": 56,
         "lineCount": 1
       },
       {
@@ -573,7 +573,51 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/_challenge_runner.py": [
+    "skills/agent-equipment/hoa-skill-audit/scripts/inventory.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 16,
+        "endColumn": 28,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 33,
+        "endColumn": 37,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 35,
+        "endColumn": 47,
+        "lineCount": 1
+      },
+      {
+        "rule": "unsupported-operator",
+        "startColumn": 30,
+        "endColumn": 41,
+        "lineCount": 1
+      },
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 14,
+        "endColumn": 43,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-assignment",
+        "startColumn": 12,
+        "endColumn": 47,
+        "lineCount": 1
+      },
+      {
+        "rule": "not-callable",
+        "startColumn": 8,
+        "endColumn": 48,
+        "lineCount": 1
+      }
+    ],
+    "skills/change-delivery/gdd/scripts/_challenge_runner.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 50,
@@ -593,7 +637,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/agent_run.py": [
+    "skills/change-delivery/gdd/scripts/agent_run.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 17,
@@ -607,7 +651,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/challenge.py": [
+    "skills/change-delivery/gdd/scripts/challenge.py": [
       {
         "rule": "import-not-found",
         "startColumn": 10,
@@ -657,7 +701,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/gdd.py": [
+    "skills/change-delivery/gdd/scripts/gdd.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 49,
@@ -677,7 +721,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/gdd_commit.py": [
+    "skills/change-delivery/gdd/scripts/gdd_commit.py": [
       {
         "rule": "not-subscriptable",
         "startColumn": 20,
@@ -763,7 +807,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/gdd_plan.py": [
+    "skills/change-delivery/gdd/scripts/gdd_plan.py": [
       {
         "rule": "no-matching-overload",
         "startColumn": 12,
@@ -771,7 +815,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/gdd_stage.py": [
+    "skills/change-delivery/gdd/scripts/gdd_stage.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 11,
@@ -797,7 +841,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/gdd_wave2.py": [
+    "skills/change-delivery/gdd/scripts/gdd_wave2.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 60,
@@ -811,7 +855,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/nonconvergence.py": [
+    "skills/change-delivery/gdd/scripts/nonconvergence.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 28,
@@ -825,7 +869,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/pr-merge-check.py": [
+    "skills/change-delivery/gdd/scripts/pr-merge-check.py": [
       {
         "rule": "not-callable",
         "startColumn": 12,
@@ -833,7 +877,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/nowindow/sitecustomize.py": [
+    "skills/change-delivery/gdd/scripts/tests/nowindow/sitecustomize.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 4,
@@ -859,7 +903,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_agent_run.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_agent_run.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 27,
@@ -867,7 +911,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_detach_supervisors.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_detach_supervisors.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 40,
@@ -917,7 +961,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_gdd.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_gdd.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 89,
@@ -937,7 +981,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_no_window.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_no_window.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 70,
@@ -945,7 +989,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_orca_run_python.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_orca_run_python.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 46,
@@ -983,7 +1027,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_paseo_run_python.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_paseo_run_python.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 25,
@@ -1045,7 +1089,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_run_plan.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_run_plan.py": [
       {
         "rule": "missing-union-attribute",
         "startColumn": 29,
@@ -1071,7 +1115,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/tests/test_verdict_matrix.py": [
+    "skills/change-delivery/gdd/scripts/tests/test_verdict_matrix.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 45,
@@ -1097,7 +1141,7 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/watch-pr-checks.py": [
+    "skills/change-delivery/gdd/scripts/watch-pr-checks.py": [
       {
         "rule": "not-callable",
         "startColumn": 8,
@@ -1105,27 +1149,7 @@
         "lineCount": 1
       }
     ],
-    "skills/productivity/agent-contract/scripts/tests/test_no_window.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 52,
-        "endColumn": 56,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 0,
-        "endColumn": 11,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 0,
-        "endColumn": 23,
-        "lineCount": 1
-      }
-    ],
-    "skills/productivity/spin-breaker/scripts/tests/test_spin_breaker.py": [
+    "skills/change-delivery/spin-breaker/scripts/tests/test_spin_breaker.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 60,
@@ -1145,7 +1169,7 @@
         "lineCount": 1
       }
     ],
-    "skills/skill-authoring/hoa-retro/scripts/aggregate.py": [
+    "skills/practice-reflection/hoa-retro/scripts/aggregate.py": [
       {
         "rule": "invalid-explicit-return",
         "startColumn": 11,
@@ -1153,7 +1177,7 @@
         "lineCount": 1
       }
     ],
-    "skills/skill-authoring/hoa-retro/scripts/audit.py": [
+    "skills/practice-reflection/hoa-retro/scripts/audit.py": [
       {
         "rule": "invalid-explicit-return",
         "startColumn": 11,
@@ -1161,7 +1185,7 @@
         "lineCount": 1
       }
     ],
-    "skills/skill-authoring/hoa-retro/tests/test_no_window.py": [
+    "skills/practice-reflection/hoa-retro/tests/test_no_window.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 41,
@@ -1181,47 +1205,23 @@
         "lineCount": 1
       }
     ],
-    "skills/skill-authoring/hoa-skill-audit/scripts/inventory.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 16,
-        "endColumn": 28,
-        "lineCount": 1
-      },
+    "skills/verification/accept-handoff/scripts/tests/test_no_window.py": [
       {
         "rule": "invalid-argument-type",
-        "startColumn": 33,
-        "endColumn": 37,
+        "startColumn": 49,
+        "endColumn": 53,
         "lineCount": 1
       },
       {
         "rule": "missing-union-attribute",
-        "startColumn": 35,
-        "endColumn": 47,
+        "startColumn": 0,
+        "endColumn": 11,
         "lineCount": 1
       },
       {
-        "rule": "unsupported-operator",
-        "startColumn": 30,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 14,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 12,
-        "endColumn": 47,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-callable",
-        "startColumn": 8,
-        "endColumn": 48,
+        "rule": "missing-union-attribute",
+        "startColumn": 0,
+        "endColumn": 23,
         "lineCount": 1
       }
     ],
@@ -4218,14 +4218,6 @@
         "rule": "not-subscriptable",
         "startColumn": 18,
         "endColumn": 46,
-        "lineCount": 1
-      }
-    ],
-    "tests/hoa_cli/test_personal_snapshots_and_routing.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 11,
-        "endColumn": 45,
         "lineCount": 1
       }
     ],
