@@ -37,13 +37,6 @@
   not empty` on `gdd-test-*/state`. The root [conftest.py](conftest.py) now turns off gh telemetry,
   whose detached child was the likely writer (inference, 2026-12-31). Drop this entry after a month
   of CI runs without the failure; if it recurs, the writer is something else.
-- **Pre-existing defects found by the PR #377 cross-model review (2026-12-31).** Each was
-  reproduced and is unchanged from before the category move; fix each with a must-fail test:
-  - [batch_audit.py](skills/repo-engineering/gdd-consolidate/scripts/batch_audit.py) (P3, advisory
-    output): an added line starting with `++` is taken for a file header, so its marker is lost and
-    later line numbers shift; merge commits add no touched files; an added file in an existing
-    module area is reported as a new module area; a quoted `diff --git` header keeps the previous
-    file's path.
 - **Managed resume deferred:** `gdd.py stage --resume-run` is not implemented; the design is in the
   2026-11-21 GDD resume-cap pre-review.
 
