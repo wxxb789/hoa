@@ -11,6 +11,9 @@ versions.
 - `gdd`: a malformed stdout line no longer stops the run's reader, and `kill` now fails while the recorded
   agent is still alive. `commit` resolves a relative `PATH` entry for a gate against `--repo`, not the
   caller's directory.
+- `gdd-consolidate`'s batch audit now reports the right file and line for debt markers on lines
+  starting with `++` and in files whose names git quotes, counts what merge commits bring in, and no
+  longer calls an existing module area new.
 - **Breaking for pack users: six functional categories replace the five old ones.** The packs are
   now `hoa-change-delivery`, `hoa-repo-engineering`, `hoa-verification`, `hoa-research-writing`,
   `hoa-practice-reflection` and `hoa-agent-equipment`; `hoa` is still the full catalog. 38 of 44

@@ -25,7 +25,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
@@ -39,7 +39,8 @@ import gdd_process  # noqa: E402  bundled sibling; imported after bytecode write
 
 DAYS_RE = re.compile(r"^(\d+)d$", re.IGNORECASE)
 DEBT_MARKER_RE = re.compile(r"\b(TODO|FIXME|HACK)\b")
-DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+?)$")
+C_ESCAPE_RE = re.compile(r"\\([0-7]{3}|.)")
+C_ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 PLACEHOLDER_RE = re.compile(r"[<>*{}]|\.\.\.")
@@ -164,37 +165,66 @@ def scan_loc_and_hotspots(
     return violations, hotspots
 
 
-def scan_churn_and_touched(repo: Path, commits: list[str]) -> tuple[set[str], list[dict[str, Any]]]:
-    """Count per-file commit touches across `commits` and report files touched >= 3 times."""
+def _commit_paths(repo: Path, sha: str, diff_merges: Literal["first-parent", "combined"]) -> set[str]:
+    out = _git_checked(
+        repo, "diff-tree", "-z", "--no-commit-id", "--name-only", "-r", "--root", f"--diff-merges={diff_merges}", sha
+    )
+    return {rel for rel in out.split("\0") if rel}
+
+
+def scan_churn_and_touched(
+    repo: Path, base_rev: str, commits: list[str]
+) -> tuple[set[str], list[dict[str, Any]]]:
+    """Return the files the batch touched and those changed by >= 3 of its commits.
+
+    A merge counts only for files that differ from every parent (its own content, or edits on both
+    sides), so the commits it brought in are not counted twice. It also touches what it brought into
+    its first parent, as far as that differs from `base_rev`: a day window can leave those commits
+    out of `commits`.
+    """
+    net = set(_git_checked(repo, "diff-tree", "-z", "--name-only", "-r", base_rev, "HEAD").split("\0"))
+    touched: set[str] = set()
     counts: Counter[str] = Counter()
     for sha in commits:
-        out = _git_checked(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)
-        for rel in {line.strip() for line in out.splitlines() if line.strip()}:
-            counts[rel] += 1
+        own = _commit_paths(repo, sha, "combined")
+        counts.update(own)
+        touched |= own | (_commit_paths(repo, sha, "first-parent") & net)
     clusters = [
         {"path": path, "commits": count}
         for path, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         if count >= 3
     ]
-    return set(counts.keys()), clusters
+    return touched, clusters
+
+
+def _patch_path(label: str) -> str:
+    """Decode the path on a `+++ ` line: git ends a name holding a space with a tab and C-quotes odd names."""
+    label = label.removesuffix("\t")
+    if not label.startswith('"'):
+        return label
+    return C_ESCAPE_RE.sub(
+        lambda m: chr(int(m[1], 8)) if len(m[1]) == 3 else C_ESCAPES.get(m[1], m[1]), label[1:-1]
+    )
 
 
 def scan_added_debt_markers(repo: Path, base_rev: str) -> list[dict[str, Any]]:
     """Scan added lines in `base_rev..HEAD` diff hunks for newly added TODO/FIXME/HACK markers."""
-    diff_text = _git_checked(repo, "diff", "--no-color", "--no-ext-diff", "-U0", f"{base_rev}..HEAD")
+    diff_text = _git_checked(
+        repo, "diff", "--no-color", "--no-ext-diff", "--no-prefix", "-U0", f"{base_rev}..HEAD"
+    )
     markers: list[dict[str, Any]] = []
-    current_path: str | None = None
+    current_path = ""
     new_line_no = 0
+    in_hunk = False  # `+++` names a file only before the first hunk; inside one it is an added line
     for line in diff_text.splitlines():
-        if header := DIFF_HEADER_RE.match(line):
-            current_path, new_line_no = header.group(2), 0
-            continue
-        if hunk := HUNK_HEADER_RE.match(line):
-            new_line_no = int(hunk.group(1))
-            continue
-        if current_path is None or line.startswith(("+++", "---")):
-            continue
-        if line.startswith("+"):
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif hunk := HUNK_HEADER_RE.match(line):
+            new_line_no, in_hunk = int(hunk.group(1)), True
+        elif not in_hunk:
+            if line.startswith("+++ "):
+                current_path = _patch_path(line.removeprefix("+++ "))
+        elif line.startswith("+"):
             body = line[1:]
             if match := DEBT_MARKER_RE.search(body):
                 markers.append({
@@ -265,9 +295,9 @@ def scan_doc_links_and_drift(repo: Path, base_rev: str, touched_files: set[str])
                     "file": rel_doc, "line": line_no, "target": raw_target, "reason": "target not found",
                 })
 
-    added_out = _git_checked(repo, "diff", "--name-only", "--diff-filter=A", f"{base_rev}..HEAD")
+    added_out = _git_checked(repo, "diff", "-z", "--name-only", "--diff-filter=A", f"{base_rev}..HEAD")
     new_modules: set[str] = set()
-    for rel in (line.strip() for line in added_out.splitlines() if line.strip()):
+    for rel in added_out.split("\0"):
         parts = Path(rel).parts
         if not parts:
             continue
@@ -278,6 +308,8 @@ def scan_doc_links_and_drift(repo: Path, base_rev: str, touched_files: set[str])
             new_modules.add("/".join(parts[:2]))
         elif _is_scannable_source(rel):
             new_modules.add(first)
+    # An area the base tree already holds is not new, whatever was added inside it.
+    new_modules -= set(_git_checked(repo, "ls-tree", "-r", "-t", "-z", "--name-only", base_rev).split("\0"))
 
     core_design_path = repo_real / "docs/core-design.md"
     core_design_present = (
@@ -313,7 +345,7 @@ def audit_batch(
     repo_root = Path(_git_checked(repo, "rev-parse", "--show-toplevel").strip()).resolve()
     head_sha = _git_checked(repo_root, "rev-parse", "HEAD").strip()
     base_rev, commits = resolve_since_rev(repo_root, since)
-    touched_files, churn_clusters = scan_churn_and_touched(repo_root, commits)
+    touched_files, churn_clusters = scan_churn_and_touched(repo_root, base_rev, commits)
     loc_violations, hotspots = scan_loc_and_hotspots(
         repo_root, touched_files, loc_threshold=loc_threshold, hotspot_threshold=hotspot_threshold,
     )

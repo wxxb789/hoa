@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "batch_audit.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -41,6 +42,15 @@ def _commit_file(repo: Path, rel: str, content: str, msg: str) -> str:
     _git(repo, "add", rel)
     _git(repo, "commit", "-m", msg)
     return _git(repo, "rev-parse", "HEAD")
+
+
+def _commit_index_files(repo: Path, files: dict[str, str]) -> None:
+    """Commit `files` through the index alone, so that names NTFS cannot hold work on Windows too."""
+    for rel, content in files.items():
+        (repo / "blob").write_text(content, encoding="utf-8", newline="\n")
+        blob = _git(repo, "hash-object", "-w", "blob")
+        _git(repo, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}")
+    _git(repo, "-c", "core.protectNTFS=false", "commit", "-m", "add files")
 
 
 class BatchAuditTests(unittest.TestCase):
@@ -137,6 +147,72 @@ class BatchAuditTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(json.loads(proc.stdout)["schema"], "gdd-consolidate-batch-audit:v1")
             self.assertEqual(list(scripts.rglob("__pycache__")), [])
+
+    def test_debt_markers_keep_their_path_and_line(self) -> None:
+        # path -> (content, expected (line, marker) pairs)
+        cases: dict[str, tuple[str, list[tuple[int, str]]]] = {
+            # Added lines that start with `++` read `+++...` in the patch, like a file header.
+            "plus.js": (
+                "a;\n++ i; // TODO\n++j; // HACK\n// FIXME\n",
+                [(2, "TODO"), (3, "HACK"), (4, "FIXME")],
+            ),
+            # Git ends this name with a tab in the patch.
+            "a b.py": ("# TODO\n", [(1, "TODO")]),
+            # Git C-quotes these names in the patch.
+            'say"hi".py': ("# TODO\n", [(1, "TODO")]),
+            'two "\u6d4b".py': ("\n# FIXME\n", [(2, "FIXME")]),
+            "unit\x01\ttab.py": ("# HACK\n", [(1, "HACK")]),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            base_sha = _commit_file(repo, "README.md", "# Demo\n", "init")
+            _commit_index_files(repo, {rel: content for rel, (content, _) in cases.items()})
+
+            found: dict[str, list[tuple[int, str]]] = {}
+            for row in batch_audit.audit_batch(repo, base_sha)["added_debt_markers"]:
+                found.setdefault(row["path"], []).append((row["line"], row["marker"]))
+            self.assertEqual(found, {rel: expected for rel, (_, expected) in cases.items()})
+
+    def test_a_merge_touches_what_it_brought_in_and_adds_churn_only_for_its_own_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"}):
+                _commit_file(repo, "README.md", "# Demo\n", "init")
+                _git(repo, "branch", "side")
+                base_sha = _commit_file(repo, "old.py", "o = 1\n", "before the batch")
+                _git(repo, "checkout", "side")
+                _commit_file(repo, "side.py", "a = 1\n", "side 1")
+                _commit_file(repo, "side.py", "a = 2\n", "side 2")
+                _git(repo, "merge", "--no-ff", "-m", "main into side", "main")  # brings old.py
+                _git(repo, "checkout", "main")
+                _commit_file(repo, "main.py", "b = 1\n", "main")
+            _git(repo, "merge", "--no-ff", "--no-commit", "side")
+            _commit_file(repo, "merge_only.py", "c = 1\n", "merge")
+            _commit_file(repo, "merge_only.py", "c = 2\n", "after 1")
+            _commit_file(repo, "merge_only.py", "c = 3\n", "after 2")
+
+            # side.py, main.py and merge_only.py; the 2d window starts at the merge, so it has no main.py.
+            for since, touched in ((base_sha, 3), ("2d", 2)):
+                with self.subTest(since=since):
+                    report = batch_audit.audit_batch(repo, since)
+                    self.assertEqual(report["touched_file_count"], touched)
+                    # side.py stays at its two commits; the merge's own file counts the merge.
+                    self.assertEqual(report["churn_clusters"], [{"path": "merge_only.py", "commits": 3}])
+
+    def test_only_areas_absent_at_the_base_are_new_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            _commit_file(repo, "src/engine/__init__.py", "", "add engine")
+            base_sha = _commit_file(repo, "tools/run.py", "x = 1\n", "add tools")
+            for rel in ("src/engine/helper.py", "tools/extra.py", "src/payments/pay.py", "scripts/go.py"):
+                _commit_file(repo, rel, "y = 1\n", f"add {rel}")
+            _commit_index_files(repo, {'src/say"hi"/go.py': "y = 1\n"})  # git C-quotes this name
+
+            report = batch_audit.audit_batch(repo, base_sha)
+            self.assertEqual(report["docs"]["new_module_areas"], ["scripts", "src/payments", 'src/say"hi"'])
 
     def test_invalid_since_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
