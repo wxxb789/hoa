@@ -112,19 +112,19 @@ def test_hidden_stage_skill_is_attached_for_the_worker(tmp_path: Path, monkeypat
     route = load_route("omp")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     monkeypatch.delenv("GDD_OMP_STAGE_SKILLS", raising=False)
-    cases = {  # name: (frontmatter line, attached)
-        "manual-flag": ("disable-model-invocation: true\n", True),
-        "manual-hide": ("hide: true\r\n", True),
-        "listed": ("", False),
-        "listed-false": ("disable-model-invocation: false\n", False),
-        "listed-body-mention": ("---\ndisable-model-invocation: true\n", False),
+    cases = {  # name: (line ending of the whole file, frontmatter line, attached)
+        "manual-flag": ("\n", "disable-model-invocation: true\n", True),
+        "manual-hide": ("\r\n", "hide: true\n", True),  # a Windows checkout with core.autocrlf
+        "listed": ("\n", "", False),
+        "listed-false": ("\n", "disable-model-invocation: false\n", False),
+        "listed-body-mention": ("\n", "---\ndisable-model-invocation: true\n", False),
     }
     expected = []
     paths = []
-    for name, (line, attached) in cases.items():
+    for name, (newline, line, attached) in cases.items():
         skill_md = tmp_path / name / "SKILL.md"
         skill_md.parent.mkdir()
-        skill_md.write_bytes(f"---\nname: {name}\n{line}---\n".encode())
+        skill_md.write_bytes(f"---\nname: {name}\n{line}---\n".replace("\n", newline).encode())
         paths.append(str(skill_md))
         if attached:
             expected.append(f"@{skill_md.resolve()}")
