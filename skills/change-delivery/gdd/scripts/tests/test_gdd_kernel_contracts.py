@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import cast
 
 import pytest
-from gdd_kernel import (
+from gdd_kernel import classify, next_goal, parse_goal
+from gdd_kernel_types import (
     DEFAULT_RECOVERY,
     Action,
     Counts,
@@ -21,9 +22,6 @@ from gdd_kernel import (
     ResultValidity,
     RunRecord,
     RunState,
-    classify,
-    next_goal,
-    parse_goal,
 )
 
 PATH = "docs/goals/0007-example.md"
@@ -49,11 +47,17 @@ def test_parse_goal_reads_the_header_block() -> None:
         ("Status: Completed (PR #1)\n- Prerequisites: None\nOracle: none", "completed", (), None,
          False),
         ("Status: ready\nCycle Budget: 90m\n**Oracle**: **required**", "ready", (), 1.5, True),
+        # Titles, prose and other words are not the header, even with `prerequisite` in them.
+        ("# Goal 0007: drop the prerequisite field\nStatus: ready", "ready", (), None, False),
+        ("Status: ready\nThe change has no prerequisite work to do.", "ready", (), None, False),
+        ("Status: ready\n- No prerequisite is needed: the parser is pure.", "ready", (), None, False),
+        ("\n# Prerequisite cleanup\nStatus: ready", "ready", (), None, False),
         # Only the first 15 lines are the header block.
         ("Status: ready" + "\n" * 15 + "Prerequisite: 0001\nOracle: required", "ready", (), None,
          False),
     ],
-    ids=["suffix", "bold", "State alias", "plural and none", "bold oracle value", "past line 15"],
+    ids=["suffix", "bold", "State alias", "plural and none", "bold oracle value", "title",
+         "prose", "prose with a colon", "title after a blank", "past line 15"],
 )
 def test_parse_goal_header_forms(
     header: str, status: str, prerequisites: tuple[str, ...], hours: float | None, oracle: bool
@@ -73,15 +77,26 @@ def test_parse_goal_header_forms(
         (PATH, "Status: ready\nCycle Budget: about a day", "Cycle Budget header 'about a day'"),
         (PATH, "Status: ready\nCycle Budget:", "Cycle Budget header ''"),
         (PATH, "Status: ready\nPrerequisite: 0001 and 0002",
-         "Prerequisite header '0001 and 0002'"),
-        (PATH, "Status: ready\nPrerequisite: 0001, ", "Prerequisite header '0001,'"),
-        (PATH, "Status: ready\nPrerequisite:", "Prerequisite header ''"),
+         "Prerequisite header 'Prerequisite: 0001 and 0002'"),
+        (PATH, "Status: ready\nPrerequisite: 0001, ", "Prerequisite header 'Prerequisite: 0001,'"),
+        (PATH, "Status: ready\nPrerequisite:", "Prerequisite header 'Prerequisite:'"),
+        (PATH, "Status: ready\nPrerequisite goals: 0003", "'Prerequisite goals: 0003' is not"),
+        (PATH, "Status: ready\nPrerequisites (hard): 0003", "'Prerequisites (hard): 0003' is not"),
+        (PATH, "Status: ready\nPrerequisite - 0003", "'Prerequisite - 0003' is not"),
+        (PATH, "Status: ready\n1. Prerequisite: 0003", "'1. Prerequisite: 0003' is not"),
+        (PATH, "Status: ready\nHard prerequisites: 0003", "'Hard prerequisites: 0003' is not"),
+        (PATH, "Status: ready\nPre-requisite: 0003", "'Pre-requisite: 0003' is not"),
+        (PATH, "Status: ready\nPrereq: 0003", "'Prereq: 0003' is not"),
+        (PATH, "Status: ready\nPrerequisite: none\nPrerequisite: 0003",
+         "more than one Prerequisite header: ['Prerequisite: none', 'Prerequisite: 0003']"),
         (PATH, "Status: ready\nOracle: yes", "Oracle header 'Oracle: yes'"),
         # The shared grammar does not see bold around the colon: refuse rather than skip it.
         (PATH, "Status: ready\n**Oracle:** required", "Oracle header"),
     ],
     ids=["no id", "no status", "unknown status", "bad budget", "empty budget", "prose list",
-         "trailing comma", "empty prerequisite", "bad oracle", "bold oracle key"],
+         "trailing comma", "empty prerequisite", "key suffix", "key note", "dash for colon",
+         "numbered line", "key prefix", "hyphenated", "abbreviated", "declared twice",
+         "bad oracle", "bold oracle key"],
 )
 def test_parse_goal_names_the_file_and_header(path: str, text: str, message: str) -> None:
     with pytest.raises(GoalError) as error:
@@ -122,12 +137,13 @@ ARCHIVE = "goals/archive"
         ((goal("0001"), goal("0002"), goal("0003"), goal("0004")),
          factory(g0001="stopped", g0002="dropped", g0003="completed"), "0004"),
         ((goal("0001"), goal("0002")), factory(g0001="queued"), "0001"),
+        ((goal("0003"), goal("0004")), factory(g3="completed"), "0004"),
         ((), factory(), None),
     ],
     ids=["lowest id", "numeric order", "only ready starts", "prerequisite not landed",
          "prerequisite completed", "prerequisite landed by the factory", "prerequisite unknown",
          "archived counts as landed", "superseded does not land", "already run", "queued again",
-         "no goals"],
+         "ran under another padding", "no goals"],
 )
 def test_next_goal(goals: tuple[Goal, ...], state: FactoryState, expected: str | None) -> None:
     chosen = next_goal(goals, state)
@@ -171,6 +187,7 @@ OK = ran("done", 0)
         (None, None, GateOutcome(None, timed_out=True), "timeout"),
         (None, None, GateOutcome(None), "agent_error"),
         (None, None, GateOutcome(-9), "interrupted"),
+        (None, None, GateOutcome(-6), "interrupted"),
         (None, None, GateOutcome(137), "interrupted"),
     ],
 )
@@ -200,9 +217,25 @@ def test_policy_from_run_plan() -> None:
     assert policy.actions("timeout") == ("retry",)
     assert policy.actions("provider") == DEFAULT_RECOVERY["provider"]
     assert Policy.from_run_plan({}) == Policy()
-    # One review more than fix rounds, unless the plan sets `review` itself.
+    # One review more than fix rounds; a plan may set `review` higher.
     assert Policy.from_run_plan({"budgets": {"rounds": {"fix": 4}}}).caps.review == 5
-    assert Policy.from_run_plan({"budgets": {"rounds": {"fix": 4, "review": 1}}}).caps.review == 1
+    assert Policy.from_run_plan({"budgets": {"rounds": {"fix": 1, "review": 4}}}).caps.review == 4
+
+
+@pytest.mark.parametrize(
+    ("plan", "message"),
+    [
+        ({"budgets": {"rounds": {"review": 2}}}, r"budgets\.rounds\.review: 2 .*fix \+ 1 \(3\)"),
+        ({"budgets": {"rounds": {"fix": 4, "review": 4}}}, r"review: 4 .*fix \+ 1 \(5\)"),
+        ({"recovery": {"timeout": "retry"}}, r"recovery\.timeout: 'retry' must be a list"),
+        ({"recovery": ["retry"]}, r"recovery: \['retry'\] must map"),
+    ],
+    ids=["review below the default fix", "review below the plan's fix", "action string",
+         "not a table"],
+)
+def test_policy_from_run_plan_names_the_bad_value(plan: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        Policy.from_run_plan(plan)
 
 
 @pytest.mark.parametrize(

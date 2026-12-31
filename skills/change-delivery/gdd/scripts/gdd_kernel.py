@@ -1,9 +1,10 @@
-"""GDD v2 kernel: the typed contracts and the pure reducer of the goal pipeline.
+"""GDD v2 kernel: the pure reducer of the goal pipeline, over the types of `gdd_kernel_types`.
 
 `reduce(state, event, policy, mode)` returns the next factory state and the effects an executor
 must run. An executor changes no state: it runs the effects of a batch in order and reports each
 outcome as a new event carrying that effect's `effect_id` (`stop` and `goal_landed` are
-notifications without one). After a `failed` event the rest of the batch is void: run only what the
+notifications without one), and each effect gets one outcome, so a merge that must be polled again
+is a new effect. After a `failed` event the rest of the batch is void: run only what the
 reducer returns next. The reducer does no I/O, reads no clock and uses no randomness; every fact,
 timestamps included, arrives in an event. Nothing calls the kernel yet.
 """
@@ -13,11 +14,50 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
-from typing import Any, ClassVar, Literal, get_args
+from dataclasses import replace
+from typing import Literal, get_args
 
 from agent_run import KILLED_EXITS, TIMEOUT_EXIT
-from gdd_plan import STAGE_BUDGETS
+from gdd_kernel_types import (
+    DEFAULT_POLICY,
+    AgentStage,
+    Approved,
+    AskModel,
+    ContractOk,
+    Dispatch,
+    Effect,
+    Event,
+    FactoryState,
+    Failed,
+    FailureClass,
+    GateOutcome,
+    GatesPassed,
+    Goal,
+    GoalError,
+    GoalLanded,
+    GoalStarted,
+    GoalState,
+    GoalStatus,
+    Increment,
+    Interrupted,
+    KernelError,
+    MergeVerdict,
+    Mode,
+    NoReadyGoal,
+    OperatorResolved,
+    Outcome,
+    Policy,
+    RecoveryChosen,
+    ResetDone,
+    ResultValidity,
+    RunDone,
+    RunGates,
+    RunRecord,
+    SimplifyRule,
+    Step,
+    StepDone,
+    Stop,
+)
 from gdd_wave2 import FAILOVER_ERROR_RE
 from goal_headers import (
     MAX_FULL_CYCLE_HOURS,
@@ -27,394 +67,6 @@ from goal_headers import (
     oracle_required,
     state_header,
 )
-
-type GoalStatus = Literal["ready", "provisional", "draft", "superseded", "completed"]
-type Stage = Literal[
-    "contract", "implement", "verify", "simplify", "apply", "review", "fix", "seal", "land", "reset"
-]
-type AgentStage = Literal["implement", "simplify", "apply", "review", "fix"]
-# `dropped`: the model closed the goal (reslice, redesign or abandon); the factory moves on.
-type PipelineStage = Stage | Literal["queued", "completed", "stopped", "dropped"]
-type Verdict = Literal["DONE", "APPROVE", "MUST_FIX", "DECISION_NEEDED", "BLOCKED"]
-type FailureClass = Literal[
-    "timeout", "interrupted", "provider", "agent_error", "invalid_result", "gate_failed",
-    "merge_blocked", "nonconvergent", "cap_reached", "red_line", "contract_invalid",
-]
-type Mode = Literal["auto", "supervised", "manual"]
-type Action = Literal[
-    "resume", "retry", "fallback", "wait_retry", "fix", "reland", "ask_model", "stop"
-]
-type Choice = Literal["reslice", "redesign", "abandon"]
-# Why a merge was refused, typed by the pr-land executor: `base` (behind or conflicting), `thread`,
-# `review` (blocking findings), `checks` (failed), `gates` (head or gates unverified), `pending`
-# (checks or the machine review are not finished), or anything `other`.
-type Blocker = Literal["base", "thread", "review", "checks", "gates", "pending", "other"]
-type MergeOutcome = Literal["MERGE-OK", "MERGE-QUEUED", "BLOCKED"]
-type RunState = Literal["running", "done", "failed", "killed", "stale", "unknown"]
-type ResultValidity = Literal["valid", "invalid", "missing"]
-type SimplifyRule = int | Literal["required"]  # substantive-line threshold, or always run
-type StepName = Literal[
-    "check_contract", "snapshot_scope", "commit", "commit_seal", "push", "open_pr", "pr_land",
-    "rebase", "close", "reset_branch",
-]
-
-
-class GoalError(ValueError):
-    """A goal file whose header block cannot be read; the message names the file and header."""
-
-
-class KernelError(ValueError):
-    """An event the current state cannot take."""
-
-
-@dataclass(frozen=True)
-class Goal:
-    id: str
-    path: str
-    status: GoalStatus
-    prerequisites: tuple[str, ...]
-    cycle_budget_hours: float | None
-    requires_oracle: bool
-
-
-@dataclass(frozen=True)
-class Finding:
-    """One stage-result finding.
-
-    The executor sets `key`, its identity across review rounds: the location without line numbers
-    plus the normalized claim (`nonconvergence._finding_family`), never the reviewer's id.
-    """
-
-    id: str
-    severity: Literal["P0", "P1", "P2", "P3"]
-    location: str
-    claim: str
-    fix: str | None
-    key: str
-
-
-@dataclass(frozen=True)
-class Increment:
-    """What the branch changes against its base, measured by the gate executor."""
-
-    substantive_lines: int
-    human_code: bool = True  # False: only docs, data, config, generated, vendored or lockfiles
-    mechanical: bool = False  # formatting, dependency bumps, lint-only fixes, renames
-
-
-@dataclass(frozen=True)
-class RunRecord:
-    """The typed fields of a launcher `state.json` that classification reads.
-
-    `error` is all the failure text (`error`, `errors` and the stderr tail).
-    """
-
-    state: RunState
-    exit_code: int | None = None
-    stale_recovered: bool = False
-    stream_incomplete: bool = False
-    error: str = ""
-
-
-@dataclass(frozen=True)
-class GateOutcome:
-    """One gate command; `exit_code` is None when it never produced one."""
-
-    exit_code: int | None
-    timed_out: bool = False
-
-
-@dataclass(frozen=True)
-class Counts:
-    """A number per agent stage, plus landing attempts."""
-
-    implement: int = 0
-    simplify: int = 0
-    apply: int = 0
-    review: int = 0
-    fix: int = 0
-    land: int = 0
-
-    def get(self, name: AgentStage | Literal["land"]) -> int:
-        return getattr(self, name)
-
-    def bump(self, name: AgentStage | Literal["land"]) -> Counts:
-        return replace(self, **{name: self.get(name) + 1})
-
-
-# The recovery table (design section 5). Actions are tried in order, each once per step
-# (`fallback` once per route); when they are used up, the goal escalates as `cap_reached`.
-DEFAULT_RECOVERY: Mapping[FailureClass, tuple[Action, ...]] = {
-    "timeout": ("resume", "retry"),
-    "interrupted": ("resume", "retry"),
-    "provider": ("fallback", "wait_retry"),
-    "agent_error": ("retry",),
-    "invalid_result": ("retry",),
-    "gate_failed": ("fix",),
-    "merge_blocked": ("reland",),
-    "cap_reached": ("ask_model",),
-    "nonconvergent": ("ask_model",),
-    "red_line": ("stop",),
-    "contract_invalid": ("stop",),
-}
-
-
-@dataclass(frozen=True)
-class Policy:
-    """The recovery table and the guard limits; a run plan overrides them."""
-
-    recovery: Mapping[FailureClass, tuple[Action, ...]] = field(default_factory=dict)
-    # `STAGE_BUDGETS`, but one more review than fix rounds: the table reviews every fix.
-    # land: the PR loop after a refused merge, separate from the review-fix caps
-    # (bot-review-loop.md): each re-seal, and each fix run in it, spends one.
-    caps: Counts = Counts(**{**STAGE_BUDGETS, "review": STAGE_BUDGETS["fix"] + 1}, land=5)
-    fallbacks: Counts = Counts()  # `fallback_roles` entries per stage
-    simplify: SimplifyRule = 30
-    provider_wait_s: float = 300.0
-
-    def __post_init__(self) -> None:
-        # A plan may reorder or drop a row's actions, or ask the model instead. Red lines and
-        # broken contracts always stop, so no plan can retry past them.
-        for failure, actions in self.recovery.items():
-            if failure not in DEFAULT_RECOVERY:
-                raise ValueError(f"recovery: unknown failure class {failure!r}")
-            allowed = set(DEFAULT_RECOVERY[failure])
-            if failure not in ("red_line", "contract_invalid"):
-                allowed.add("ask_model")
-            if not actions or not allowed.issuperset(actions):
-                raise ValueError(
-                    f"recovery.{failure}: {list(actions)} must be a non-empty choice of "
-                    f"{sorted(allowed)}"
-                )
-
-    def actions(self, failure: FailureClass) -> tuple[Action, ...]:
-        return self.recovery.get(failure, DEFAULT_RECOVERY[failure])
-
-    @classmethod
-    def from_run_plan(cls, plan: Mapping[str, Any]) -> Policy:
-        """Overrides from a run plan: `budgets.rounds`, `fallback_roles` and `recovery`.
-
-        `plan_problem` does not accept a `recovery` key yet; wiring the kernel adds it.
-        """
-        rounds = (plan.get("budgets") or {}).get("rounds") or {}
-        caps = {stage: cap for stage, cap in rounds.items() if cap is not None}
-        caps.setdefault("review", caps.get("fix", cls.caps.fix) + 1)
-        routes = {
-            stage: len(role.get("fallback_roles") or ())
-            for stage, role in (plan.get("roles") or {}).items()
-        }
-        recovery = {name: tuple(actions) for name, actions in (plan.get("recovery") or {}).items()}
-        return cls(recovery=recovery, caps=replace(cls.caps, **caps), fallbacks=Counts(**routes))
-
-
-DEFAULT_POLICY = Policy()
-
-
-# Effects. `effect_id` (event seq and batch index) and `goal_id` are filled when issued.
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Effect:
-    effect_id: str = ""
-    goal_id: str = ""
-    wait_s: float = 0.0  # wait this long before running
-
-
-@dataclass(frozen=True, kw_only=True)
-class Step(_Effect):
-    """A mechanical step with no arguments of its own."""
-
-    kind: StepName
-
-
-@dataclass(frozen=True, kw_only=True)
-class Dispatch(_Effect):
-    kind: ClassVar[Literal["dispatch"]] = "dispatch"
-    stage: AgentStage
-    findings: tuple[Finding, ...] = ()
-    detail: str = ""  # gate output, merge blockers or the failed attempt's error
-    resume: str = ""  # session id to resume
-    route: int | None = None  # index into the stage's `fallback_roles`
-
-
-@dataclass(frozen=True, kw_only=True)
-class RunGates(_Effect):
-    kind: ClassVar[Literal["run_gates"]] = "run_gates"
-    final: bool = False
-
-
-@dataclass(frozen=True, kw_only=True)
-class AskModel(_Effect):
-    """The model picks `reslice`, `redesign` or `abandon`."""
-
-    kind: ClassVar[Literal["ask_model"]] = "ask_model"
-    failure: FailureClass
-    detail: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class Stop(_Effect):
-    """Tell the owner; it has no outcome event."""
-
-    kind: ClassVar[Literal["stop"]] = "stop"
-    failure: FailureClass
-    detail: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class GoalLanded(_Effect):
-    """The goal merged and its branch is reset; it has no outcome event."""
-
-    kind: ClassVar[Literal["goal_landed"]] = "goal_landed"
-
-
-type Effect = Step | Dispatch | RunGates | AskModel | Stop | GoalLanded
-
-
-# Events. `seq` grows monotonically; `at` is the event time in seconds.
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Event:
-    seq: int
-    at: float
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Outcome(_Event):
-    effect_id: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class GoalStarted(_Event):
-    kind: ClassVar[Literal["goal_started"]] = "goal_started"
-    goal: Goal
-
-
-@dataclass(frozen=True, kw_only=True)
-class NoReadyGoal(_Event):
-    kind: ClassVar[Literal["no_ready_goal"]] = "no_ready_goal"
-
-
-@dataclass(frozen=True, kw_only=True)
-class ContractOk(_Outcome):
-    kind: ClassVar[Literal["contract_ok"]] = "contract_ok"
-    simplify: SimplifyRule | None = None  # the contract's override
-
-
-@dataclass(frozen=True, kw_only=True)
-class RunDone(_Outcome):
-    """A finished run with a valid stage result."""
-
-    kind: ClassVar[Literal["run_done"]] = "run_done"
-    verdict: Verdict
-    summary: str = ""
-    findings: tuple[Finding, ...] = ()
-    overlap: tuple[str, ...] = ()  # paths outside the goal's scope
-
-
-@dataclass(frozen=True, kw_only=True)
-class GatesPassed(_Outcome):
-    kind: ClassVar[Literal["gates_passed"]] = "gates_passed"
-    increment: Increment
-    overlap: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class Failed(_Outcome):
-    """Any effect failed; `failure` was classified once, at the effect boundary."""
-
-    kind: ClassVar[Literal["failed"]] = "failed"
-    failure: FailureClass
-    detail: str = ""
-    session_id: str = ""
-
-
-@dataclass(frozen=True, kw_only=True)
-class MergeVerdict(_Outcome):
-    """`MERGE-OK` once the PR is merged; `MERGE-QUEUED` while it waits."""
-
-    kind: ClassVar[Literal["merge_verdict"]] = "merge_verdict"
-    verdict: MergeOutcome
-    blockers: tuple[Blocker, ...] = ()
-    detail: str = ""  # the thread, finding or check text a fix needs
-
-
-@dataclass(frozen=True, kw_only=True)
-class StepDone(_Outcome):
-    """A mechanical step with no result of its own succeeded."""
-
-    kind: ClassVar[Literal["step_done"]] = "step_done"
-
-
-@dataclass(frozen=True, kw_only=True)
-class ResetDone(_Outcome):
-    kind: ClassVar[Literal["reset_done"]] = "reset_done"
-
-
-@dataclass(frozen=True, kw_only=True)
-class RecoveryChosen(_Outcome):
-    kind: ClassVar[Literal["recovery_chosen"]] = "recovery_chosen"
-    choice: Choice
-
-
-@dataclass(frozen=True, kw_only=True)
-class Approved(_Event):
-    """The owner releases parked effects; the time they were held is not active cycle time."""
-
-    kind: ClassVar[Literal["approved"]] = "approved"
-    goal_id: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class OperatorResolved(_Event):
-    """The owner cleared a stop; the goal is queued again with its round counts."""
-
-    kind: ClassVar[Literal["operator_resolved"]] = "operator_resolved"
-    goal_id: str
-
-
-type Outcome = (
-    ContractOk | RunDone | GatesPassed | Failed | MergeVerdict | StepDone | ResetDone
-    | RecoveryChosen
-)
-type Event = GoalStarted | NoReadyGoal | Outcome | Approved | OperatorResolved
-
-
-@dataclass(frozen=True)
-class GoalState:
-    goal: Goal
-    started_at: float
-    stage: PipelineStage = "queued"
-    pending: tuple[Effect, ...] = ()  # issued or parked, and not yet answered
-    parked: bool = False
-    rounds: Counts = Counts()
-    tried: tuple[Action, ...] = ()  # recovery actions used by the current step
-    route: int = 0  # fallback routes used by the current step
-    fix_returns: Literal["review", "verify", "seal"] = "review"  # where a finished fix goes
-    landing: bool = False  # a merge was refused, so later fixes go straight back to landing
-    merged: bool = False
-    simplify: SimplifyRule | None = None  # the contract's override
-    skipped_simplify: str = ""  # why the simplify pass was skipped
-    findings: frozenset[str] = frozenset()  # keys of the last MUST_FIX review
-    open_counts: tuple[int, ...] = ()  # finding count of each MUST_FIX review
-    waited: float = 0.0  # seconds parked, stopped or queued; not active cycle time
-    waiting_since: float | None = None  # stopped, or a merge is queued or pending
-    updated_at: float = 0.0  # the last event applied to this goal
-    failure: FailureClass | None = None  # why the goal stopped or was dropped
-    detail: str = ""
-    choice: Choice | None = None
-
-
-@dataclass(frozen=True)
-class FactoryState:
-    status: Literal["idle", "running", "stopped", "drained"] = "idle"
-    current: str | None = None
-    goals: tuple[GoalState, ...] = ()  # every goal ever started, in start order
-    last_seq: int = 0
-
-    def goal(self, goal_id: str) -> GoalState | None:
-        return next((item for item in self.goals if item.goal.id == goal_id), None)
 
 
 # A transition's result. `None` effects mean the pending ones stay outstanding.
@@ -443,14 +95,28 @@ def parse_goal(path: str, text: str) -> Goal:
         line = oracle[0].strip()
         raise GoalError(f"{path}: Oracle header {line!r} must read `Oracle: required` or `none`")
     prerequisites: tuple[str, ...] = ()
-    if found := re.search(r"(?im)^[ \t*#-]*prerequisites?[ \t*]*:(.*)$", head):
-        value = found[1].strip(" \t*")
+    # A header line opens with the word, or labels an id list with it (`Hard prerequisites: 0003`);
+    # the H1 title is neither. A near miss is refused, never read as "no prerequisites".
+    near = (
+        r"(?i)[\W\d_]*(?:pre[-_ ]?req"
+        r"|(?:[a-z]+[ \t*]+){1,2}pre[-_ ]?req[^:]{0,30}:[ \t*]*(?:\d|none\b))"
+    )
+    body = [line.strip() for line in lines if line.strip()]
+    if body and body[0].startswith("# "):
+        del body[0]
+    declared = [line for line in body if re.match(near, line)]
+    if len(declared) > 1:
+        raise GoalError(f"{path}: more than one Prerequisite header: {declared}")
+    if declared:
+        found = re.fullmatch(r"(?i)[ \t*#-]*prerequisites?[ \t*]*:(.*)", declared[0])
+        value = found[1].strip(" \t*") if found else ""
         if value.lower() != "none":
-            prerequisites = tuple(part.strip() for part in value.split(","))
-            if not all(re.fullmatch(r"\d+", part) for part in prerequisites):
+            if not re.fullmatch(r"\d+(\s*,\s*\d+)*", value):
                 raise GoalError(
-                    f"{path}: Prerequisite header {value!r} is not `none` or a comma list of goal ids"
+                    f"{path}: Prerequisite header {declared[0]!r} is not `Prerequisite: none` "
+                    "or a comma list of goal ids"
                 )
+            prerequisites = tuple(part.strip() for part in value.split(","))
     return Goal(
         id=number[0],
         path=path,
@@ -474,13 +140,13 @@ def next_goal(goals: Iterable[Goal], state: FactoryState) -> Goal | None:
         if goal.status == "completed" or (is_archived(goal.path) and goal.status != "superseded")
     }
     landed |= {int(item.goal.id) for item in state.goals if item.stage == "completed"}
-    taken = {item.goal.id for item in state.goals if item.stage != "queued"}
+    taken = {int(item.goal.id) for item in state.goals if item.stage != "queued"}
     ready = [
         goal
         for goal in goals
         if goal.status == "ready"
         and not is_archived(goal.path)
-        and goal.id not in taken
+        and int(goal.id) not in taken
         and all(int(prerequisite) in landed for prerequisite in goal.prerequisites)
     ]
     return min(ready, key=lambda goal: (int(goal.id), goal.path), default=None)
@@ -548,13 +214,17 @@ def reduce(
         case OperatorResolved() if current and current.stage == "stopped":
             if event.goal_id != current.goal.id:
                 raise _no_transition(state, event, f"goal {event.goal_id} is not stopped")
-            resolved = replace(current, failure=None, detail="")
+            resolved = replace(current, failure=None, detail="", choice=None)
             if not current.merged:
                 return _put(state, replace(resolved, stage="queued")), ()
-            goal_state, effects = replace(resolved, stage="completed"), (GoalLanded(),)
+            landed = replace(resolved, stage="completed", resume_at=None)
+            goal_state, effects = landed, (GoalLanded(),)
         case Approved() if current and current.parked and event.goal_id == current.goal.id:
-            waited = current.waited + event.at - current.updated_at
-            released = replace(current, parked=False, waited=waited, updated_at=event.at)
+            # Parked time is not active time; a merge being polled already counts it as waiting.
+            idle_s = event.at - current.updated_at if current.waiting_since is None else 0.0
+            released = replace(
+                current, parked=False, waited=current.waited + idle_s, updated_at=event.at
+            )
             # `manual` approves one effect at a time; `supervised` releases the landing batch.
             held = current.pending[:1] if mode == "manual" else current.pending
             return _put(state, released), held
@@ -566,9 +236,8 @@ def reduce(
         case _:
             raise _no_transition(state, event)
     goal_state = replace(goal_state, updated_at=event.at)
-    if effects is None:  # the issued effects stay outstanding; `manual` parks before the next one
-        parked = mode == "manual" and isinstance(event, StepDone)
-        return _put(state, replace(goal_state, parked=parked)), ()
+    if effects is None:  # one step of the batch is done; `manual` parks before the next one
+        return _put(state, replace(goal_state, parked=mode == "manual")), ()
     entering_land = goal_state.stage == "land" and (current is None or current.stage != "land")
     park = mode == "manual" or (mode == "supervised" and entering_land)
     goal_state, effects = _issue(goal_state, effects, event, park=park)
@@ -644,9 +313,7 @@ def _start(state: FactoryState, event: GoalStarted) -> _Next:
     if prior is None:
         goal_state = GoalState(goal=goal, started_at=event.at)
     elif prior.stage == "queued":  # resolved after a stop: caps and cycle time are not reset
-        goal_state = replace(
-            prior, goal=goal, waited=_waited(prior, event.at), waiting_since=None, landing=False
-        )
+        goal_state = replace(prior, goal=goal, waited=_waited(prior, event.at), waiting_since=None)
     else:
         raise _no_transition(state, event, f"goal {goal.id} already ran ({prior.stage})")
     goal_state = replace(goal_state, stage="contract", tried=(), route=0)
@@ -702,11 +369,42 @@ def _outcome(goal_state: GoalState, event: Outcome, policy: Policy) -> _Next:
             return replace(_forward(goal_state), stage="completed"), (GoalLanded(),)
         case RecoveryChosen():
             assert isinstance(effect, AskModel)  # `_ANSWERS` checked the kind
-            dropped = replace(
-                goal_state, stage="dropped", choice=event.choice,
-                failure=effect.failure, detail=effect.detail,
-            )
-            return dropped, ()
+            return _chosen(goal_state, event, effect, policy)
+
+
+def _chosen(goal_state: GoalState, event: RecoveryChosen, ask: AskModel, policy: Policy) -> _Next:
+    """Drop the goal, run a justified retry within the caps, or stop it for the owner."""
+    choice, retry = event.choice, ask.retry
+    # A retry is justified only when it names what changes, and it never passes a cap.
+    if choice == "justified_retry" and event.detail and retry:
+        stage, batch = retry
+        if isinstance(run := batch[0], Dispatch):
+            detail = _joined(run.detail, event.detail)
+            again = replace(run, resume="", wait_s=0.0, route=None, detail=detail)
+            if not _refusal(goal_state, policy, event.at, run.stage):
+                return _dispatch(_forward(goal_state), policy, event.at, again)
+            retry = (stage, (again,))  # the owner's resume carries the change
+    if choice == "abandon":
+        return _drop(goal_state, ask.failure, ask.detail)
+    # The owner takes it from here. A rewritten contract is implemented afresh; otherwise the goal
+    # resumes `retry`, or an earlier point when only the contract check, which runs anyway, failed.
+    if choice in ("reslice", "redesign"):
+        goal_state = replace(goal_state, findings=frozenset(), open_counts=(), landing=False)
+        retry = None
+    elif retry and retry[0] == "contract":
+        retry = goal_state.resume_at
+    detail = _joined(f"the model chose {choice} after {ask.failure}: {ask.detail}", event.detail)
+    goal_state = replace(goal_state, choice=choice, pending=())
+    stopped, effects = _stop(goal_state, "contract_invalid", detail, event.at)
+    return replace(stopped, resume_at=retry), effects
+
+
+def _drop(goal_state: GoalState, failure: FailureClass, detail: str) -> _Next:
+    dropped = replace(
+        goal_state, stage="dropped", choice="abandon", failure=failure, detail=detail,
+        resume_at=None,
+    )
+    return dropped, ()
 
 
 def _forward(goal_state: GoalState) -> GoalState:
@@ -719,9 +417,31 @@ def _contract_ok(goal_state: GoalState, event: ContractOk, policy: Policy) -> _N
     if hours is not None and hours > MAX_FULL_CYCLE_HOURS:
         detail = f"Cycle Budget {hours:g}h exceeds {MAX_FULL_CYCLE_HOURS:g}h; reslice the goal"
         return _stop(goal_state, "contract_invalid", detail, event.at)
-    goal_state = replace(_forward(goal_state), simplify=event.simplify)
+    if goal_state.goal.requires_oracle and not event.oracle_frozen:
+        detail = "Oracle: required, but the goal has no frozen oracle"
+        return _stop(goal_state, "contract_invalid", detail, event.at)
+    interrupted = goal_state.resume_at
+    goal_state = replace(_forward(goal_state), simplify=event.simplify, resume_at=None)
+    if interrupted:
+        return _resume(goal_state, interrupted, policy, event.at)
+    # A restart with nothing to resume is a rewritten contract: the rounds spent stay counted and
+    # it gets a fresh allowance on top of them. On a first start both are zero.
+    goal_state = replace(goal_state, granted=goal_state.rounds)
     snapshot = Step(kind="snapshot_scope")
     return _dispatch(goal_state, policy, event.at, Dispatch(stage="implement"), before=(snapshot,))
+
+
+def _resume(goal_state: GoalState, interrupted: Interrupted, policy: Policy, at: float) -> _Next:
+    """Run the interrupted step again: a repeated run spends a round, a step keeps its batch."""
+    stage, batch = interrupted
+    goal_state = replace(goal_state, stage=stage)
+    first = batch[0]
+    if isinstance(first, Dispatch):
+        again = replace(first, resume="", wait_s=0.0, route=None)
+        return _dispatch(_grant(goal_state, policy, again.stage), policy, at, again)
+    if isinstance(first, RunGates) and first.final:  # the owner may have changed the tree
+        return _seal(goal_state)
+    return goal_state, tuple(replace(effect, wait_s=0.0) for effect in batch)
 
 
 def _run_done(goal_state: GoalState, event: RunDone, effect: Effect, policy: Policy) -> _Next:
@@ -754,12 +474,14 @@ def _run_done(goal_state: GoalState, event: RunDone, effect: Effect, policy: Pol
         return _dispatch(goal_state, policy, event.at, Dispatch(stage="review"))
     if stage in ("apply", "fix"):
         return _dispatch(goal_state, policy, event.at, Dispatch(stage="review"), before=commit)
-    if verdict == "APPROVE":
-        return _seal(goal_state)
+    if verdict == "APPROVE":  # it ends the run of reviews the nonconvergence guard compares
+        return _seal(replace(goal_state, findings=frozenset(), open_counts=()))
     return _must_fix(goal_state, event, policy)
 
 
-def _seal(goal_state: GoalState, *, before: tuple[Effect, ...] = ()) -> _Next:
+def _seal(
+    goal_state: GoalState, *, before: tuple[Effect, ...] = ()
+) -> tuple[GoalState, tuple[Effect, ...]]:
     seal = (*before, Step(kind="commit_seal"), RunGates(final=True))
     return replace(goal_state, stage="seal"), seal
 
@@ -770,12 +492,14 @@ def _must_fix(goal_state: GoalState, event: RunDone, policy: Policy) -> _Next:
     repeated = sorted(goal_state.findings & keys)
     counts = (*goal_state.open_counts, len(event.findings))
     goal_state = replace(goal_state, findings=keys, open_counts=counts, fix_returns="review")
-    if repeated:
-        return _escalate(goal_state, "nonconvergent", f"repeated findings: {'; '.join(repeated)}")
-    if len(counts) >= 3 and counts[-3] <= counts[-2] <= counts[-1]:
-        detail = f"open findings did not drop over two fix rounds: {counts[-3:]}"
-        return _escalate(goal_state, "nonconvergent", detail)
     dispatch = Dispatch(stage="fix", findings=event.findings)
+    detail = ""
+    if repeated:
+        detail = f"repeated findings: {'; '.join(repeated)}"
+    elif len(counts) >= 3 and counts[-3] <= counts[-2] <= counts[-1]:
+        detail = f"open findings did not drop over two fix rounds: {counts[-3:]}"
+    if detail:
+        return _escalate(goal_state, "nonconvergent", detail, retry=("fix", (dispatch,)))
     return _dispatch(goal_state, policy, event.at, dispatch)
 
 
@@ -799,8 +523,10 @@ def _merge_verdict(goal_state: GoalState, event: MergeVerdict, policy: Policy) -
     if event.verdict == "MERGE-OK":
         steps = (Step(kind="close"), Step(kind="reset_branch"))
         return replace(_forward(goal_state), stage="reset", merged=True), steps
-    if event.verdict == "MERGE-QUEUED" or set(event.blockers) == {"pending"}:
-        return replace(goal_state, waiting_since=event.at), None
+    queued = event.verdict == "MERGE-QUEUED" or set(event.blockers) == {"pending"}
+    if queued or "base_red" in event.blockers:  # a red base stops the line until it is green
+        poll = Step(kind="pr_land", wait_s=policy.merge_wait_s)
+        return replace(_forward(goal_state), waiting_since=event.at), (poll,)
     blockers = frozenset(event.blockers) - {"pending"}
     detail = f"merge blocked: {', '.join(event.blockers) or 'no reason'}"
     detail = f"{detail}\n{event.detail}" if event.detail else detail
@@ -811,11 +537,14 @@ def _merge_verdict(goal_state: GoalState, event: MergeVerdict, policy: Policy) -
     if "base" not in blockers and blockers & {"thread", "review", "checks"}:
         fixing = replace(goal_state, fix_returns="seal")  # then `pr_land` again
         return _dispatch(fixing, policy, event.at, Dispatch(stage="fix", detail=detail))
-    if goal_state.rounds.land >= policy.caps.land:
-        return _escalate(goal_state, "cap_reached", f"land round cap {policy.caps.land}: {detail}")
-    goal_state = replace(goal_state, rounds=goal_state.rounds.bump("land"))
     # A new base needs a new seal and gates on the new head.
-    return _seal(goal_state, before=(Step(kind="rebase"),) if "base" in blockers else ())
+    before = (Step(kind="rebase"),) if "base" in blockers else ()
+    sealing, batch = _seal(goal_state, before=before)
+    cap = _cap(goal_state, policy, "land")
+    if goal_state.rounds.land >= cap:
+        detail = f"land round cap {cap}: {detail}"
+        return _escalate(goal_state, "cap_reached", detail, retry=("seal", batch))
+    return replace(sealing, rounds=sealing.rounds.bump("land")), batch
 
 
 def _recover(goal_state: GoalState, event: Failed, effect: Effect, policy: Policy) -> _Next:
@@ -861,8 +590,7 @@ def _recovery(goal_state: GoalState, event: Failed, effect: Effect, policy: Poli
             again = replace(effect, resume=event.session_id, wait_s=0.0)
             return _dispatch(used, policy, event.at, again)
         elif action == "retry":
-            appended = "\n".join(filter(None, (effect.detail, detail)))
-            again = replace(effect, resume="", wait_s=0.0, detail=appended)
+            again = replace(effect, resume="", wait_s=0.0, detail=_joined(effect.detail, detail))
             return _dispatch(used, policy, event.at, again)
         elif action == "wait_retry":
             again = replace(effect, resume="", wait_s=policy.provider_wait_s)
@@ -883,11 +611,57 @@ def _ask_failed(
         return goal_state, (again,)
     if "retry" not in goal_state.tried:
         return replace(goal_state, tried=("retry",)), (again,)
-    dropped = replace(
-        goal_state, stage="dropped", choice="abandon", failure=ask.failure,
-        detail=f"ask_model failed ({failure}): {ask.detail}",
-    )
-    return dropped, ()
+    return _drop(goal_state, ask.failure, f"ask_model failed ({failure}): {ask.detail}")
+
+
+def _joined(*parts: str) -> str:
+    return "\n".join(filter(None, parts))
+
+
+def _cap(goal_state: GoalState, policy: Policy, name: AgentStage | Literal["land"]) -> int:
+    return policy.caps.get(name) + goal_state.granted.get(name)
+
+
+def _spends(goal_state: GoalState, stage: AgentStage) -> AgentStage | Literal["land"]:
+    """The counter a run spends: a fix in the PR loop spends a land round, not a `fix` round."""
+    return "land" if stage == "fix" and goal_state.fix_returns == "seal" else stage
+
+
+def _short_of(
+    goal_state: GoalState, policy: Policy, stage: AgentStage, counted: bool = True
+) -> AgentStage | Literal["land"] | None:
+    """The counter with no round left for a run of `stage`, or None."""
+    spends = _spends(goal_state, stage)
+    if counted and goal_state.rounds.get(spends) >= _cap(goal_state, policy, spends):
+        return spends
+    # A fix also needs the review that follows it, and retried reviews can use that round up.
+    if stage == "fix" and goal_state.fix_returns == "review":
+        if goal_state.rounds.review >= _cap(goal_state, policy, "review"):
+            return "review"
+    return None
+
+
+def _refusal(
+    goal_state: GoalState, policy: Policy, at: float, stage: AgentStage, counted: bool = True
+) -> str:
+    """Why the cycle cap or a round cap refuses a run of `stage`, or ""."""
+    hours = _active_hours(goal_state, at)
+    if hours >= MAX_FULL_CYCLE_HOURS:
+        return f"{hours:.1f}h active reaches the {MAX_FULL_CYCLE_HOURS:g}h cycle cap"
+    short = _short_of(goal_state, policy, stage, counted)
+    if short is None:
+        return ""
+    reached = f"{short} round cap {_cap(goal_state, policy, short)} reached"
+    if short == _spends(goal_state, stage):
+        return reached
+    return f"{reached}, so a fix could not be reviewed"
+
+
+def _grant(goal_state: GoalState, policy: Policy, stage: AgentStage) -> GoalState:
+    """The owner's answer covers the rounds the restarted step lacks; no counter is reset."""
+    while short := _short_of(goal_state, policy, stage):
+        goal_state = replace(goal_state, granted=goal_state.granted.bump(short))
+    return goal_state
 
 
 def _dispatch(
@@ -900,33 +674,35 @@ def _dispatch(
     counted: bool = True,
 ) -> _Next:
     """Issue one agent run behind the cycle and round caps. Provider reroutes spend no round."""
-    stage, rounds, caps = dispatch.stage, goal_state.rounds, policy.caps
-    # A fix in the PR loop spends a land round, not one of the authoring `fix` rounds.
-    spends = "land" if stage == "fix" and goal_state.fix_returns == "seal" else stage
-    hours = _active_hours(goal_state, at)
-    refusal = ""
-    if hours >= MAX_FULL_CYCLE_HOURS:
-        refusal = f"{hours:.1f}h active reaches the {MAX_FULL_CYCLE_HOURS:g}h cycle cap"
-    elif counted and rounds.get(spends) >= caps.get(spends):
-        refusal = f"{spends} round cap {caps.get(spends)} reached"
-    elif stage == "fix" and goal_state.fix_returns == "review" and rounds.review >= caps.review:
-        # Retried reviews can use up the round this fix would need.
-        refusal = f"review round cap {caps.review} reached, so a fix could not be reviewed"
-    if refusal:
-        return _escalate(goal_state, "cap_reached", refusal, before=before)
+    stage = dispatch.stage
+    if refusal := _refusal(goal_state, policy, at, stage, counted):
+        retry = (stage, (dispatch,))
+        return _escalate(goal_state, "cap_reached", refusal, before=before, retry=retry)
     if counted:
-        goal_state = replace(goal_state, rounds=rounds.bump(spends))
+        goal_state = replace(goal_state, rounds=goal_state.rounds.bump(_spends(goal_state, stage)))
     return replace(goal_state, stage=stage), (*before, dispatch)
 
 
 def _escalate(
-    goal_state: GoalState, failure: FailureClass, detail: str, *, before: tuple[Effect, ...] = ()
+    goal_state: GoalState,
+    failure: FailureClass,
+    detail: str,
+    *,
+    before: tuple[Effect, ...] = (),
+    retry: Interrupted | None = None,
 ) -> _Next:
-    """Ask the model for a recovery; the goal stays at the stage that needs it."""
-    return _forward(goal_state), (*before, AskModel(failure=failure, detail=detail))
+    """Ask the model for a recovery; the goal stays at the stage that needs it.
+
+    `retry` is what an owner resumes, by default the pending batch that could not go on.
+    """
+    retry = retry or (goal_state.stage, goal_state.pending)
+    ask = AskModel(failure=failure, detail=detail, retry=retry)
+    return _forward(goal_state), (*before, ask)
 
 
 def _stop(goal_state: GoalState, failure: FailureClass, detail: str, at: float) -> _Next:
+    if goal_state.pending and goal_state.stage != "contract":  # else an earlier point stays
+        goal_state = replace(goal_state, resume_at=(goal_state.stage, goal_state.pending))
     stopped = replace(
         _forward(goal_state), stage="stopped", failure=failure, detail=detail, waiting_since=at
     )

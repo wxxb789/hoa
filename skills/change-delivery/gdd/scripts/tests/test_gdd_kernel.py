@@ -9,13 +9,46 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, TypedDict, Unpack, get_args, get_origin
 
 import pytest
-from gdd_kernel import (
+from gdd_kernel import reduce, replay
+from gdd_kernel_support import (
+    ASK,
+    CLEANUP,
+    F1,
+    F2,
+    F3,
+    FINAL,
+    GOAL,
+    HOUR,
+    LANDING,
+    MODES,
+    NOW,
+    SEAL,
+    SEQ,
+    T0,
+    answer,
+    ask,
+    assert_effects,
+    at_stage,
+    bare,
+    done,
+    failed,
+    gates,
+    idle,
+    merge,
+    run,
+    step,
+    stop,
+    tell,
+    verdict,
+)
+from gdd_kernel_types import (
     DEFAULT_POLICY,
     Action,
     AgentStage,
     Approved,
     AskModel,
     Blocker,
+    Choice,
     ContractOk,
     Counts,
     Dispatch,
@@ -24,7 +57,6 @@ from gdd_kernel import (
     Failed,
     FailureClass,
     FactoryState,
-    Finding,
     GatesPassed,
     Goal,
     GoalLanded,
@@ -46,123 +78,8 @@ from gdd_kernel import (
     SimplifyRule,
     Step,
     StepDone,
-    StepName,
     Stop,
-    Verdict,
-    reduce,
-    replay,
 )
-
-GOAL = Goal("0001", "docs/goals/0001-first.md", "ready", (), 4.0, False)
-T0 = 1000.0
-NOW = T0 + 60
-HOUR = 3600.0
-SEQ = 10
-MODES: tuple[Mode, ...] = ("auto", "supervised", "manual")
-
-
-def step(kind: StepName, wait_s: float = 0.0) -> Step:
-    return Step(kind=kind, wait_s=wait_s)
-
-
-def run(stage: AgentStage, **fields: object) -> Dispatch:
-    return replace(Dispatch(stage=stage), **fields)
-
-
-def ask(failure: FailureClass, detail: str) -> AskModel:
-    return AskModel(failure=failure, detail=detail)
-
-
-def stop(failure: FailureClass, detail: str) -> Stop:
-    return Stop(failure=failure, detail=detail)
-
-
-def finding(name: str) -> Finding:
-    return Finding("F1", "P1", f"{name}:3", "wrong", None, f"{name}|wrong")
-
-
-FINAL = RunGates(final=True)
-SEAL = (step("commit_seal"), FINAL)
-LANDING = (step("push"), step("open_pr"), step("pr_land"))
-CLEANUP = (step("close"), step("reset_branch"))
-ASK = ask("cap_reached", "d")
-F1, F2, F3 = finding("a.py"), finding("b.py"), finding("c.py")
-
-
-def batch(*effects: Effect) -> tuple[Effect, ...]:
-    """Effects as the reducer issued them with event `SEQ`."""
-    return tuple(replace(e, effect_id=f"{SEQ}.{i}", goal_id="0001") for i, e in enumerate(effects))
-
-
-def bare(effects: tuple[Effect, ...]) -> tuple[Effect, ...]:
-    return tuple(replace(effect, effect_id="", goal_id="") for effect in effects)
-
-
-def assert_effects(actual: tuple[Effect, ...], expected: tuple[Effect, ...]) -> None:
-    """A `stop` or `ask_model` reason must carry the expected text; all else must be equal."""
-    assert len(actual) == len(expected), actual
-    for got, want in zip(bare(actual), expected, strict=True):
-        if isinstance(want, (Stop, AskModel)) and isinstance(got, (Stop, AskModel)):
-            assert want.detail in got.detail
-            got = replace(got, detail=want.detail)
-        assert got == want
-
-
-def at_stage(
-    stage: PipelineStage, *effects: Effect, goal: Goal = GOAL, **fields: object
-) -> FactoryState:
-    """A factory whose current goal is at `stage`, waiting for `effects`."""
-    goal_state = replace(GoalState(goal, T0, stage=stage, pending=batch(*effects)), **fields)
-    status = "stopped" if stage == "stopped" else "running"
-    return FactoryState(status=status, current=goal.id, goals=(goal_state,), last_seq=SEQ)
-
-
-def idle(stage: PipelineStage, **fields: object) -> FactoryState:
-    """An idle factory that already knows the goal."""
-    goal_state = replace(GoalState(GOAL, T0, stage=stage), **fields)
-    return FactoryState(goals=(goal_state,), last_seq=SEQ)
-
-
-def answer[E](make: Callable[..., E], at: float = NOW, effect: int = 0, **fields: object) -> E:
-    """The outcome of the pending effect number `effect`."""
-    return make(seq=SEQ + 1, at=at, effect_id=f"{SEQ}.{effect}", **fields)
-
-
-def tell[E](make: Callable[..., E], at: float = NOW, **fields: object) -> E:
-    return make(seq=SEQ + 1, at=at, **fields)
-
-
-def done(
-    *, findings: tuple[Finding, ...] = (), overlap: tuple[str, ...] = (), effect: int = 0
-) -> RunDone:
-    return answer(RunDone, effect=effect, verdict="DONE", findings=findings, overlap=overlap)
-
-
-def verdict(value: Verdict, *, findings: tuple[Finding, ...] = (), summary: str = "") -> RunDone:
-    return answer(RunDone, verdict=value, findings=findings, summary=summary)
-
-
-def gates(
-    lines: int = 80,
-    *,
-    human_code: bool = True,
-    mechanical: bool = False,
-    overlap: tuple[str, ...] = (),
-) -> GatesPassed:
-    increment = Increment(lines, human_code, mechanical)
-    return answer(GatesPassed, increment=increment, overlap=overlap)
-
-
-def failed(
-    failure: FailureClass, detail: str = "", *, session_id: str = "", at: float = NOW
-) -> Failed:
-    return answer(Failed, at=at, failure=failure, detail=detail, session_id=session_id)
-
-
-def merge(
-    value: MergeOutcome, *blockers: Blocker, detail: str = "", effect: int = 0
-) -> MergeVerdict:
-    return answer(MergeVerdict, effect=effect, verdict=value, blockers=blockers, detail=detail)
 
 
 @dataclass(frozen=True)
@@ -185,6 +102,16 @@ LAND = at_stage("land", step("pr_land"))
 PUSH = at_stage("land", *LANDING)
 RESET = at_stage("reset", *CLEANUP, merged=True)
 ASKING = at_stage("review", ASK)
+ASKING_REVIEW = at_stage(
+    "review",
+    replace(ASK, retry=("review", (run("review"),))),
+    rounds=Counts(review=1),
+)
+ASKING_AT_CAP = at_stage(
+    "review", replace(ASK, retry=("review", (run("review"),))), rounds=Counts(review=3)
+)
+POLL = step("pr_land", wait_s=60.0)
+ORACLE_GOAL = replace(GOAL, requires_oracle=True)
 FALLBACKS = Policy(fallbacks=Counts(implement=2))
 ROOMY = Policy(caps=Counts(5, 5, 5, 5, 5, 5))
 
@@ -235,6 +162,16 @@ TRANSITIONS = [
         at_stage("contract", step("check_contract"), goal=replace(GOAL, cycle_budget_hours=36.0)),
         answer(ContractOk), "stopped",
         (stop("contract_invalid", "36h"),)),
+    Row("a budget of exactly 24h is allowed",
+        at_stage("contract", step("check_contract"), goal=replace(GOAL, cycle_budget_hours=24.0)),
+        answer(ContractOk), "implement", (step("snapshot_scope"), run("implement"))),
+    Row("a required oracle that is not frozen",
+        at_stage("contract", step("check_contract"), goal=ORACLE_GOAL), answer(ContractOk),
+        "stopped", (stop("contract_invalid", "frozen oracle"),)),
+    Row("a required oracle that is frozen",
+        at_stage("contract", step("check_contract"), goal=ORACLE_GOAL),
+        answer(ContractOk, oracle_frozen=True), "implement",
+        (step("snapshot_scope"), run("implement"))),
     Row("24h of active work", CONTRACT, answer(ContractOk, at=T0 + 24 * HOUR), "contract",
         (step("snapshot_scope"), ask("cap_reached", "24h cycle cap"))),
     Row("waiting time is not active time", at_stage("contract", step("check_contract"), waited=HOUR),
@@ -277,6 +214,13 @@ TRANSITIONS = [
     Row("must fix", REVIEW, verdict("MUST_FIX", findings=(F1,)), "fix",
         (run("fix", findings=(F1,)),),
         {"findings": frozenset({F1.key}), "open_counts": (1,), "rounds": Counts(review=1, fix=1)}),
+    Row("approval ends the compared reviews",
+        at_stage("review", run("review"), findings=frozenset({F1.key}), open_counts=(1,)),
+        verdict("APPROVE"), "seal", SEAL, {"findings": frozenset(), "open_counts": ()}),
+    Row("a review fix is reviewed after an earlier gate fix",
+        at_stage("review", run("review"), fix_returns="verify"),
+        verdict("MUST_FIX", findings=(F1,)), "fix", (run("fix", findings=(F1,)),),
+        {"fix_returns": "review"}),
     Row("must fix without findings", REVIEW, verdict("MUST_FIX"), "review",
         (run("review", detail="review returned MUST_FIX with 0 findings"),)),
     Row("a review cannot say done", REVIEW, done(), "review",
@@ -317,6 +261,14 @@ TRANSITIONS = [
     # Seal, land and reset.
     Row("final gates pass", at_stage("seal", FINAL), gates(), "land", LANDING, lands=True),
     Row("merged", LAND, merge("MERGE-OK"), "reset", CLEANUP, {"merged": True}),
+    Row("a queued merge is polled again", LAND, merge("MERGE-QUEUED"), "land", (POLL,),
+        {"waiting_since": NOW, "rounds": Counts()}),
+    Row("pending checks are polled again", LAND, merge("BLOCKED", "pending"), "land", (POLL,),
+        {"waiting_since": NOW}),
+    Row("a red base stops the line", LAND, merge("BLOCKED", "base_red"), "land", (POLL,),
+        {"waiting_since": NOW, "rounds": Counts()}),
+    Row("a red base waits before anything is fixed", LAND,
+        merge("BLOCKED", "base_red", "thread", "other"), "land", (POLL,)),
     Row("base behind", LAND, merge("BLOCKED", "base"), "seal", (step("rebase"), *SEAL),
         {"landing": True, "rounds": Counts(land=1)}),
     Row("base behind with an open thread", LAND, merge("BLOCKED", "thread", "base"), "seal",
@@ -349,8 +301,28 @@ TRANSITIONS = [
         tell(OperatorResolved, goal_id="0001"), "queued", (), {"failure": None}),
     Row("operator resolves a stop after the merge", at_stage("stopped", merged=True),
         tell(OperatorResolved, goal_id="0001"), "completed", (GoalLanded(),)),
-    Row("the model reslices", ASKING, answer(RecoveryChosen, choice="reslice"), "dropped", (),
-        {"choice": "reslice", "failure": "cap_reached", "detail": "d"}),
+    Row("the model abandons", ASKING, answer(RecoveryChosen, choice="abandon"), "dropped", (),
+        {"choice": "abandon", "failure": "cap_reached", "detail": "d"}),
+    Row("the model reslices", ASKING_REVIEW, answer(RecoveryChosen, choice="reslice"), "stopped",
+        (stop("contract_invalid", "chose reslice after cap_reached: d"),),
+        {"choice": "reslice", "resume_at": None}),
+    Row("the model redesigns", ASKING_REVIEW, answer(RecoveryChosen, choice="redesign"),
+        "stopped", (stop("contract_invalid", "chose redesign"),),
+        {"choice": "redesign", "resume_at": None}),
+    Row("the model wants the contract clarified", ASKING_REVIEW,
+        answer(RecoveryChosen, choice="clarify"), "stopped",
+        (stop("contract_invalid", "chose clarify"),),
+        {"choice": "clarify", "resume_at": ("review", (run("review"),))}),
+    Row("a justified retry runs again", ASKING_REVIEW,
+        answer(RecoveryChosen, choice="justified_retry", detail="one rule for both paths"),
+        "review", (run("review", detail="one rule for both paths"),),
+        {"rounds": Counts(review=2)}),
+    Row("a justified retry past a cap needs the owner", ASKING_AT_CAP,
+        answer(RecoveryChosen, choice="justified_retry", detail="one rule"), "stopped",
+        (stop("contract_invalid", "chose justified_retry"),), {"rounds": Counts(review=3)}),
+    Row("a retry that names no change needs the owner", ASKING_REVIEW,
+        answer(RecoveryChosen, choice="justified_retry"), "stopped",
+        (stop("contract_invalid", "chose justified_retry"),)),
 ]
 
 RECOVERY = [
@@ -490,32 +462,39 @@ def test_transition(row: Row, mode: Mode) -> None:
 
 
 @pytest.mark.parametrize(
-    ("before", "event", "left", "step_finished"),
-    [
-        (PUSH, answer(StepDone), LANDING[1:], True),
-        (RESET, answer(StepDone), CLEANUP[1:], True),
-        (LAND, merge("MERGE-QUEUED"), (step("pr_land"),), False),
-        (LAND, merge("BLOCKED", "pending"), (step("pr_land"),), False),
-    ],
-    ids=["step of a batch", "close", "merge queued", "checks pending"],
+    ("before", "left"), [(PUSH, LANDING[1:]), (RESET, CLEANUP[1:])], ids=["push", "close"]
 )
 @pytest.mark.parametrize("mode", MODES)
-def test_outstanding_effects_stay(
-    before: FactoryState,
-    event: Event,
-    left: tuple[Effect, ...],
-    step_finished: bool,
-    mode: Mode,
+def test_a_finished_step_leaves_the_rest_of_its_batch(
+    before: FactoryState, left: tuple[Effect, ...], mode: Mode
 ) -> None:
-    state, effects = reduce(before, event, DEFAULT_POLICY, mode)
+    state, effects = reduce(before, answer(StepDone), DEFAULT_POLICY, mode)
     goal_state = state.goals[0]
     assert effects == ()
     assert bare(goal_state.pending) == left
-    # `manual` parks before the next effect of the batch; a queued merge only waits.
-    assert goal_state.parked is (step_finished and mode == "manual")
-    if not step_finished:
-        later = MergeVerdict(seq=SEQ + 2, at=NOW + HOUR, effect_id=f"{SEQ}.0", verdict="MERGE-OK")
-        assert reduce(state, later, DEFAULT_POLICY, mode)[0].goals[0].waited == HOUR
+    assert goal_state.parked is (mode == "manual")  # `manual` parks before the next one
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_merge_poll_is_a_new_effect_with_one_outcome(mode: Mode) -> None:
+    state, effects = reduce(LAND, merge("MERGE-QUEUED"), DEFAULT_POLICY, mode)
+    poll = state.goals[0].pending[0]
+    assert (poll.kind, poll.effect_id, poll.wait_s) == ("pr_land", f"{SEQ + 1}.0", 60.0)
+    assert bare(effects) == (() if mode == "manual" else (POLL,))
+    again = MergeVerdict(seq=SEQ + 2, at=NOW, effect_id=f"{SEQ}.0", verdict="MERGE-OK")
+    with pytest.raises(KernelError, match="does not answer"):  # the first id is answered
+        reduce(state, again, DEFAULT_POLICY, mode)
+    approved_at, seq = NOW + HOUR, SEQ + 2
+    if mode == "manual":
+        state, effects = reduce(
+            state, Approved(seq=seq, at=approved_at, goal_id="0001"), DEFAULT_POLICY, mode
+        )
+        assert bare(effects) == (POLL,)
+        seq += 1
+    merged = MergeVerdict(seq=seq, at=NOW + 2 * HOUR, effect_id=poll.effect_id, verdict="MERGE-OK")
+    goal_state = reduce(state, merged, DEFAULT_POLICY, mode)[0].goals[0]
+    # Polling is not active time, and time parked while polling is counted only once.
+    assert (goal_state.stage, goal_state.waited) == ("reset", 2 * HOUR)
 
 
 def drive(state: FactoryState, event: Event, mode: Mode) -> tuple[GoalState, tuple[Effect, ...]]:
@@ -656,6 +635,9 @@ def random_event(rng: random.Random, state: FactoryState, seq: int, at: float) -
     """A mostly plausible next event, with failures and refusals mixed in."""
     current = state.goal(state.current) if state.current else None
     if current is None:
+        queued = [item.goal for item in state.goals if item.stage == "queued"]
+        if queued and rng.random() < 0.8:
+            return GoalStarted(seq=seq, at=at, goal=queued[0])
         if rng.random() < 0.1:
             return NoReadyGoal(seq=seq, at=at)
         number = f"{rng.randrange(1, 60):04d}"
@@ -705,7 +687,8 @@ def respond_to(
         case Step(kind="reset_branch"):
             return ResetDone(**head)
         case AskModel():
-            return RecoveryChosen(choice="reslice", **head)
+            choice = rng.choice(members(Choice))
+            return RecoveryChosen(choice=choice, detail=rng.choice(("", "new rule")), **head)
     return StepDone(**head)
 
 
@@ -740,8 +723,12 @@ def test_random_runs_are_pure_replayable_and_within_bounds(seed: int) -> None:
             assert current is (goal_state.stage not in ("queued", "completed", "dropped"))
             assert bool(goal_state.pending) is (current and goal_state.stage != "stopped")
             assert not (goal_state.parked and mode == "auto")
+            assert goal_state.resume_at is None or goal_state.stage in (
+                "contract", "stopped", "queued"
+            )
             for name in ("implement", "simplify", "apply", "review", "fix", "land"):
-                assert goal_state.rounds.get(name) <= policy.caps.get(name)
+                cap = policy.caps.get(name) + goal_state.granted.get(name)
+                assert goal_state.rounds.get(name) <= cap
     assert state.goals
     assert len(issued) == len(set(issued))
     assert replay(log, policy, mode) == state == replay(tuple(log), policy, mode)

@@ -1,0 +1,145 @@
+"""Builders for `gdd_kernel` tests: states, events and the effects they should produce."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+
+from gdd_kernel_types import (
+    AgentStage,
+    AskModel,
+    Blocker,
+    Dispatch,
+    Effect,
+    FactoryState,
+    Failed,
+    FailureClass,
+    Finding,
+    GatesPassed,
+    Goal,
+    GoalState,
+    Increment,
+    MergeOutcome,
+    MergeVerdict,
+    Mode,
+    PipelineStage,
+    RunDone,
+    RunGates,
+    Step,
+    StepName,
+    Stop,
+    Verdict,
+)
+
+GOAL = Goal("0001", "docs/goals/0001-first.md", "ready", (), 4.0, False)
+T0 = 1000.0
+NOW = T0 + 60
+HOUR = 3600.0
+SEQ = 10
+MODES: tuple[Mode, ...] = ("auto", "supervised", "manual")
+
+
+def step(kind: StepName, wait_s: float = 0.0) -> Step:
+    return Step(kind=kind, wait_s=wait_s)
+
+
+def run(stage: AgentStage, **fields: object) -> Dispatch:
+    return replace(Dispatch(stage=stage), **fields)
+
+
+def ask(failure: FailureClass, detail: str) -> AskModel:
+    return AskModel(failure=failure, detail=detail)
+
+
+def stop(failure: FailureClass, detail: str) -> Stop:
+    return Stop(failure=failure, detail=detail)
+
+
+def finding(name: str) -> Finding:
+    return Finding("F1", "P1", f"{name}:3", "wrong", None, f"{name}|wrong")
+
+
+FINAL = RunGates(final=True)
+SEAL = (step("commit_seal"), FINAL)
+LANDING = (step("push"), step("open_pr"), step("pr_land"))
+CLEANUP = (step("close"), step("reset_branch"))
+ASK = ask("cap_reached", "d")
+F1, F2, F3 = finding("a.py"), finding("b.py"), finding("c.py")
+
+
+def batch(*effects: Effect) -> tuple[Effect, ...]:
+    """Effects as the reducer issued them with event `SEQ`."""
+    return tuple(replace(e, effect_id=f"{SEQ}.{i}", goal_id="0001") for i, e in enumerate(effects))
+
+
+def bare(effects: tuple[Effect, ...]) -> tuple[Effect, ...]:
+    return tuple(replace(effect, effect_id="", goal_id="") for effect in effects)
+
+
+def assert_effects(actual: tuple[Effect, ...], expected: tuple[Effect, ...]) -> None:
+    """A `stop` or `ask_model` reason must carry the expected text; all else must be equal."""
+    assert len(actual) == len(expected), actual
+    for got, want in zip(bare(actual), expected, strict=True):
+        if isinstance(want, (Stop, AskModel)) and isinstance(got, (Stop, AskModel)):
+            assert want.detail in got.detail
+            got = replace(got, detail=want.detail)
+        if isinstance(want, AskModel) and isinstance(got, AskModel) and want.retry is None:
+            got = replace(got, retry=None)
+        assert got == want
+
+
+def at_stage(
+    stage: PipelineStage, *effects: Effect, goal: Goal = GOAL, **fields: object
+) -> FactoryState:
+    """A factory whose current goal is at `stage`, waiting for `effects`."""
+    goal_state = replace(GoalState(goal, T0, stage=stage, pending=batch(*effects)), **fields)
+    status = "stopped" if stage == "stopped" else "running"
+    return FactoryState(status=status, current=goal.id, goals=(goal_state,), last_seq=SEQ)
+
+
+def idle(stage: PipelineStage, **fields: object) -> FactoryState:
+    """An idle factory that already knows the goal."""
+    goal_state = replace(GoalState(GOAL, T0, stage=stage), **fields)
+    return FactoryState(goals=(goal_state,), last_seq=SEQ)
+
+
+def answer[E](make: Callable[..., E], at: float = NOW, effect: int = 0, **fields: object) -> E:
+    """The outcome of the pending effect number `effect`."""
+    return make(seq=SEQ + 1, at=at, effect_id=f"{SEQ}.{effect}", **fields)
+
+
+def tell[E](make: Callable[..., E], at: float = NOW, **fields: object) -> E:
+    return make(seq=SEQ + 1, at=at, **fields)
+
+
+def done(
+    *, findings: tuple[Finding, ...] = (), overlap: tuple[str, ...] = (), effect: int = 0
+) -> RunDone:
+    return answer(RunDone, effect=effect, verdict="DONE", findings=findings, overlap=overlap)
+
+
+def verdict(value: Verdict, *, findings: tuple[Finding, ...] = (), summary: str = "") -> RunDone:
+    return answer(RunDone, verdict=value, findings=findings, summary=summary)
+
+
+def gates(
+    lines: int = 80,
+    *,
+    human_code: bool = True,
+    mechanical: bool = False,
+    overlap: tuple[str, ...] = (),
+) -> GatesPassed:
+    increment = Increment(lines, human_code, mechanical)
+    return answer(GatesPassed, increment=increment, overlap=overlap)
+
+
+def failed(
+    failure: FailureClass, detail: str = "", *, session_id: str = "", at: float = NOW
+) -> Failed:
+    return answer(Failed, at=at, failure=failure, detail=detail, session_id=session_id)
+
+
+def merge(
+    value: MergeOutcome, *blockers: Blocker, detail: str = "", effect: int = 0
+) -> MergeVerdict:
+    return answer(MergeVerdict, effect=effect, verdict=value, blockers=blockers, detail=detail)
