@@ -48,11 +48,11 @@ every 2 s. After this goal the same fold also records:
    absent.
 2. **Judging artifacts:**
    - A runner test feeds each route's committed fixture stream
-     (`skills/gdd/gdd/scripts/tests/fixtures/<route>.ok.ndjson`) through a fake agent and reads
+     (`skills/change-delivery/gdd/scripts/tests/fixtures/<route>.ok.ndjson`) through a fake agent and reads
      `state.json` before and after a tool-end line. Some fixtures hold no tool event (Copilot,
      Omo) or only completed calls (OpenCode). For those routes the test asserts an empty open tool
      and finds the calls in activity.
-   - The test schema (`skills/gdd/gdd/scripts/tests/state.schema.json`) accepts the new fields and
+   - The test schema (`skills/change-delivery/gdd/scripts/tests/state.schema.json`) accepts the new fields and
      still rejects unknown ones.
    - The transport reference documents each field, the bound, and where `tail` reads from.
    - The PR lists every behaviour change.

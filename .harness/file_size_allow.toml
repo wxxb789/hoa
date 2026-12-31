@@ -9,15 +9,15 @@
 #   reason  one line
 #   due     YYYY-MM-DD (TOML date, unquoted)
 
-[allow."skills/gdd/gdd/scripts/nonconvergence.py"]
+[allow."skills/change-delivery/gdd/scripts/nonconvergence.py"]
 reason = "GDD runner module; split by behavior after the session-log and live-view goals land"
 due = 2027-02-28
 
-[allow."skills/gdd/gdd/scripts/gdd.py"]
+[allow."skills/change-delivery/gdd/scripts/gdd.py"]
 reason = "GDD runner module; split by behavior after the session-log and live-view goals land"
 due = 2027-02-28
 
-[allow."skills/gdd/gdd/scripts/agent_run.py"]
+[allow."skills/change-delivery/gdd/scripts/agent_run.py"]
 reason = "GDD runner module; split by behavior after the session-log and live-view goals land"
 due = 2027-02-28
 
@@ -25,7 +25,7 @@ due = 2027-02-28
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31
 
-[allow."skills/gdd/gdd/scripts/tests/test_gdd.py"]
+[allow."skills/change-delivery/gdd/scripts/tests/test_gdd.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31
 
@@ -57,6 +57,6 @@ due = 2027-01-31
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31
 
-[allow."skills/gdd/gdd/scripts/tests/test_review_evidence.py"]
+[allow."skills/change-delivery/gdd/scripts/tests/test_review_evidence.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31

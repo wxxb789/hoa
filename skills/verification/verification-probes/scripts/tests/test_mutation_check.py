@@ -1,4 +1,4 @@
-"""Unit tests for skills/engineering/verification-probes/scripts/mutation_check.py."""
+"""Unit tests for skills/verification/verification-probes/scripts/mutation_check.py."""
 
 from __future__ import annotations
 

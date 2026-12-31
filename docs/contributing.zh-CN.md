@@ -41,7 +41,7 @@ npx skills update -g -y
   `npx skills ls -g`，再使用生成的移除命令，去掉从其他来源安装的同名 skill。
   移除按名称匹配，未安装的名称不受影响。复装时使用当前生成的命令，不用旧副本。
   替代项记录在[退役 skill 注册表](../.harness/retired_skills.toml)。
-- 用 [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md) 诊断同级依赖闭包
+- 用 [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md) 诊断同级依赖闭包
   缺失或分裂、重复和遮蔽。根目录与链接细节见[跨平台规则](../rules/cross-platform-skills.md)。
 
 在各 runtime 手动调用隐藏 skill 时，按[各 host 的调用语法](../rules/skill-composition.md#visibility)操作。
@@ -50,12 +50,12 @@ npx skills update -g -y
 
 | 需求 | Skill | 结果 |
 |---|---|---|
-| 评审行为或拟议改动 | [hoa-skill-review](../skills/skill-authoring/hoa-skill-review/SKILL.md) | 带证据的发现，不修改被评审的 skill |
-| 创建、演进或组合一项已定义的能力 | [hoa-skill-create](../skills/skill-authoring/hoa-skill-create/SKILL.md) | 改动、验证结果及未验证路径 |
-| 复盘跨仓库和 agent 会话的实践 | [hoa-retro](../skills/skill-authoring/hoa-retro/SKILL.md)（仅显式调用） | 带证据的发现和重复工作候选，不自动创建 |
-| 审查单个仓库的实践与运作机制 | [hoa-reckon](../skills/skill-authoring/hoa-reckon/SKILL.md)（仅显式调用的提示词） | 自由格式报告，按严重程度排列发现并附证据 |
-| 审计会话实际可用的 skill 集合 | [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md)（仅显式调用） | 集合级发现和必要性结论，不做改动 |
-| 根据近期工作推荐 skill | [hoa-skill-curate](../skills/skill-authoring/hoa-skill-curate/SKILL.md) | 带证据的建议，不做改动 |
+| 评审行为或拟议改动 | [hoa-skill-review](../skills/agent-equipment/hoa-skill-review/SKILL.md) | 带证据的发现，不修改被评审的 skill |
+| 创建、演进或组合一项已定义的能力 | [hoa-skill-create](../skills/agent-equipment/hoa-skill-create/SKILL.md) | 改动、验证结果及未验证路径 |
+| 复盘跨仓库和 agent 会话的实践 | [hoa-retro](../skills/practice-reflection/hoa-retro/SKILL.md)（仅显式调用） | 带证据的发现和重复工作候选，不自动创建 |
+| 审查单个仓库的实践与运作机制 | [hoa-reckon](../skills/practice-reflection/hoa-reckon/SKILL.md)（仅显式调用的提示词） | 自由格式报告，按严重程度排列发现并附证据 |
+| 审计会话实际可用的 skill 集合 | [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md)（仅显式调用） | 集合级发现和必要性结论，不做改动 |
+| 根据近期工作推荐 skill | [hoa-skill-curate](../skills/agent-equipment/hoa-skill-curate/SKILL.md) | 带证据的建议，不做改动 |
 
 先做聚焦的行为检查；覆盖范围、风险或证据冲突有需要时，再扩展到多个变体、model
 或 runtime。复盘候选须经负责人逐项批准后才能创建；直接请求明确定义的 skill 不用走

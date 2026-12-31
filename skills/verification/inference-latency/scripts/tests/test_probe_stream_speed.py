@@ -1,4 +1,4 @@
-"""Unit tests for skills/engineering/inference-latency/scripts/probe_stream_speed.py."""
+"""Unit tests for skills/verification/inference-latency/scripts/probe_stream_speed.py."""
 
 from __future__ import annotations
 

@@ -25,12 +25,12 @@ dev = [
 # Keep both direct and sdist-built wheels on the same canonical six base skills.
 only-include = [
     "src/hoa_cli",
-    "skills/engineering/verification-probes",
-    "skills/gdd/north-star",
-    "skills/gdd/define-goal",
-    "skills/gdd/gdd",
-    "skills/productivity/spec-convergence",
-    "skills/skill-authoring/hoa-skill-create",
+    "skills/verification/verification-probes",
+    "skills/change-delivery/north-star",
+    "skills/change-delivery/define-goal",
+    "skills/change-delivery/gdd",
+    "skills/change-delivery/spec-convergence",
+    "skills/agent-equipment/hoa-skill-create",
 ]
 exclude = ["tests/", "__pycache__/", "*.pyc"]
 
@@ -39,12 +39,12 @@ dev-mode-dirs = ["src"]
 
 [tool.hatch.build.targets.wheel.sources]
 "src" = ""
-"skills/engineering/verification-probes" = "hoa_cli/data/personal-skills/verification-probes"
-"skills/gdd/north-star" = "hoa_cli/data/personal-skills/north-star"
-"skills/gdd/define-goal" = "hoa_cli/data/personal-skills/define-goal"
-"skills/gdd/gdd" = "hoa_cli/data/personal-skills/gdd"
-"skills/productivity/spec-convergence" = "hoa_cli/data/personal-skills/spec-convergence"
-"skills/skill-authoring/hoa-skill-create" = "hoa_cli/data/personal-skills/hoa-skill-create"
+"skills/verification/verification-probes" = "hoa_cli/data/personal-skills/verification-probes"
+"skills/change-delivery/north-star" = "hoa_cli/data/personal-skills/north-star"
+"skills/change-delivery/define-goal" = "hoa_cli/data/personal-skills/define-goal"
+"skills/change-delivery/gdd" = "hoa_cli/data/personal-skills/gdd"
+"skills/change-delivery/spec-convergence" = "hoa_cli/data/personal-skills/spec-convergence"
+"skills/agent-equipment/hoa-skill-create" = "hoa_cli/data/personal-skills/hoa-skill-create"
 
 # Type checker gate (`.harness/check.py` check `type-check`). The baseline lists existing errors;
 # it only shrinks: new errors fail, and a fixed error must be removed from it.
@@ -63,28 +63,38 @@ extra-paths = [
     ".harness/checks",
     ".harness/shared",
     "evals",
-    "skills/gdd/gdd/scripts/tests",
-    "skills/engineering/accept-handoff/scripts",
-    "skills/engineering/inference-latency/scripts",
-    "skills/engineering/secret-leak-audit/scripts",
-    "skills/engineering/ssh-access-forensics/scripts",
-    "skills/engineering/tmux-agent-control/scripts",
-    "skills/engineering/upstream-tree-carry/scripts",
-    "skills/engineering/verification-probes/scripts",
-    "skills/gdd/gdd-consolidate/scripts",
-    "skills/gdd/gdd/scripts",
-    "skills/productivity/agent-contract/scripts",
-    "skills/productivity/revise-candidate/scripts",
-    "skills/productivity/spin-breaker/scripts",
+    "skills/change-delivery/gdd/scripts/tests",
+    "skills/verification/accept-handoff/scripts",
+    "skills/verification/inference-latency/scripts",
+    "skills/verification/secret-leak-audit/scripts",
+    "skills/verification/ssh-access-forensics/scripts",
+    "skills/change-delivery/tmux-agent-control/scripts",
+    "skills/repo-engineering/upstream-tree-carry/scripts",
+    "skills/verification/verification-probes/scripts",
+    "skills/repo-engineering/gdd-consolidate/scripts",
+    "skills/change-delivery/gdd/scripts",
+    "skills/agent-equipment/agent-contract/scripts",
+    "skills/change-delivery/revise-candidate/scripts",
+    "skills/change-delivery/spin-breaker/scripts",
     "skills/research-writing/ghc-search/scripts",
     "skills/research-writing/writing/scripts",
-    "skills/skill-authoring/hoa-retro/scripts",
-    "skills/skill-authoring/hoa-skill-audit/scripts",
-    "skills/skill-authoring/hoa-skill-curate/scripts",
+    "skills/practice-reflection/hoa-retro/scripts",
+    "skills/agent-equipment/hoa-skill-audit/scripts",
+    "skills/agent-equipment/hoa-skill-curate/scripts",
 ]
 
 [tool.ty.src]
 exclude = ["ref"]
+
+# gdd's vendored script copies: their `if __package__:` relative imports run only in the hoa_cli
+# copies, and ty names no module under the hyphenated `change-delivery` directory. The canonical
+# copies in .harness/shared/ and src/hoa_cli/harness/ are still checked.
+[[tool.ty.overrides]]
+include = [
+    "skills/change-delivery/gdd/scripts/_challenge_runner.py",
+    "skills/change-delivery/gdd/scripts/challenge.py",
+]
+rules = { import-not-found = "ignore" }
 
 [[tool.uv.index]]
 name = "pypi"

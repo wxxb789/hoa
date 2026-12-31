@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.14"
-# dependencies = []  # run via `uv run --locked python skills/gdd/gdd/scripts/tests/stress_windows.py`
+# dependencies = []  # run via `uv run --locked python skills/change-delivery/gdd/scripts/tests/stress_windows.py`
 # ///
 """Repeat a focused lifecycle suite in fresh guarded Windows interpreters."""
 

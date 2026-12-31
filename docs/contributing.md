@@ -47,7 +47,7 @@ npx skills update -g -y
   sources. Removal is by name and a no-op for names not installed. Reinstall
   using the current generated commands, not saved ones. Replacements are
   recorded in the [retired skill registry](../.harness/retired_skills.toml).
-- Use [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md) to diagnose
+- Use [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md) to diagnose
   missing or split sibling closures, duplicates, and shadowing. See the
   [cross-platform rules](../rules/cross-platform-skills.md) for root and link details.
 
@@ -58,12 +58,12 @@ For manual invocation of hidden skills across runtimes, follow the
 
 | Need | Skill | Result |
 |---|---|---|
-| Review behavior or a proposed change | [hoa-skill-review](../skills/skill-authoring/hoa-skill-review/SKILL.md) | Evidence-backed findings, no edits to the reviewed skill |
-| Create, evolve, or compose a defined capability | [hoa-skill-create](../skills/skill-authoring/hoa-skill-create/SKILL.md) | A change, validation results, and any unverified paths |
-| Review practice across repos and agent sessions | [hoa-retro](../skills/skill-authoring/hoa-retro/SKILL.md) (explicit only) | Evidence-backed findings and recurring-work candidates, no automatic creation |
-| Review one repo's practices and machinery | [hoa-reckon](../skills/skill-authoring/hoa-reckon/SKILL.md) (explicit prompt shortcut) | Free-form report with ranked, evidence-backed findings |
-| Audit the set of skills offered to a session | [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md) (explicit only) | Set-level findings and necessity verdicts, no changes |
-| Recommend skills based on recent work | [hoa-skill-curate](../skills/skill-authoring/hoa-skill-curate/SKILL.md) | Evidence-backed recommendations, no changes |
+| Review behavior or a proposed change | [hoa-skill-review](../skills/agent-equipment/hoa-skill-review/SKILL.md) | Evidence-backed findings, no edits to the reviewed skill |
+| Create, evolve, or compose a defined capability | [hoa-skill-create](../skills/agent-equipment/hoa-skill-create/SKILL.md) | A change, validation results, and any unverified paths |
+| Review practice across repos and agent sessions | [hoa-retro](../skills/practice-reflection/hoa-retro/SKILL.md) (explicit only) | Evidence-backed findings and recurring-work candidates, no automatic creation |
+| Review one repo's practices and machinery | [hoa-reckon](../skills/practice-reflection/hoa-reckon/SKILL.md) (explicit prompt shortcut) | Free-form report with ranked, evidence-backed findings |
+| Audit the set of skills offered to a session | [hoa-skill-audit](../skills/agent-equipment/hoa-skill-audit/SKILL.md) (explicit only) | Set-level findings and necessity verdicts, no changes |
+| Recommend skills based on recent work | [hoa-skill-curate](../skills/agent-equipment/hoa-skill-curate/SKILL.md) | Evidence-backed recommendations, no changes |
 
 Start with focused behavior checks and expand to variants, models, or runtimes
 as reach, risk, or conflicting evidence warrants. Retro candidates need owner

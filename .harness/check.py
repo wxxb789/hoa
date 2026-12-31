@@ -132,31 +132,31 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     "tests/hoa_cli/test_learn_reflex_interop.py",
 )
 GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
-    "skills/gdd/gdd/scripts/tests/test_agent_run.py",
-    "skills/gdd/gdd/scripts/tests/test_agent_run_mechanics.py",
-    "skills/gdd/gdd/scripts/tests/test_detach_supervisors.py",
-    "skills/gdd/gdd/scripts/tests/test_gdd.py",
-    "skills/gdd/gdd/scripts/tests/test_gdd_config_and_omp_skills.py",
-    "skills/gdd/gdd/scripts/tests/test_gdd_wave2.py",
-    "skills/gdd/gdd/scripts/tests/test_no_window.py",
-    "skills/gdd/gdd/scripts/tests/test_paseo_run_python.py",
-    "skills/gdd/gdd/scripts/tests/test_orca_run_python.py",
-    "skills/gdd/gdd/scripts/tests/test_watch_pr_checks.py",
-    "skills/gdd/gdd/scripts/tests/test_route_loading.py",
-    "skills/gdd/gdd/scripts/tests/test_claude_route.py",
-    "skills/gdd/gdd/scripts/tests/test_codex_route.py",
-    "skills/gdd/gdd/scripts/tests/test_copilot_route.py",
-    "skills/gdd/gdd/scripts/tests/test_dsh_route.py",
-    "skills/gdd/gdd/scripts/tests/test_omo_route.py",
-    "skills/gdd/gdd/scripts/tests/test_omp_route.py",
-    "skills/gdd/gdd/scripts/tests/test_opencode_route.py",
-    "skills/gdd/gdd/scripts/tests/test_pi_route.py",
-    "skills/gdd/gdd-consolidate/scripts/tests/test_batch_audit.py",
+    "skills/change-delivery/gdd/scripts/tests/test_agent_run.py",
+    "skills/change-delivery/gdd/scripts/tests/test_agent_run_mechanics.py",
+    "skills/change-delivery/gdd/scripts/tests/test_detach_supervisors.py",
+    "skills/change-delivery/gdd/scripts/tests/test_gdd.py",
+    "skills/change-delivery/gdd/scripts/tests/test_gdd_config_and_omp_skills.py",
+    "skills/change-delivery/gdd/scripts/tests/test_gdd_wave2.py",
+    "skills/change-delivery/gdd/scripts/tests/test_no_window.py",
+    "skills/change-delivery/gdd/scripts/tests/test_paseo_run_python.py",
+    "skills/change-delivery/gdd/scripts/tests/test_orca_run_python.py",
+    "skills/change-delivery/gdd/scripts/tests/test_watch_pr_checks.py",
+    "skills/change-delivery/gdd/scripts/tests/test_route_loading.py",
+    "skills/change-delivery/gdd/scripts/tests/test_claude_route.py",
+    "skills/change-delivery/gdd/scripts/tests/test_codex_route.py",
+    "skills/change-delivery/gdd/scripts/tests/test_copilot_route.py",
+    "skills/change-delivery/gdd/scripts/tests/test_dsh_route.py",
+    "skills/change-delivery/gdd/scripts/tests/test_omo_route.py",
+    "skills/change-delivery/gdd/scripts/tests/test_omp_route.py",
+    "skills/change-delivery/gdd/scripts/tests/test_opencode_route.py",
+    "skills/change-delivery/gdd/scripts/tests/test_pi_route.py",
+    "skills/repo-engineering/gdd-consolidate/scripts/tests/test_batch_audit.py",
     "tests/test_gdd_gate_evidence.py",
 )
 GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
-VERDICT_MATRIX = "skills/gdd/gdd/scripts/tests/test_verdict_matrix.py"
-MUTATION_HARNESS = "skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py"
+VERDICT_MATRIX = "skills/change-delivery/gdd/scripts/tests/test_verdict_matrix.py"
+MUTATION_HARNESS = "skills/change-delivery/gdd/scripts/tests/mutate_verdict_matrix.py"
 DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals"})
 
 # Re-export proc/result symbols used by tests and callers.

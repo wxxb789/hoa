@@ -273,12 +273,12 @@ SCANS: dict[str, tuple[str, ...]] = {
     ".harness/tests/test_wheel_packaging.py": (
         "pyproject.toml",
         "src/hoa_cli/**",
-        "skills/engineering/verification-probes/**",
-        "skills/gdd/north-star/**",
-        "skills/gdd/define-goal/**",
-        "skills/gdd/gdd/**",
-        "skills/productivity/spec-convergence/**",
-        "skills/skill-authoring/hoa-skill-create/**",
+        "skills/verification/verification-probes/**",
+        "skills/change-delivery/north-star/**",
+        "skills/change-delivery/define-goal/**",
+        "skills/change-delivery/gdd/**",
+        "skills/change-delivery/spec-convergence/**",
+        "skills/agent-equipment/hoa-skill-create/**",
     ),
     "evals/test_necessity_eval.py": ("skills/*/report-claim-audit/**",),
     "evals/test_judge_trigger_evals.py": (
@@ -291,14 +291,14 @@ SCANS: dict[str, tuple[str, ...]] = {
     ),
     "evals/tests/test_next_change_eval.py": ("evals/_*.py",),
     # `discover_routes` loads every `gdd-route-*/scripts/route.py` beside the gdd package.
-    "skills/gdd/gdd/scripts/agent_run.py": ("skills/gdd/gdd-route-*/**",),
-    "skills/gdd/gdd/scripts/tests/test_no_window.py": ("skills/gdd/gdd*/**",),
+    "skills/change-delivery/gdd/scripts/agent_run.py": ("skills/change-delivery/gdd-route-*/**",),
+    "skills/change-delivery/gdd/scripts/tests/test_no_window.py": ("skills/change-delivery/gdd*/**",),
     "tests/hoa_cli/test_personal.py": ("skills/**",),
     "tests/hoa_cli/test_personal_proposals.py": ("skills/**",),
     "tests/hoa_cli/test_personal_third_party.py": (
-        "skills/gdd/north-star/**",
-        "skills/gdd/define-goal/**",
-        "skills/gdd/gdd-consolidate/**",
+        "skills/change-delivery/north-star/**",
+        "skills/change-delivery/define-goal/**",
+        "skills/repo-engineering/gdd-consolidate/**",
     ),
 }
 
@@ -312,7 +312,7 @@ LISTS: dict[str, tuple[str, ...]] = {
     "evals/test_necessity_eval.py": ("skills/*/*",),
     "evals/test_wsl_pi.py": ("skills/*/*",),
     # omp's `_find_skill_in_root` looks for `<category>/<name>/SKILL.md`.
-    "skills/gdd/gdd/scripts/tests/test_gdd_config_and_omp_skills.py": (
+    "skills/change-delivery/gdd/scripts/tests/test_gdd_config_and_omp_skills.py": (
         "skills/*/*/SKILL.md",
     ),
 }

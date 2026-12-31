@@ -149,7 +149,7 @@ CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
 class GeneralSkill:
     name: str
     category: str
-    rel_dir: str  # e.g. "skills/gdd/gdd"
+    rel_dir: str  # e.g. "skills/change-delivery/gdd"
     summary: str
     hidden: bool
 

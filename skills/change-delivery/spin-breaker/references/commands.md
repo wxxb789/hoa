@@ -2,7 +2,7 @@
 
 Run with the target repo as the current directory or pass `--repo-root <repo>`.
 Set `S` to the installed `<skill-dir>/scripts/spin_breaker.py`, or to
-`skills/productivity/spin-breaker/scripts/spin_breaker.py` from a checkout of
+`skills/change-delivery/spin-breaker/scripts/spin_breaker.py` from a checkout of
 the skill repository. Invoke it with `uv` after operator confirmation.
 
 Parked records default to `<artifacts-dir>/spin-breaker/parked-items.md`, where

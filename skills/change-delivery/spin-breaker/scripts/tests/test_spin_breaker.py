@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline CLI tests for skills/productivity/spin-breaker/scripts/spin_breaker.py."""
+"""Offline CLI tests for skills/change-delivery/spin-breaker/scripts/spin_breaker.py."""
 from __future__ import annotations
 
 import json

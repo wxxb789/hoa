@@ -1,4 +1,4 @@
-"""Unit tests for skills/engineering/secret-leak-audit/scripts/scan_secrets.py."""
+"""Unit tests for skills/verification/secret-leak-audit/scripts/scan_secrets.py."""
 
 from __future__ import annotations
 

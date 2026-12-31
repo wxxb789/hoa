@@ -1,4 +1,4 @@
-"""Unit tests for skills/engineering/upstream-tree-carry/scripts/go_internal_boundary_probe.py."""
+"""Unit tests for skills/repo-engineering/upstream-tree-carry/scripts/go_internal_boundary_probe.py."""
 
 from __future__ import annotations
 
