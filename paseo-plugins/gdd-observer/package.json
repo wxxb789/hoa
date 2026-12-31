@@ -20,8 +20,8 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.22.3",
-    "@tanstack/react-query": "^5.108.9",
+    "@getpaseo/plugin": "0.22.4",
+    "@tanstack/react-query": "^5.109.0",
     "@types/node": "^20.19.0",
     "@types/react": "~19.2.0",
     "@types/react-test-renderer": "19.1.0",
