@@ -76,7 +76,7 @@ Execute accepted refactors on a clean branch from freshly fetched `origin/main`:
 - Run the repository's full verification gate (`.harness/check.*` or project test/lint suite).
 - Whenever any test file is compressed, table-driven, or refactored, prove each compressed test still
   kills its mutants (`C1`) with non-vacuous, unique per-mutant red logs so zero contract pins weaken:
-  gdd's `scripts/probe_mandate.py --verify-c1` does this when gdd is installed; any mutation check
+  gdd's `probe_mandate.py --verify-c1` does this when gdd is installed; any mutation check
   that gives each mutant its own red log will do.
 - Report LOC delta, max-file-LOC delta, and deleted abstractions honestly (never delete real guards
   to chase a smaller diff).
@@ -84,5 +84,5 @@ Execute accepted refactors on a clean branch from freshly fetched `origin/main`:
 ### Phase 3 — Seal, Review, Merge & Reset Checkpoint
 
 Run an independent read-only review (`ce-code-review` or cross-family reviewer), merge through the
-repository's PR gate (gdd's `scripts/pr-merge-check.py` is one), and record the consolidation
+repository's PR gate (gdd's `pr-merge-check.py` is one), and record the consolidation
 baseline commit SHA so the next evidence-triggered sweep scans only commits after this checkpoint.

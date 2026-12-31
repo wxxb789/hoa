@@ -7,10 +7,12 @@ A standing constraint for placing a new skill, moving one, and editing the categ
 
 ## Why the category matters
 
-Each category is a plugin pack `hoa-<category>`. The pack name is the skill's namespace in Claude Code; the
-category is also a pi and Gemini install path and an llms.txt section. llms.txt lists only model-visible skills,
-so for a hidden skill the pack description is the model's only category signal. A wrong category makes a skill
-read as something it is not.
+Each category is a plugin pack `hoa-<category>`. In a Claude Code install of that pack, the pack name is each
+skill's namespace (`hoa-<category>:<skill>`), which the model sees in its skill listing for a visible skill and
+on every invocation. A hidden skill (`disable-model-invocation: true`) stays out of the model's context until it
+is invoked, and the pack description is what a person reads in `/plugin` when choosing packs. The category is
+also a pi and Gemini install path and, when it holds a model-visible skill, an llms.txt section heading. A wrong
+category therefore misdescribes a skill to the model and to the person installing it.
 
 ## The six categories
 

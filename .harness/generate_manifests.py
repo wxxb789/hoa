@@ -122,15 +122,16 @@ CATEGORY_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ),
 )
 
-# Former Claude Code pack names, oldest first; None means the pack is gone (split across
-# several packs, so users are told it was removed instead of getting a different skill set).
+# Former Claude Code pack names, oldest first. A pack is renamed only when all of its skills
+# moved to one pack. A pack whose skills now live in more than one pack maps to None, so Claude
+# Code reports it removed instead of silently changing what a user has installed.
 # Append-only: an install can still hold any former name, and Claude Code follows the chain
-# from the oldest one to rewrite the user's `enabledPlugins` keys.
+# from the oldest one, so a later rename adds an entry and leaves the earlier ones as they are.
 PACK_RENAMES: dict[str, str | None] = {
-    "hoa-gdd": "hoa-change-delivery",
+    "hoa-gdd": None,
     "hoa-engineering": None,
     "hoa-productivity": None,
-    "hoa-skill-authoring": "hoa-agent-equipment",
+    "hoa-skill-authoring": None,
 }
 
 CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
@@ -241,6 +242,28 @@ def _skill_rel_paths(
     ]
 
 
+def _check_pack_renames(renames: dict[str, str | None], emitted: set[str]) -> None:
+    """Require every former pack name to lead to None or to an emitted pack.
+
+    A target may itself be a former name; `claude plugin validate` follows that chain.
+    """
+    for former, target in renames.items():
+        chain = [former]
+        while target is not None and target in renames and target not in chain:
+            chain.append(target)
+            target = renames[target]
+        path = " -> ".join([*chain, str(target)])
+        if former in emitted:
+            problem = "former name is still an emitted pack"
+        elif target in chain:
+            problem = "chain is a cycle"
+        elif target is not None and target not in emitted:
+            problem = "chain ends at neither None nor an emitted pack"
+        else:
+            continue
+        raise ValueError(f"PACK_RENAMES[{former!r}]: {problem}: {path}")
+
+
 def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
     # Scope every plugin entry under `./skills` (never `./`) so Claude Code never
     # scans repo-only `agents/skill-scout.md` or non-skill repo directories.
@@ -278,16 +301,7 @@ def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
                 "skills": pack_rel_skills,
             }
         )
-    emitted = {plugin["name"] for plugin in plugins}
-    for former, target in PACK_RENAMES.items():
-        if former in emitted:
-            raise ValueError(
-                f"PACK_RENAMES[{former!r}]: former name is still an emitted pack"
-            )
-        if target is not None and target not in emitted:
-            raise ValueError(
-                f"PACK_RENAMES[{former!r}]: target {target!r} is not an emitted pack"
-            )
+    _check_pack_renames(PACK_RENAMES, {plugin["name"] for plugin in plugins})
     payload = {
         "name": "hoa",
         "owner": {"name": AUTHOR_NAME, "url": AUTHOR_URL},

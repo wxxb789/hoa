@@ -247,9 +247,9 @@
     }
   ],
   "renames": {
-    "hoa-gdd": "hoa-change-delivery",
+    "hoa-gdd": null,
     "hoa-engineering": null,
     "hoa-productivity": null,
-    "hoa-skill-authoring": "hoa-agent-equipment"
+    "hoa-skill-authoring": null
   }
 }

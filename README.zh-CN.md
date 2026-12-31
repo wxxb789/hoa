@@ -51,7 +51,7 @@ claude plugin install hoa@hoa
 /plugin install hoa-agent-equipment@hoa
 ```
 
-分类包已于 2026-12-31 重新划分，新旧包对应关系见[变更日志](CHANGELOG.md)。
+分类包已于 2026-12-31 重新划分，旧的 `hoa-gdd`、`hoa-engineering`、`hoa-productivity` 和 `hoa-skill-authoring` 包已移除。每个 skill 归入哪个新包以及升级步骤见[变更日志](CHANGELOG.md)。
 
 </details>
 

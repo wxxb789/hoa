@@ -30,6 +30,9 @@ from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:  # absent under PYTHONSAFEPATH / `python -P`
+    sys.path.insert(0, SCRIPT_DIR)
 sys.dont_write_bytecode = True
 
 import gdd_process  # noqa: E402  bundled sibling; imported after bytecode writes are off

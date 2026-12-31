@@ -51,7 +51,7 @@ Or install only the category packs you want (zero listing bytes for unused packs
 /plugin install hoa-agent-equipment@hoa
 ```
 
-The packs were reorganized on 2026-12-31; the [changelog](CHANGELOG.md) maps old packs to new ones.
+The packs were reorganized on 2026-12-31, and the old `hoa-gdd`, `hoa-engineering`, `hoa-productivity` and `hoa-skill-authoring` packs were removed. The [changelog](CHANGELOG.md) maps every skill to its new pack and lists the upgrade steps.
 
 </details>
 

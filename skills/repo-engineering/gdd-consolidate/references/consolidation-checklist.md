@@ -28,7 +28,7 @@ Keep every accepted item behavior-preserving unless the human explicitly approve
   parameterized / table-driven cases while keeping failure messages specific to the failing row.
 - **Prove zero assertion weakening (C1):** whenever existing assertions or fixture rows are removed
   or restructured, prove that each distinct predicate mutant still turns a named test row red with
-  its own unique red log. When gdd is installed, its `scripts/probe_mandate.py --base <base> --head HEAD`
+  its own unique red log. When gdd is installed, its `probe_mandate.py --base <base> --head HEAD`
   with `--verify-c1` does this; any mutation check that gives each mutant its own red log will do.
 - **Isolate slow or coupled fixtures:** replace redundant subprocess/disk setups with shared hermetic
   fixtures where behavior is unchanged.
