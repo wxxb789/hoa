@@ -72,8 +72,9 @@ Claude Code 原生的 `plugin eval` 测试 plugin 形态的包；Anthropic 的 `
 
 没有发布包：`npx skills` 直接从 GitHub 默认分支安装。`pyproject.toml` 中的
 `project.version` 是 `hoa-cli` 包和生成的 plugin manifest 的版本号，不管 skill 本身。
-Claude Code 只有在该版本号变化时才会刷新已安装的 plugin，因此目录布局或插件包有变化时要递增它。每个 skill 用
-整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill 目录，就将其加一。
+PR 只要改动了任何分发给用户的 skill 或插件包，就要递增 `project.version`，因为 Claude Code 只有在该版本号
+变化时才会刷新已安装的 plugin。每个 skill 用整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill
+目录，就将其加一，但只加 revision 并不能把改动送到 Claude Code 用户手上。
 新名称（包括改名）从 `"1"` 开始，改名须登记到
 [退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移不算变更：保留原 revision，
 也不需要退役登记；平移并改动包内任何文件则必须加一。

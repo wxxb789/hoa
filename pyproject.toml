@@ -86,14 +86,11 @@ extra-paths = [
 [tool.ty.src]
 exclude = ["ref"]
 
-# gdd's vendored script copies: their `if __package__:` relative imports run only in the hoa_cli
-# copies, and ty names no module under the hyphenated `change-delivery` directory. The canonical
-# copies in .harness/shared/ and src/hoa_cli/harness/ are still checked.
+# gdd's vendored challenge runner: ty cannot resolve its `from . import gdd_process` through the
+# hyphenated `change-delivery` directory. That branch never runs in a skill script, and ty still
+# checks it in the .harness/shared/ and src/hoa_cli/harness/ copies.
 [[tool.ty.overrides]]
-include = [
-    "skills/change-delivery/gdd/scripts/_challenge_runner.py",
-    "skills/change-delivery/gdd/scripts/challenge.py",
-]
+include = ["skills/change-delivery/gdd/scripts/_challenge_runner.py"]
 rules = { import-not-found = "ignore" }
 
 [[tool.uv.index]]

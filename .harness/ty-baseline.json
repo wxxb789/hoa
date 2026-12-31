@@ -653,6 +653,12 @@
     ],
     "skills/change-delivery/gdd/scripts/challenge.py": [
       {
+        "rule": "import-not-found",
+        "startColumn": 10,
+        "endColumn": 27,
+        "lineCount": 1
+      },
+      {
         "rule": "invalid-argument-type",
         "startColumn": 46,
         "endColumn": 51,

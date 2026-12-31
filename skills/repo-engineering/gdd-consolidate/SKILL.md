@@ -75,9 +75,12 @@ rest to `TODO.md`, and approves one bounded consolidation branch (`chore/consoli
 Execute accepted refactors on a clean branch from freshly fetched `origin/main`:
 - Run the repository's full verification gate (`.harness/check.*` or project test/lint suite).
 - Whenever any test file is compressed, table-driven, or refactored, prove each compressed test still
-  kills its mutants (`C1`) with non-vacuous, unique per-mutant red logs so zero contract pins weaken:
-  gdd's `probe_mandate.py --verify-c1` does this when gdd is installed; any mutation check
-  that gives each mutant its own red log will do.
+  kills its mutants (`C1`) with non-vacuous, unique per-mutant red logs so zero contract pins weaken.
+  Any mutation check that gives each mutant its own red log will do. When installed, gdd's
+  `probe_mandate.py` selects and checks but runs no mutant:
+  `--repo <repo> --base <base> --head HEAD` reports the probe classes the committed diff triggers,
+  and `--verify-c1 <proof.json>` checks the proof records you write from your mutation runs
+  ([record fields](references/consolidation-checklist.md)).
 - Report LOC delta, max-file-LOC delta, and deleted abstractions honestly (never delete real guards
   to chase a smaller diff).
 

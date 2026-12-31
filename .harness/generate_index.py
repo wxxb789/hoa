@@ -35,7 +35,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 import yaml
-from lib import catalog, generated
+from lib import catalog, generated, skill_paths
 from lib import skill_metadata as sm
 from lib.result import CheckContext, CheckResult
 
@@ -176,7 +176,8 @@ def collect(root: Path | None = None, *, ctx: CheckContext | None = None) -> lis
     if ctx is None:
         ctx = CheckContext(ROOT if root is None else root)
     rows: list[dict] = []
-    dirs = ctx.skill_dirs()
+    dirs = (*ctx.skill_dirs(),
+            *skill_paths.manifestless_dirs(ctx.skills_root, sm.CATEGORIES))
     graph, errors = catalog.dependency_graph(
         (pkg for pkg in dirs if (pkg / "SKILL.md").is_file()), require_declarations=True
     )

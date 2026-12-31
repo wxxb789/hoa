@@ -28,8 +28,19 @@ Keep every accepted item behavior-preserving unless the human explicitly approve
   parameterized / table-driven cases while keeping failure messages specific to the failing row.
 - **Prove zero assertion weakening (C1):** whenever existing assertions or fixture rows are removed
   or restructured, prove that each distinct predicate mutant still turns a named test row red with
-  its own unique red log. When gdd is installed, its `probe_mandate.py --base <base> --head HEAD`
-  with `--verify-c1` does this; any mutation check that gives each mutant its own red log will do.
+  its own unique red log. Any mutation check that gives each mutant its own red log will do. When
+  installed, gdd's `probe_mandate.py` selects and checks in two steps but runs no mutant:
+  1. `probe_mandate.py --repo <repo> --base <base> --head HEAD` reports which probe classes the
+     committed diff triggers. C1 covers removed or changed assertion and fixture lines in existing
+     test files; the match is heuristic, so a missing C1 report does not waive the proof.
+  2. Write one proof record per mutant from your mutation runs and check them with
+     `probe_mandate.py --verify-c1 <proof.json>`. Each record needs `guarantee`, `named_test_row`,
+     `valid_input_verified: true`, `failure_phase: "assertion"`, and exit codes from the old (`base`)
+     and compressed (`head`) tests: unmutated runs pass (`base_normal_rc` and `head_normal_rc` are 0),
+     mutant runs fail (`base_mutant_rc` and `head_mutant_rc` are non-zero). Put all records in one
+     JSON array. With two or more, each also needs its own `mutant_id` (or `mutant_diff`) and red log
+     (`red_output`, which must name the test row, or `red_log_sha256`); one-record files are never
+     compared with each other.
 - **Isolate slow or coupled fixtures:** replace redundant subprocess/disk setups with shared hermetic
   fixtures where behavior is unchanged.
 

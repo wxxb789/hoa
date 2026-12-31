@@ -82,10 +82,11 @@ distinguishes the implementations and their evidence limits.
 
 There is no release bundle: `npx skills` installs directly from the GitHub
 default branch. `project.version` in `pyproject.toml` versions the `hoa-cli`
-package and the generated plugin manifests, not the skills. Claude Code refreshes
-an installed plugin only when that version changes, so bump it when the catalog
-layout or the packs change. Each skill tracks its own integer-string
-`metadata.revision`. Raise it by one for each skill directory the PR changes.
+package and the generated plugin manifests, not the skills. Bump it in any PR that
+changes a shipped skill or the packs, because Claude Code refreshes an installed
+plugin only when that version changes. Each skill tracks its own integer-string
+`metadata.revision`. Raise it by one for each skill directory the PR changes; that
+alone does not deliver the change to Claude Code users.
 New skill names, including renames, start at `"1"`; register a rename in the
 [retired skill registry](../.harness/retired_skills.toml). A pure category move
 is not a change: it keeps the old revision and needs no retired entry, while a

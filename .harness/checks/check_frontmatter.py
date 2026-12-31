@@ -8,9 +8,11 @@ index generator agree on what a valid skill is.
 
 Layout: every curated skill lives at `skills/<category>/<name>/SKILL.md`; the
 category allowlist is exact, category and package directories must be real
-directories, every package candidate needs a regular `SKILL.md`, names must be
-unique across categories, and a misplaced `SKILL.md` (root, flat, or deeper)
-is an error even when valid packages exist.
+directories, every package folder with files needs a regular `SKILL.md`, names must
+be unique across categories, and a misplaced `SKILL.md` (root, flat, or deeper)
+is an error even when valid packages exist. Leftovers of a moved package are not
+findings: a real folder outside the allowlist without any `SKILL.md`, and a package
+folder that is empty or holds only `__pycache__` content, are skipped.
 
 Visibility: `disable-model-invocation` (kebab-case only) must be a YAML boolean,
 and it must agree with `agents/openai.yaml` `policy.allow_implicit_invocation`:
@@ -75,8 +77,10 @@ def layout_findings(
         if not entry.is_dir():
             continue
         if entry.name not in sm.CATEGORIES:
-            findings.append(f"{entry}: unknown skill category; "
-                            f"expected one of {', '.join(sm.CATEGORIES)}")
+            # A former category folder can outlive its packages on ignored files alone.
+            if skill_paths.holds_manifest(entry):
+                findings.append(f"{entry}: unknown skill category; "
+                                f"expected one of {', '.join(sm.CATEGORIES)}")
             continue
         for package in sorted(entry.iterdir()):
             if skill_paths.is_alias(package):
@@ -84,6 +88,8 @@ def layout_findings(
                                 f"not a symlink")
     if packages is None:
         packages = skill_paths.skill_dirs(root)
+    # Broken packages join the list, so `run` reports their missing manifest.
+    packages = [*packages, *skill_paths.manifestless_dirs(root, sm.CATEGORIES)]
     if not packages:
         findings.append(f"{root}: no skill packages found")
     names: dict[str, list[Path]] = {}

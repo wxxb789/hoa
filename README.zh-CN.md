@@ -221,7 +221,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 - **`hoa-repo-engineering`（`skills/repo-engineering/`）** — 正确地构建或重构代码与仓库机制：.NET 构建与 NuGet 锁、静态站点图片流水线、vendored 上游代码树、检查 harness、定时 Git 同步与整合清理（`dotnet-repo-workflow`、`site-media`、`upstream-tree-carry`、`harness-engineering`、`git-auto-sync`、`gdd-consolidate`）。
 - **`hoa-verification`（`skills/verification/`）** — 对已存在的事物做判定与诊断：隔离探针、fail-closed 门禁、交接与报告审计、基准测试、LLM 与 Web 延迟、密钥泄露、SSH 取证、rubric 评分与校准（`verification-probes`、`accept-handoff`、`mechanical-gate-design`、`bench-evidence`、`inference-latency`、`web-perf-audit`、`report-claim-audit`、`secret-leak-audit`、`ssh-access-forensics`、`rubric-judge`、`rubric-tune`）。
 - **`hoa-research-writing`（`skills/research-writing/`）** — 查找来源并据此写作：网页与 X 搜索、OCR 语料提取、研究结果合并、有据分析、主张边界、精确计数草稿与可发布的文字（`ghc-search`、`llm-corpus-structuring`、`merge-research`、`sourced-analysis`、`claim-boundary`、`writing`、`exact-deliverable`）。
-- **`hoa-practice-reflection`（`skills/practice-reflection/`）** — 回看已完成的工作（不含当前会话）：从会话历史与记忆中挖掘护栏、跨仓库复盘实践、清算单个仓库的实践；只出报告（`hoa-mine`、`hoa-retro`、`hoa-reckon`）。
+- **`hoa-practice-reflection`（`skills/practice-reflection/`）** — 回看已完成的工作（不含当前会话）：从会话历史与记忆中挖掘护栏、跨仓库复盘实践、审视单个仓库的实践；只出报告（`hoa-mine`、`hoa-retro`、`hoa-reckon`）。
 - **`hoa-agent-equipment`（`skills/agent-equipment/`）** — Skill 以及 agent 自身的运行配备：创建、评审、移植、整理与审计 skill；改写常驻指令、人格与权限；让各 coding CLI 的模型与审批设置保持一致（`hoa-skill-create`、`hoa-skill-review`、`hoa-skill-audit`、`hoa-skill-curate`、`hoa-skill-port`、`agent-contract`、`harness-parity`）。
 
 ### 仓库内其他组件

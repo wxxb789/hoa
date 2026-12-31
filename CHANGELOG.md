@@ -2,8 +2,9 @@
 
 Entries are dated and optional; no CI gate requires one. Each skill counts its own iterations in
 `metadata.revision`; `project.version` in `pyproject.toml` versions the `hoa-cli` package and the
-generated plugin manifests, not the skills. Earlier entries retain the retired project `VERSION`
-numbers and historical per-skill versions.
+generated plugin manifests, not the skills, but any PR that changes a shipped skill or the packs
+must bump it. Earlier entries retain the retired project `VERSION` numbers and historical per-skill
+versions.
 
 ## 2026-12-31
 
@@ -48,9 +49,8 @@ numbers and historical per-skill versions.
     check reports moved skills as `ERR`, because it builds raw URLs from the old paths.
   - Gemini CLI: reinstall with the new `--path skills/<category>` paths.
   - Pi: `pi.skills` in `package.json` lists the six new directories.
-  - Source checkouts: if ignored files such as `__pycache__` keep `skills/engineering`,
-    `skills/gdd`, `skills/productivity` or `skills/skill-authoring` alive, delete them; otherwise
-    the frontmatter check reports an unknown category.
+  - Source checkouts: no action is needed. The checks now skip leftover git-ignored files, such
+    as `__pycache__`, under the old category folders.
   - `gdd-consolidate` now bundles `gdd_process.py` and names gdd's `probe_mandate.py` and
     `pr-merge-check.py` as optional reference tools, because a declared dependency may not cross
     categories. gdd's worktree-scope fallback no longer hard-codes a category, and the

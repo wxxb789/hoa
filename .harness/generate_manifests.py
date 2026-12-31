@@ -42,7 +42,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
-from lib import catalog, generated  # noqa: E402
+from lib import catalog, generated, skill_paths  # noqa: E402
 from lib import skill_metadata as sm  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
@@ -195,11 +195,13 @@ def collect_general_skills(root: Path = ROOT, *, ctx: CheckContext | None = None
     seen_names: set[str] = set()
 
     for category_dir in sorted(skills_root.iterdir()):
-        if category_dir.is_dir() and category_dir.name not in sm.CATEGORIES:
+        if (category_dir.is_dir() and category_dir.name not in sm.CATEGORIES
+                and skill_paths.holds_manifest(category_dir)):
             raise ValueError(
                 f"unknown skills/ category {category_dir.name!r}; expected one of {', '.join(sm.CATEGORIES)}"
             )
-    for skill_dir in ctx.skill_dirs():
+    for skill_dir in (*ctx.skill_dirs(),
+                      *skill_paths.manifestless_dirs(skills_root, sm.CATEGORIES)):
         skill_md = skill_dir / "SKILL.md"
         if not skill_md.is_file():
             raise ValueError(f"skill directory without SKILL.md: {skill_dir}")

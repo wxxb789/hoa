@@ -827,26 +827,29 @@ def run_agent(args):
             finalize(run_dir, 127, acc, note=f"agent did not start: {exc}")
             return 1
         state.update(agent_pid=process.pid, agent_pid_identity=identity(process.pid))
+        stdout, stdin = process.stdout, process.stdin
+        assert stdout is not None  # opened with stdout=PIPE; stdin is a pipe only for a "stdin" prompt
         try:
             write_json(state_path, state)
         except OSError:
             terminate(process.pid, process.poll, recorded=state["agent_pid_identity"])
-            process.stdout.close()
-            if process.stdin:
-                process.stdin.close()
+            stdout.close()
+            if stdin:
+                stdin.close()
             raise
 
         def read():
-            with process.stdout:
-                for raw in process.stdout:
+            with stdout:
+                for raw in stdout:
                     with lock:
                         fold_line(spec, acc, raw)
                         live.observe(raw)
 
         def feed():
+            assert stdin is not None  # started only for a "stdin" prompt, which opens stdin=PIPE
             try:
-                process.stdin.write(prompt)
-                process.stdin.close()
+                stdin.write(prompt)
+                stdin.close()
             except OSError:
                 pass
 

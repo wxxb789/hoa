@@ -79,7 +79,7 @@ def run(
 def popen(
     argv: Argv,
     **options: Any,  # noqa: ANN401  forwarded verbatim to subprocess.Popen
-) -> Any:  # noqa: ANN401  a Popen whose pipes depend on the forwarded options
+) -> subprocess.Popen[Any]:
     return subprocess.Popen(_command(argv), **_options(options))
 
 
