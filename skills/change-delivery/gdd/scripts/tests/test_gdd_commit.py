@@ -1,4 +1,5 @@
 """Exercise commit and dispatch against real Git worktrees and a local bare remote."""
+import contextlib
 import csv
 import json
 import os
@@ -245,6 +246,25 @@ class CommitTests(unittest.TestCase):
                             code=3, error="HEAD_MOVED")
         self.assertEqual(moved["oid"], self.base)
         self.assertNotEqual(self.git("rev-parse", "HEAD"), self.base)
+        self.assertNotEqual(self.remote_topic().returncode, 0)
+
+    def test_a_relative_path_entry_finds_the_repos_gate_not_the_callers(self) -> None:
+        name, script = ("check.cmd", "@exit /b {}\n") if os.name == "nt" else ("check", "#!/bin/sh\nexit {}\n")
+        caller = self.repo.parent / "caller"
+        # Windows also searches the current directory before PATH, hence the gate at the caller's root.
+        for gate, code in ((caller / "bin" / name, 0), (caller / name, 0), (self.repo / "bin" / name, 7)):
+            gate.parent.mkdir(parents=True, exist_ok=True)
+            gate.write_text(script.format(code), encoding="utf-8")
+            gate.chmod(0o755)
+        self.git("add", "--", "bin")
+        self.git("commit", "-qm", "add gate")
+        self.git("push", "origin", "HEAD:main")
+        self.snapshot()
+        self.env["PATH"] = os.pathsep.join(("bin", self.env.get("PATH", "")))
+        self.env.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)  # take the Windows current-directory lookup
+        with contextlib.chdir(caller):
+            refused = self.commit("--gate", "check", code=4, error="GATE_FAILED")
+        self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in refused["gates"]], [(["check"], 7)])
         self.assertNotEqual(self.remote_topic().returncode, 0)
 
     def test_stage_commit_preserves_resume_action(self):

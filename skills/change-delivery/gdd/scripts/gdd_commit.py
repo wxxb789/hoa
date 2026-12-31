@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -182,11 +183,14 @@ def _run_gates(repo, gates, report, evidence):
                 argv = None
                 raise ValueError("invalid command")
             name = os.path.expanduser(argv[0])
-            binary = (
-                os.path.join(repo, name)
-                if os.path.dirname(name)
-                else shutil.which(name, path=env.get("PATH"))
-            )
+            if os.path.dirname(name):
+                binary = name
+            else:
+                # The gate runs in the repo, so a relative PATH entry (and the current directory
+                # that Windows searches first) is relative to the repo, not to the caller.
+                with contextlib.chdir(repo):
+                    binary = shutil.which(name, path=env.get("PATH"))
+            binary = binary and os.path.join(repo, binary)
             if not binary or not os.path.isfile(binary):
                 raise FileNotFoundError(f"gate executable not found: {name}")
             if problem := agent_run.shim_hazard(binary, argv[1:]):
