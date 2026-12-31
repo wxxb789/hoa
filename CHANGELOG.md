@@ -8,6 +8,9 @@ versions.
 
 ## 2026-12-31
 
+- `gdd`: a malformed stdout line no longer stops the run's reader, and `kill` now fails while the recorded
+  agent is still alive. `commit` resolves a relative `PATH` entry for a gate against `--repo`, not the
+  caller's directory.
 - **Breaking for pack users: six functional categories replace the five old ones.** The packs are
   now `hoa-change-delivery`, `hoa-repo-engineering`, `hoa-verification`, `hoa-research-writing`,
   `hoa-practice-reflection` and `hoa-agent-equipment`; `hoa` is still the full catalog. 38 of 44
