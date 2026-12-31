@@ -305,6 +305,8 @@ SCANS: dict[str, tuple[str, ...]] = {
 # match, not on their bytes: adding, removing or renaming a match re-runs it, editing one does not
 # (what it reads is in its closure or SCANS). Measured with the same audit hook as SCANS.
 LISTS: dict[str, tuple[str, ...]] = {
+    # `inspect_root` walks every catalog package to classify its provenance.
+    ".harness/tests/test_category_parity.py": ("skills/*/*/SKILL.md",),
     # `catalog_skill` finds a task's package among `skills/<category>/<name>`.
     "evals/test_necessity_eval.py": ("skills/*/*",),
     "evals/test_wsl_pi.py": ("skills/*/*",),

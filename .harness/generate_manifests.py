@@ -497,11 +497,6 @@ def _diff_expected(root: Path, expected: dict[str, str]) -> list[str]:
     return generated.check(root, expected, tool="generate_manifests", fix=FIX)
 
 
-def check_drift(root: Path = ROOT) -> list[str]:
-    """Return drift diagnostics for any missing or stale generated manifest/llms.txt."""
-    return _diff_expected(root, render_all(root))
-
-
 def run(ctx: CheckContext) -> CheckResult:
     try:
         expected = render_all(ctx=ctx)

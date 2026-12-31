@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
 REPO_ROOT = HARNESS_DIR.parent
 if str(HARNESS_DIR) not in sys.path:
@@ -27,7 +29,9 @@ from checks import (  # noqa: E402
     check_skill_hygiene,
 )
 from lib.result import CheckContext  # noqa: E402
+from lib.skill_metadata import CATEGORIES  # noqa: E402
 
+CATEGORY, OTHER_CATEGORY = CATEGORIES[:2]
 RAW_SKILL_URL_RE = re.compile(
     r"https://raw\.githubusercontent\.com/wxxb789/hoa/main/([^)\s]+)"
 )
@@ -38,8 +42,8 @@ def _write_minimal_repo(tmp: Path, *, version: str = "0.2.3") -> None:
         f'[project]\nname = "hoa-cli"\nversion = "{version}"\n',
         encoding="utf-8",
     )
-    (tmp / "skills" / "engineering" / "alpha-tool").mkdir(parents=True)
-    (tmp / "skills" / "engineering" / "alpha-tool" / "SKILL.md").write_text(
+    (tmp / "skills" / CATEGORY / "alpha-tool").mkdir(parents=True)
+    (tmp / "skills" / CATEGORY / "alpha-tool" / "SKILL.md").write_text(
         "---\n"
         "name: alpha-tool\n"
         "description: Run alpha verification.\n"
@@ -52,8 +56,8 @@ def _write_minimal_repo(tmp: Path, *, version: str = "0.2.3") -> None:
         "---\n\n# Alpha\n",
         encoding="utf-8",
     )
-    (tmp / "skills" / "productivity" / "hidden-tool").mkdir(parents=True)
-    (tmp / "skills" / "productivity" / "hidden-tool" / "SKILL.md").write_text(
+    (tmp / "skills" / OTHER_CATEGORY / "hidden-tool").mkdir(parents=True)
+    (tmp / "skills" / OTHER_CATEGORY / "hidden-tool" / "SKILL.md").write_text(
         "---\n"
         "name: hidden-tool\n"
         "description: Hidden helper.\n"
@@ -86,8 +90,8 @@ class GenerateManifestsTests(unittest.TestCase):
             root = Path(directory).resolve()
             _write_minimal_repo(root)
             manifests = (
-                root / "skills/engineering/alpha-tool/SKILL.md",
-                root / "skills/productivity/hidden-tool/SKILL.md",
+                root / "skills" / CATEGORY / "alpha-tool/SKILL.md",
+                root / "skills" / OTHER_CATEGORY / "hidden-tool/SKILL.md",
             )
             for manifest in manifests:
                 manifest.with_name("skill-dependencies.toml").write_text(
@@ -147,11 +151,15 @@ class GenerateManifestsTests(unittest.TestCase):
     def test_determinism_lf_generation_crlf_checkout_parity_and_drift(self) -> None:
         with tempfile.TemporaryDirectory(prefix="hoa-manifests-") as tmp_str:
             tmp = Path(tmp_str)
-            _write_minimal_repo(tmp)
+            _write_minimal_repo(tmp, version="4.5.6")
 
             first = generate_manifests.render_all(tmp)
             second = generate_manifests.render_all(tmp)
             self.assertEqual(first, second)
+            # The package's version file is generated too, so the drift loop below covers it.
+            self.assertEqual(
+                first["src/hoa_cli/__init__.py"], '__version__ = "4.5.6"\n'
+            )
 
             self.assertEqual(generate_manifests.main(["--root", str(tmp)]), 0)
             # Generation always writes LF bytes without UTF-8 BOM.
@@ -250,14 +258,14 @@ class GenerateManifestsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="hoa-manifests-note-") as tmp_str:
             tmp = Path(tmp_str)
             _write_minimal_repo(tmp)
-            skill_md = tmp / "skills/engineering/alpha-tool/SKILL.md"
+            skill_md = tmp / "skills" / CATEGORY / "alpha-tool/SKILL.md"
             skill_md.write_text(
                 skill_md.read_text(encoding="utf-8")
                 .replace("Run alpha verification.", "Use when X; not for Y. Then more.")
                 .replace('"run alpha verification"', '"  "'),
                 encoding="utf-8",
             )
-            for package in ("engineering/alpha-tool", "productivity/hidden-tool"):
+            for package in (f"{CATEGORY}/alpha-tool", f"{OTHER_CATEGORY}/hidden-tool"):
                 (tmp / "skills" / package / "skill-dependencies.toml").write_text(
                     "dependencies = []\n", encoding="utf-8"
                 )
@@ -266,7 +274,7 @@ class GenerateManifestsTests(unittest.TestCase):
             note = next(row["note_en"] for row in rows if row["name"] == "alpha-tool")
             self.assertEqual(note, "Use when X; not for Y.")
             self.assertIn(
-                f"/skills/engineering/alpha-tool/SKILL.md): {note}\n",
+                f"/skills/{CATEGORY}/alpha-tool/SKILL.md): {note}\n",
                 generate_manifests.render_all(tmp)["llms.txt"],
             )
 
@@ -288,9 +296,7 @@ class GenerateManifestsTests(unittest.TestCase):
             self.assertIn("alpha-tool", llms)
             self.assertNotIn("hidden-tool", llms)
 
-    def test_repo_manifests_are_valid_in_sync_and_match_schemas(self) -> None:
-        self.assertEqual(generate_manifests.check_drift(REPO_ROOT), [])
-
+    def test_repo_manifests_match_schemas_and_resolve_every_path(self) -> None:
         pyproject = tomllib.loads(
             (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         )
@@ -308,12 +314,7 @@ class GenerateManifestsTests(unittest.TestCase):
         for rel in json_manifests:
             path = REPO_ROOT / rel
             self.assertTrue(path.is_file(), f"missing generated manifest: {rel}")
-            raw = path.read_bytes()
-            self.assertFalse(
-                raw.startswith(b"\xef\xbb\xbf"),
-                f"generated manifest has UTF-8 BOM: {rel}",
-            )
-            data = json.loads(raw.decode("utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
             self.assertIsInstance(data, dict, rel)
             parsed[rel] = data
 
@@ -329,21 +330,23 @@ class GenerateManifestsTests(unittest.TestCase):
             expected_version,
         )
 
-        # Claude Code marketplace: full catalog + 5 opt-in packs, all scoped under ./skills
-        # so repo-only agents/skill-scout.md is never auto-discovered.
+        # Claude Code marketplace: full catalog + one opt-in pack per category, all scoped under
+        # ./skills so repo-only agents/skill-scout.md is never auto-discovered.
         self.assertFalse((REPO_ROOT / ".claude-plugin" / "plugin.json").exists())
-        claude_plugins = parsed[".claude-plugin/marketplace.json"]["plugins"]
-        self.assertEqual(
-            {p["name"] for p in claude_plugins},
-            {
-                "hoa",
-                "hoa-gdd",
-                "hoa-engineering",
-                "hoa-productivity",
-                "hoa-research-writing",
-                "hoa-skill-authoring",
-            },
-        )
+        claude_marketplace = parsed[".claude-plugin/marketplace.json"]
+        claude_plugins = claude_marketplace["plugins"]
+        pack_names = {p["name"] for p in claude_plugins}
+        self.assertEqual(pack_names, {"hoa", *(f"hoa-{c}" for c in CATEGORIES)})
+        # Former pack names stay listed as removed; the map is append-only.
+        renames = claude_marketplace["renames"]
+        for former in (
+            "hoa-gdd",
+            "hoa-engineering",
+            "hoa-productivity",
+            "hoa-skill-authoring",
+        ):
+            self.assertIsNone(renames[former], former)
+        self.assertEqual(pack_names & renames.keys(), set())
         for entry in claude_plugins:
             self.assertEqual(entry["version"], expected_version, entry["name"])
             source = entry["source"]
@@ -379,8 +382,6 @@ class GenerateManifestsTests(unittest.TestCase):
             self.assertTrue(skill_paths, f"empty skills array in {rel}")
             for sp in skill_paths:
                 self.assertTrue(sp.startswith("./skills/"), f"{rel}: {sp}")
-                self.assertNotIn("hermes-skills", sp)
-                self.assertNotIn("unfettered-skills", sp)
                 skill_md = REPO_ROOT / sp.removeprefix("./") / "SKILL.md"
                 self.assertTrue(
                     skill_md.is_file(), f"{rel} references missing {skill_md}"
@@ -398,10 +399,8 @@ class GenerateManifestsTests(unittest.TestCase):
         for pdir in pkg["pi"]["skills"]:
             self.assertTrue((REPO_ROOT / pdir.removeprefix("./")).is_dir(), pdir)
 
-        # llms.txt: every linked repo path exists; zero hermes-skills or unfettered-skills.
+        # llms.txt: every linked repo path exists.
         llms_text = (REPO_ROOT / "llms.txt").read_text(encoding="utf-8")
-        self.assertNotIn("hermes-skills/", llms_text)
-        self.assertNotIn("unfettered-skills/", llms_text)
         linked_paths = RAW_SKILL_URL_RE.findall(llms_text)
         self.assertTrue(linked_paths, "llms.txt contains no raw repo links")
         for rel_target in linked_paths:
@@ -409,6 +408,35 @@ class GenerateManifestsTests(unittest.TestCase):
                 (REPO_ROOT / rel_target).is_file(),
                 f"llms.txt links to missing file: {rel_target}",
             )
+
+
+@pytest.mark.parametrize(
+    ("renames", "error"),
+    [
+        pytest.param({"a": "b", "b": None}, None, id="chain-to-removal"),
+        pytest.param({"a": "b", "b": f"hoa-{CATEGORY}"}, None, id="chain-to-pack"),
+        pytest.param({"a": "b", "b": "a"}, "a -> b -> a", id="cycle"),
+        pytest.param({"a": "b", "b": "gone"}, "a -> b -> gone", id="dangling"),
+        pytest.param({f"hoa-{CATEGORY}": None}, f"hoa-{CATEGORY}", id="still-emitted"),
+    ],
+)
+def test_pack_renames_must_lead_to_removal_or_an_emitted_pack(
+    renames: dict[str, str | None],
+    error: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _write_minimal_repo(tmp_path)
+    monkeypatch.setattr(generate_manifests, "PACK_RENAMES", renames)
+    code = generate_manifests.main(["--root", str(tmp_path)])
+    if error is None:
+        assert code == 0
+        marketplace = tmp_path / ".claude-plugin/marketplace.json"
+        assert json.loads(marketplace.read_text(encoding="utf-8"))["renames"] == renames
+    else:
+        assert code == 1
+        assert error in capsys.readouterr().err
 
 
 if __name__ == "__main__":

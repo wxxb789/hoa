@@ -3,8 +3,8 @@
 Run: uv run pytest .harness/tests/test_generate_index.py
 Builds a synthetic skills/ tree in a temp dir and exercises the failure paths
 CI depends on: YAML string metadata, unknown areas/targets, legacy skill index
-comments, unchanged library comments, skill dirs without SKILL.md, note fallback
-from frontmatter, and --check drift detection.
+comments, unchanged library comments, note fallback from frontmatter, and --check
+drift detection.
 """
 from __future__ import annotations
 
@@ -23,13 +23,17 @@ if str(HARNESS_DIR) not in sys.path:
 
 import generate_index as gi  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 from lib.result import CheckContext  # noqa: E402
+from lib.skill_metadata import CATEGORIES  # noqa: E402
+
+CATEGORY = CATEGORIES[0]
+
 
 def make_temp_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="hoa-index-tests-"))
 
 
 
-def make_skill(root: Path, name: str, *, category="engineering", index=None, frontmatter=True,
+def make_skill(root: Path, name: str, *, category=CATEGORY, index=None, frontmatter=True,
                quoted=False, areas="software-development", targets="runtime-agnostic",
                summary=None, summary_zh=None):
     d = root / "skills" / category / name
@@ -204,49 +208,32 @@ class CollectTests(unittest.TestCase):
         self.tmp = make_temp_root()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def test_dir_without_skill_md_rejected(self):
-        make_skill(self.tmp, "good")
-        (self.tmp / "skills" / "engineering" / "broken-pkg").mkdir()
-        with patch.object(gi, "LIBRARY_FOLDERS", {}):
-            with self.assertRaises(ValueError) as cm:
-                gi.collect(self.tmp)
-        self.assertIn("broken-pkg", str(cm.exception))
-
-    def test_note_falls_back_to_frontmatter(self):
+    def test_collect_returns_the_complete_catalog_row(self) -> None:
         make_skill(self.tmp, "unlisted-skill")
         with patch.object(gi, "LIBRARY_FOLDERS", {}):
             rows = gi.collect(self.tmp)
         self.assertEqual(rows, [{
             "name": "unlisted-skill", "type": "skill",
-            "path": "skills/engineering/unlisted-skill/",
+            "path": f"skills/{CATEGORY}/unlisted-skill/",
             "note_en": "unlisted-skill does one thing.",
             "note_zh": "unlisted-skill does one thing.", "closure": [],
             "visibility": "visible",
             "areas": "software-development", "targets": "runtime-agnostic", "revision": "1"}])
 
-    def test_frontmatter_summary_beats_description_for_both_languages(self):
-        make_skill(self.tmp, "listed-skill", summary="summary-en", summary_zh="summary-zh")
-        with patch.object(gi, "LIBRARY_FOLDERS", {}):
-            rows = gi.collect(self.tmp)
-        self.assertEqual(rows[0]["note_en"], "summary-en")
-        self.assertEqual(rows[0]["note_zh"], "summary-zh")
-
-    def test_folded_description_fallback_uses_first_sentence_only(self):
-        skill = make_skill(self.tmp, "folded") / "SKILL.md"
-        skill.write_bytes(skill.read_bytes().replace(
+    def test_notes_fall_back_to_the_description_and_chinese_to_english(self) -> None:
+        make_skill(self.tmp, "both", summary="summary-en", summary_zh="summary-zh")
+        make_skill(self.tmp, "english-only", summary="summary-en")
+        folded = make_skill(self.tmp, "folded") / "SKILL.md"
+        folded.write_bytes(folded.read_bytes().replace(
             b"description: folded does one thing. And another.",
             b"description: >-\n  Folded first sentence. Second sentence."))
         with patch.object(gi, "LIBRARY_FOLDERS", {}):
             rows = gi.collect(self.tmp)
-        self.assertEqual(rows[0]["note_en"], "Folded first sentence.")
-        self.assertEqual(rows[0]["note_zh"], "Folded first sentence.")
-
-    def test_missing_chinese_summary_falls_back_to_english_summary(self):
-        make_skill(self.tmp, "english-only", summary="summary-en")
-        with patch.object(gi, "LIBRARY_FOLDERS", {}):
-            rows = gi.collect(self.tmp)
-        self.assertEqual(rows[0]["note_en"], "summary-en")
-        self.assertEqual(rows[0]["note_zh"], "summary-en")
+        self.assertEqual({row["name"]: (row["note_en"], row["note_zh"]) for row in rows}, {
+            "both": ("summary-en", "summary-zh"),
+            "english-only": ("summary-en", "summary-en"),
+            "folded": ("Folded first sentence.", "Folded first sentence."),
+        })
 
     def test_no_frontmatter_and_no_summary_rejected(self):
         make_skill(self.tmp, "bare", frontmatter=False)
@@ -263,17 +250,6 @@ class CheckDriftTests(unittest.TestCase):
     def _run(self, check):
         with patch.object(gi, "LIBRARY_FOLDERS", {}):
             return gi.main(["--root", str(self.tmp), *(["--check"] if check else [])])
-
-    def test_check_passes_when_up_to_date(self):
-        make_skill(self.tmp, "s1")
-        self.assertEqual(self._run(check=False), 0)
-        self.assertEqual(self._run(check=True), 0)
-
-    def test_check_fails_on_drift(self):
-        make_skill(self.tmp, "s1")
-        self.assertEqual(self._run(check=False), 0)
-        (self.tmp / "index.md").write_text("stale", encoding="utf-8")
-        self.assertEqual(self._run(check=True), 1)
 
     def test_bom_symlink_and_missing_index_fail_check_and_sync_refuses_symlink(self):
         make_skill(self.tmp, "s1")

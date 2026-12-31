@@ -1,24 +1,35 @@
 """Checks for check_frontmatter: presence, name/description, catalog fields,
-visibility flag and description cap.
+visibility flag and description cap; plus the leftover-folder rules that the
+manifest and index generators share with it.
 
 Run: uv run pytest .harness/tests/test_check_frontmatter.py
 """
 from __future__ import annotations
 
 import io
+import os
+import re
 import shutil
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+
+import pytest
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
+import generate_index  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+import generate_manifests  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 from checks import check_frontmatter as frontmatter  # noqa: E402
+from lib.skill_metadata import CATEGORIES  # noqa: E402
+
+CATEGORY, OTHER_CATEGORY = CATEGORIES[:2]
 
 
 def make_temp_root() -> Path:
@@ -31,6 +42,19 @@ def valid_frontmatter(name: str) -> str:
             "  targets: \"runtime-agnostic\"\n---\n\n# " + name + "\n")
 
 
+def write_files(root: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def skill_files(category: str, name: str) -> dict[str, str]:
+    """A valid skill package, with the dependency sidecar the index requires."""
+    return {f"skills/{category}/{name}/SKILL.md": valid_frontmatter(name),
+            f"skills/{category}/{name}/skill-dependencies.toml": "dependencies = []\n"}
+
+
 class CheckFrontmatterTests(unittest.TestCase):
     def setUp(self):
         self.tmp = make_temp_root()
@@ -39,7 +63,7 @@ class CheckFrontmatterTests(unittest.TestCase):
         self.skills.mkdir()
 
     def skill(self, name: str, text: str | None = None,
-              category: str = "engineering") -> Path:
+              category: str = CATEGORY) -> Path:
         directory = self.skills / category / name
         directory.mkdir(parents=True)
         (directory / "SKILL.md").write_text(
@@ -54,7 +78,7 @@ class CheckFrontmatterTests(unittest.TestCase):
 
     def test_valid_skills_in_two_categories_pass(self):
         alpha = self.skill("alpha")
-        self.skill("beta", category="research-writing")
+        self.skill("beta", category=OTHER_CATEGORY)
         self.assertEqual(frontmatter.check_skill(alpha), [])
         code, out, _ = self.run_main()
         self.assertEqual(code, 0)
@@ -64,10 +88,10 @@ class CheckFrontmatterTests(unittest.TestCase):
         self.skill("no-open", "# no frontmatter\n")
         self.skill("no-close", "---\nname: no-close\n")
         self.assertEqual(len(frontmatter.check_skill(
-            self.skills / "engineering" / "no-open" / "SKILL.md")), 1)
+            self.skills / CATEGORY / "no-open" / "SKILL.md")), 1)
         self.assertIn("missing frontmatter closing",
                       frontmatter.check_skill(
-                          self.skills / "engineering" / "no-close" / "SKILL.md")[0])
+                          self.skills / CATEGORY / "no-close" / "SKILL.md")[0])
 
     def test_name_must_match_directory(self):
         path = self.skill("wrong-name", valid_frontmatter("other"))
@@ -114,14 +138,6 @@ class CheckFrontmatterTests(unittest.TestCase):
         finding, = frontmatter.check_skill(path)
         self.assertIn("use metadata.revision", finding)
 
-    def test_missing_skill_md_fails_beside_a_valid_skill(self):
-        self.skill("good")
-        (self.skills / "engineering" / "empty").mkdir()
-        code, out, _ = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertIn("empty", out)
-        self.assertIn("missing", out)
-
     def test_strict_yaml_rejects_anchors_aliases_duplicate_and_merge_keys(self):
         path = self.skill("demo")
         text = valid_frontmatter("demo")
@@ -140,38 +156,24 @@ class CheckFrontmatterTests(unittest.TestCase):
                 self.assertEqual(len(findings), 1, findings)
                 self.assertIn(expected, findings[0])
 
-    def test_flat_skill_and_unknown_category_fail(self):
+    def test_skill_md_outside_a_package_folder_is_misplaced(self) -> None:
         self.skill("good")
-        flat = self.skills / "flat"
-        flat.mkdir()
-        (flat / "SKILL.md").write_text(valid_frontmatter("flat"), encoding="utf-8")
-        unknown = self.skills / "misc" / "other"
-        unknown.mkdir(parents=True)
-        (unknown / "SKILL.md").write_text(valid_frontmatter("other"), encoding="utf-8")
+        write_files(self.skills, {
+            "flat/SKILL.md": valid_frontmatter("flat"),
+            f"{CATEGORY}/deep/nested/SKILL.md": valid_frontmatter("nested")})
         code, out, _ = self.run_main()
         self.assertEqual(code, 1)
-        self.assertIn("unknown skill category", out)
-        self.assertIn("misc", out)
-        self.assertIn("misplaced SKILL.md", out)
-
-    def test_too_deep_skill_fails(self):
-        self.skill("good")
-        deep = self.skills / "engineering" / "deep" / "nested"
-        deep.mkdir(parents=True)
-        (deep / "SKILL.md").write_text(valid_frontmatter("nested"), encoding="utf-8")
-        code, out, _ = self.run_main()
-        self.assertEqual(code, 1)
-        self.assertIn("misplaced SKILL.md", out)
-        self.assertIn("nested", out)
+        for folder in ("flat", "nested"):
+            self.assertRegex(out, rf"{folder}.SKILL\.md: misplaced SKILL\.md")
 
     def test_duplicate_skill_name_fails_and_names_both_paths(self):
         self.skill("dup")
-        self.skill("dup", category="productivity")
+        self.skill("dup", category=OTHER_CATEGORY)
         code, out, _ = self.run_main()
         self.assertEqual(code, 1)
         self.assertIn("duplicate skill directory name 'dup'", out)
-        self.assertIn("engineering/dup", out)
-        self.assertIn("productivity/dup", out)
+        self.assertIn(f"{CATEGORY}/dup", out)
+        self.assertIn(f"{OTHER_CATEGORY}/dup", out)
 
     def symlink(self, source: Path, target: Path, *, directory: bool = False) -> None:
         try:
@@ -188,25 +190,21 @@ class CheckFrontmatterTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("skills directory must be a real directory", out)
 
-    def test_dangling_category_alias_is_rejected_with_a_valid_package(self):
+    def test_dangling_category_and_package_aliases_are_rejected(self) -> None:
         self.skill("real")
-        self.symlink(self.skills / "productivity", self.tmp / "missing", directory=True)
+        missing = self.tmp / "missing"
+        self.symlink(self.skills / OTHER_CATEGORY, missing, directory=True)
+        self.symlink(self.skills / CATEGORY / "alias", missing, directory=True)
         code, out, _ = self.run_main()
         self.assertEqual(code, 1, out)
         self.assertIn("category directory must be a real directory", out)
-
-    def test_dangling_package_alias_is_rejected_with_a_valid_package(self):
-        self.skill("real")
-        self.symlink(self.skills / "engineering" / "alias", self.tmp / "missing", directory=True)
-        code, out, _ = self.run_main()
-        self.assertEqual(code, 1, out)
         self.assertIn("skill package must be a real directory", out)
 
     def test_symlinked_manifest_is_rejected_with_a_valid_package(self):
         self.skill("real")
         linked = self.skill("linked")
         linked.unlink()
-        self.symlink(linked, self.skills / "engineering" / "real" / "SKILL.md")
+        self.symlink(linked, self.skills / CATEGORY / "real" / "SKILL.md")
         code, out, _ = self.run_main()
         self.assertEqual(code, 1, out)
         self.assertIn("must be a regular file", out)
@@ -331,6 +329,60 @@ metadata:
                 self.assertEqual(code, 1)
                 self.assertIn(str(Path(path.parent.name, path.name)), out)
                 self.assertIn(message, out)
+
+
+TOOLS: dict[str, tuple[Callable[[list[str]], int], tuple[str, ...]]] = {
+    "frontmatter": (frontmatter.main, ()),
+    "manifests": (generate_manifests.main, ("--check",)),
+    "index": (generate_index.main, ("--check",)),
+}
+
+
+@pytest.mark.parametrize(
+    ("planted", "tools", "named"),
+    [
+        # "engineering" is a former category folder, spelled out on purpose.
+        pytest.param({"skills/engineering/old/scripts/__pycache__/a.pyc": ""},
+                     tuple(TOOLS), (), id="old-category-pycache"),
+        pytest.param({f"skills/{CATEGORY}/stale/__pycache__/a.pyc": ""},
+                     tuple(TOOLS), (), id="known-pycache-only"),
+        pytest.param({f"skills/{CATEGORY}/broken/notes.md": "notes\n"},
+                     tuple(TOOLS), ("broken",), id="known-files-no-manifest"),
+        # The index lists any manifest; only these two tools validate categories. Asking for
+        # the category list tells that finding from the "misplaced SKILL.md" one.
+        pytest.param(skill_files("engineering", "old"), ("frontmatter", "manifests"),
+                     ("engineering", *CATEGORIES), id="old-category-with-manifest"),
+    ],
+)
+def test_leftover_folders_are_skipped_and_broken_ones_named(
+    planted: dict[str, str],
+    tools: tuple[str, ...],
+    named: tuple[str, ...],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_files(tmp_path, {"pyproject.toml": '[project]\nversion = "1.0.0"\n',
+                           **skill_files(CATEGORY, "good")})
+    monkeypatch.setattr(generate_index, "LIBRARY_FOLDERS", {})
+    assert generate_manifests.main(["--root", str(tmp_path)]) == 0
+    assert generate_index.main(["--root", str(tmp_path)]) == 0
+    write_files(tmp_path, planted)
+
+    runs: dict[str, tuple[int, str]] = {}
+    for tool in tools:
+        main, flags = TOOLS[tool]
+        capsys.readouterr()
+        code = main(["--root", str(tmp_path), *flags])
+        printed = capsys.readouterr()
+        # Without the temp root, so `named` cannot match a random part of it.
+        runs[tool] = code, (printed.out + printed.err).replace(os.path.realpath(tmp_path), "")
+    # Every tool passes when nothing must be named; else every tool fails and names it all.
+    codes = {tool: code for tool, (code, _) in runs.items()}
+    assert codes == dict.fromkeys(tools, 1 if named else 0), runs
+    # Whole names only: "repo-engineering" must not count as naming "engineering".
+    assert all(re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", output)
+               for _, output in runs.values() for word in named), runs
 
 
 if __name__ == "__main__":

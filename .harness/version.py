@@ -71,7 +71,8 @@ def _nul(output: str) -> list[str]:
 
 def _changed_paths(base: str, *paths: str) -> tuple[list[str], list[str]]:
     """Under `paths`: what differs between `base` and the worktree, and what is untracked."""
-    diff = _git("diff", "--name-only", "-z", "--no-renames", base, "--", *paths)
+    diff = _git("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", base, "--",
+                *paths)
     untracked = _git("ls-files", "--others", "--exclude-standard", "-z", "--", *paths)
     return _nul(diff), _nul(untracked)
 

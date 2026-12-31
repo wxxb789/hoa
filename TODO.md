@@ -34,7 +34,24 @@
   `LastRunAttributionTests::test_last_run_reports_observed_state_and_maps_others_to_unknown` in
   [test_gdd.py](skills/change-delivery/gdd/scripts/tests/test_gdd.py) can fail on the `gdd-runner
   (windows-latest)` CI job when temp-dir cleanup raises `OSError: [WinError 145] The directory is
-  not empty` on `gdd-test-*/state`. A rerun passes. Fix the teardown race; until then, rerun.
+  not empty` on `gdd-test-*/state`. The root [conftest.py](conftest.py) now turns off gh telemetry,
+  whose detached child was the likely writer (inference, 2026-12-31). Drop this entry after a month
+  of CI runs without the failure; if it recurs, the writer is something else.
+- **Pre-existing defects found by the PR #377 cross-model review (2026-12-31).** Each was
+  reproduced and is unchanged from before the category move; fix each with a must-fail test:
+  - [agent_run.py](skills/change-delivery/gdd/scripts/agent_run.py) (P2): a content block whose
+    `text` is not a string raises `TypeError` in `text_parts` through `LiveView.observe`. The stdout
+    reader thread dies, the pipe stops draining, and the completion event is never folded. Keep only
+    string parts, and keep the reader alive on an observe error.
+  - agent_run.py (P3): `kill` reports success from the `finalized` marker even when the runner
+    noted that the agent survived TERM and KILL; check the recorded agent pid's liveness.
+  - [gdd_commit.py](skills/change-delivery/gdd/scripts/gdd_commit.py) (P3): a gate found through a
+    relative `PATH` entry resolves against the caller's directory, not `--repo`.
+  - [batch_audit.py](skills/repo-engineering/gdd-consolidate/scripts/batch_audit.py) (P3, advisory
+    output): an added line starting with `++` is taken for a file header, so its marker is lost and
+    later line numbers shift; merge commits add no touched files; an added file in an existing
+    module area is reported as a new module area; a quoted `diff --git` header keeps the previous
+    file's path.
 - **Managed resume deferred:** `gdd.py stage --resume-run` is not implemented; the design is in the
   2026-11-21 GDD resume-cap pre-review.
 
