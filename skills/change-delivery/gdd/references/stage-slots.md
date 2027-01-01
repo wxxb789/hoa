@@ -49,8 +49,8 @@ unknown slot, a value of the wrong shape (`false`, `""` and `[]` included), a sk
 installed or not readable, a `stages` string that is not a JSON object, and `stages` set both as a
 table and as a string refuse with exit 3 and one JSON object on stderr: `failure`
 (`contract_invalid`), `key`, `reason`, `detail` and `source`. Three cases are refused like any other
-setting, with exit 2 and a message that names the key: a wrong `stages` table inside a run plan, a
-binding in repository config, and a config file that does not parse. Code that needs the same verdict
+setting, with exit 2 and a message that names the key or file: a wrong `stages` table inside a run
+plan, a binding in repository config, and a config file that does not parse. Code that needs the same verdict
 calls `goal_slots` in `scripts/gdd_slots.py`.
 
 The `omp`, `copilot` and `opencode` routes pass the prompt as one command-line argument, which the OS

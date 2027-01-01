@@ -20,19 +20,21 @@ def _skill_roots(primary: Path | None) -> Iterator[Path]:
                 yield candidate
 
 
-def _folders(root: Path) -> list[Path]:
+def _listing(folder: Path) -> list[Path]:
     try:
-        return sorted(entry for entry in root.iterdir() if entry.is_dir())
+        return sorted(folder.iterdir())
     except OSError:
         return []
 
 
 def find_skill(name: str, primary: Path | None) -> Path | None:
-    """SKILL.md of the installed skill `name`, flat or in one category folder, or None."""
-    if not name or name == ".." or Path(name).name != name:  # one path component, no traversal
-        return None
+    """SKILL.md of the installed skill `name`, flat or in one category folder, or None.
+
+    `name` must be a directory entry of its folder, so no separator, `..` or glob can match.
+    """
     for root in _skill_roots(primary):
-        for folder in (root, *_folders(root)):
-            if (skill_md := folder / name / "SKILL.md").is_file():
+        for folder in (root, *(entry for entry in _listing(root) if entry.is_dir())):
+            skill_md = folder / name / "SKILL.md"
+            if skill_md.is_file() and any(entry.name == name for entry in _listing(folder)):
                 return skill_md
     return None
