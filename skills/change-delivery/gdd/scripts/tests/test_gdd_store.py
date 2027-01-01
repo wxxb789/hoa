@@ -474,6 +474,28 @@ def test_a_refused_event_never_reaches_the_log(
     assert log.read_bytes() == data
 
 
+# An open store's log after a second writer (let in by a deleted `writer.lock`) or a hand edit.
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda log: log + dump_line(NoReadyGoal(seq=3, at=3.0)), id="line-added"),
+        pytest.param(lambda log: log.splitlines(keepends=True)[0], id="line-lost"),
+    ],
+)
+def test_an_append_refuses_a_log_that_changed_under_the_store(
+    repo: Path, change: Callable[[bytes], bytes]
+) -> None:
+    log, cache = factory_dir(repo) / LOG, factory_dir(repo) / STATE
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:2]))
+        state, cached, data = store.state, cache.read_bytes(), change(log.read_bytes())
+        log.write_bytes(data)
+        with pytest.raises(StoreError) as refused:
+            store.append(LANDED[2](state))
+        assert refused.value.key == "last_seq"
+        assert (store.state, cache.read_bytes(), log.read_bytes()) == (state, cached, data)
+
+
 LANDING = ("push", "open_pr", "pr_land")
 
 

@@ -12,7 +12,9 @@ Each repository has one directory (`factory_dir`):
   It is written after the log is fsynced, so one that is ahead of the log means that committed
   lines are gone, and `open` refuses it.
 - `writer.lock`: locked while a store is open. The OS releases the lock when its holder dies, so it
-  never goes stale. Byte 0 is the locked byte and the holder's pid follows it.
+  never goes stale. Byte 0 is the locked byte and the holder's pid follows it. Deleting the file
+  lets a second writer in on POSIX; `append` then refuses a log that no longer ends where its own
+  store left it, so neither writer truncates away the other's events.
 """
 
 from __future__ import annotations
@@ -186,8 +188,9 @@ class FactoryStore:
         """Log `event` under the next `seq` (the caller's is ignored); the new state and effects.
 
         The line is read back and reduced before it is written, so an event that would not replay
-        raises `StoreError` or `KernelError` and never reaches the log. The line is fsynced before
-        `state.json` changes.
+        raises `StoreError` or `KernelError` and never reaches the log. A log that no longer ends
+        where this store left it raises `StoreError` too. The line is fsynced before `state.json`
+        changes.
         """
         if self._lock.closed:
             raise StoreError(f"{self.directory}: the store is closed")
@@ -196,8 +199,19 @@ class FactoryStore:
         loaded, recorded = load_line(line)
         policy = recorded or self._policy
         state, effects = reduce(self.state, loaded, policy, self._mode)
-        with (self.directory / LOG_NAME).open("ab") as log:
-            log.truncate(self._size)  # a torn or failed write must not run into this line
+        path = self.directory / LOG_NAME
+        with path.open("a+b") as log:
+            end = log.seek(0, os.SEEK_END)
+            log.seek(self._size)
+            # Only a cut-short line may follow what this store has read and written.
+            if end < self._size or b"\n" in log.read():
+                raise StoreError(
+                    f"{path}: no longer ends at seq {self.state.last_seq}, where this store "
+                    "left it: another writer or a failed append changed it. Open the store again",
+                    key="last_seq",
+                )
+            if end > self._size:  # only then, so that a racing writer's new line is not cut
+                log.truncate(self._size)  # a torn or failed write must not run into this line
             log.write(line)
             log.flush()
             os.fsync(log.fileno())
