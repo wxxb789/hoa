@@ -2,7 +2,7 @@
 
 `reduce(state, event, policy, mode)` returns the next factory state and the effects an executor
 must run. An executor changes no state: it runs the effects of a batch in order and reports each
-outcome as a new event carrying that effect's `effect_id` (`stop` and `goal_landed` are
+outcome as a new event carrying that effect's `effect_id` (`stop`, `notice` and `goal_landed` are
 notifications without one), and each effect gets one outcome, so a merge that must be polled again
 is a new effect. After a `failed` event the rest of the batch is void: run only what the
 reducer returns next. The reducer does no I/O, reads no clock and uses no randomness; every fact,
@@ -20,6 +20,7 @@ from typing import Literal, get_args
 from agent_run import KILLED_EXITS, TIMEOUT_EXIT
 from gdd_kernel_types import (
     DEFAULT_POLICY,
+    NOTIFICATIONS,
     AgentStage,
     Approved,
     AskModel,
@@ -44,6 +45,7 @@ from gdd_kernel_types import (
     MergeVerdict,
     Mode,
     NoReadyGoal,
+    Notice,
     OperatorResolved,
     Outcome,
     Policy,
@@ -67,6 +69,7 @@ from goal_headers import (
     oracle_required,
     state_header,
 )
+from nonconvergence import stop_reasons
 
 
 # A transition's result. `None` effects mean the pending ones stay outstanding.
@@ -105,6 +108,9 @@ def parse_goal(path: str, text: str) -> Goal:
     if body and body[0].startswith("# "):
         del body[0]
     declared = [line for line in body if re.match(near, line)]
+    if not declared:  # with no header at all, a goal id beside the word is a near miss too
+        tied = r"(?i)(?=.*pre[-_ ]?req).*\b0\d{3}\b"
+        declared = [line for line in body if re.match(tied, line)]
     if len(declared) > 1:
         raise GoalError(f"{path}: more than one Prerequisite header: {declared}")
     if declared:
@@ -128,10 +134,11 @@ def parse_goal(path: str, text: str) -> Goal:
 
 
 def next_goal(goals: Iterable[Goal], state: FactoryState) -> Goal | None:
-    """The lowest-numbered startable goal whose prerequisites have all landed, or None.
+    """The startable goal to run next, or None: a resolved one first, then the lowest number.
 
-    `goals` includes the completed ones: a prerequisite counts when its file says `completed`, it is
-    archived (and not `superseded`), or this factory landed it. Archived goals never start.
+    Startable means `ready` with every prerequisite landed. `goals` includes the completed ones: a
+    prerequisite counts when its file says `completed`, it is archived (and not `superseded`), or
+    this factory landed it. Archived goals never start.
     """
     goals = tuple(goals)
     landed = {
@@ -141,6 +148,7 @@ def next_goal(goals: Iterable[Goal], state: FactoryState) -> Goal | None:
     }
     landed |= {int(item.goal.id) for item in state.goals if item.stage == "completed"}
     taken = {int(item.goal.id) for item in state.goals if item.stage != "queued"}
+    queued = {int(item.goal.id) for item in state.goals if item.stage == "queued"}
     ready = [
         goal
         for goal in goals
@@ -149,7 +157,10 @@ def next_goal(goals: Iterable[Goal], state: FactoryState) -> Goal | None:
         and int(goal.id) not in taken
         and all(int(prerequisite) in landed for prerequisite in goal.prerequisites)
     ]
-    return min(ready, key=lambda goal: (int(goal.id), goal.path), default=None)
+    # A goal queued again after a stop comes first: its unfinished work is still on the branch.
+    return min(
+        ready, key=lambda goal: (int(goal.id) not in queued, int(goal.id), goal.path), default=None
+    )
 
 
 def classify(
@@ -296,15 +307,17 @@ def _put(state: FactoryState, goal_state: GoalState) -> FactoryState:
 def _issue(
     goal_state: GoalState, effects: tuple[Effect, ...], event: Event, *, park: bool
 ) -> tuple[GoalState, tuple[Effect, ...]]:
-    """Number the effects, and hold them back when the mode dial parks them."""
+    """Number the effects; the mode dial holds back the ones that run something."""
     numbered = tuple(
         replace(effect, effect_id=f"{event.seq}.{index}", goal_id=goal_state.goal.id)
         for index, effect in enumerate(effects)
     )
-    pending = tuple(effect for effect in numbered if not isinstance(effect, (Stop, GoalLanded)))
+    pending = tuple(effect for effect in numbered if not isinstance(effect, NOTIFICATIONS))
     parked = park and bool(pending)
     goal_state = replace(goal_state, pending=pending, parked=parked)
-    return goal_state, () if parked else numbered
+    if parked:
+        return goal_state, tuple(e for e in numbered if isinstance(e, NOTIFICATIONS))
+    return goal_state, numbered
 
 
 def _start(state: FactoryState, event: GoalStarted) -> _Next:
@@ -352,6 +365,12 @@ def _outcome(goal_state: GoalState, event: Outcome, policy: Policy) -> _Next:
             f"does not answer the next pending effect ({expected})"
         )
     goal_state = replace(goal_state, waited=_waited(goal_state, event.at), waiting_since=None)
+    if isinstance(effect, Dispatch) and isinstance(event, RunDone | Failed):
+        goal_state = replace(
+            goal_state,
+            tokens=goal_state.tokens + (event.tokens or 0),
+            unmetered_runs=goal_state.unmetered_runs + (event.tokens is None),
+        )
     match event:
         case Failed():
             return _recover(goal_state, event, effect, policy)
@@ -375,8 +394,9 @@ def _outcome(goal_state: GoalState, event: Outcome, policy: Policy) -> _Next:
 def _chosen(goal_state: GoalState, event: RecoveryChosen, ask: AskModel, policy: Policy) -> _Next:
     """Drop the goal, run a justified retry within the caps, or stop it for the owner."""
     choice, retry = event.choice, ask.retry
-    # A retry is justified only when it names what changes, and it never passes a cap.
-    if choice == "justified_retry" and event.detail and retry:
+    # A retry is justified only when it names what changes, and it never passes a cap. Diff growth
+    # takes none: `nonconvergence.refusal` does not offer it.
+    if choice == "justified_retry" and ask.justifiable and event.detail.strip() and retry:
         stage, batch = retry
         if isinstance(run := batch[0], Dispatch):
             detail = _joined(run.detail, event.detail)
@@ -404,7 +424,8 @@ def _drop(goal_state: GoalState, failure: FailureClass, detail: str) -> _Next:
         goal_state, stage="dropped", choice="abandon", failure=failure, detail=detail,
         resume_at=None,
     )
-    return dropped, ()
+    told = f"goal dropped after {failure}, so goals that require it cannot start: {detail}"
+    return dropped, (Notice(detail=told),)
 
 
 def _forward(goal_state: GoalState) -> GoalState:
@@ -463,6 +484,8 @@ def _run_done(goal_state: GoalState, event: RunDone, effect: Effect, policy: Pol
         return _recover(goal_state, invalid, effect, policy)
     goal_state = _forward(goal_state)
     commit = (Step(kind="commit"),)
+    if stage == "implement":  # diff growth is measured from here
+        goal_state = replace(goal_state, initial_net_loc=event.net_loc)
     if stage == "implement" or (stage == "fix" and goal_state.fix_returns == "verify"):
         return replace(goal_state, stage="verify"), (RunGates(),)
     if stage == "fix" and goal_state.fix_returns == "seal":
@@ -493,14 +516,25 @@ def _must_fix(goal_state: GoalState, event: RunDone, policy: Policy) -> _Next:
     counts = (*goal_state.open_counts, len(event.findings))
     goal_state = replace(goal_state, findings=keys, open_counts=counts, fix_returns="review")
     dispatch = Dispatch(stage="fix", findings=event.findings)
-    detail = ""
+    stalled = ""
     if repeated:
-        detail = f"repeated findings: {'; '.join(repeated)}"
+        stalled = f"repeated findings: {'; '.join(repeated)}"
     elif len(counts) >= 3 and counts[-3] <= counts[-2] <= counts[-1]:
-        detail = f"open findings did not drop over two fix rounds: {counts[-3:]}"
-    if detail:
-        return _escalate(goal_state, "nonconvergent", detail, retry=("fix", (dispatch,)))
+        stalled = f"open findings did not drop over two fix rounds: {counts[-3:]}"
+    growth = _diff_growth(goal_state, event.net_loc)
+    if growth:  # surfaced once: whoever goes on measures from this size
+        goal_state = replace(goal_state, initial_net_loc=event.net_loc)
+    if detail := _joined(stalled, growth):
+        retry = ("fix", (dispatch,))
+        return _escalate(goal_state, "nonconvergent", detail, retry=retry, justifiable=not growth)
     return _dispatch(goal_state, policy, event.at, dispatch)
+
+
+def _diff_growth(goal_state: GoalState, net_loc: int) -> str:
+    """Nonconvergence's `diff_growth` stop against the first implementation, or ""."""
+    first = goal_state.initial_net_loc
+    grown = stop_reasons([], net_loc=net_loc, initial_net_loc=first)
+    return f"diff_growth: net lines grew from {first} to {net_loc}" if grown else ""
 
 
 def _gates_passed(goal_state: GoalState, event: GatesPassed, policy: Policy) -> _Next:
@@ -508,6 +542,12 @@ def _gates_passed(goal_state: GoalState, event: GatesPassed, policy: Policy) -> 
         return _scope_stop(goal_state, event.overlap, event.at)
     goal_state = _forward(goal_state)
     if goal_state.stage == "seal":
+        size = event.increment.net_loc
+        if growth := _diff_growth(goal_state, size):
+            _, again = _seal(goal_state)  # what an owner who accepts the growth runs
+            goal_state = replace(goal_state, initial_net_loc=size)
+            retry = ("seal", again)
+            return _escalate(goal_state, "nonconvergent", growth, retry=retry, justifiable=False)
         landing = (Step(kind="push"), Step(kind="open_pr"), Step(kind="pr_land"))
         return replace(goal_state, stage="land"), landing
     # `required` from the contract or the profile outranks every skip condition.
@@ -523,10 +563,15 @@ def _merge_verdict(goal_state: GoalState, event: MergeVerdict, policy: Policy) -
     if event.verdict == "MERGE-OK":
         steps = (Step(kind="close"), Step(kind="reset_branch"))
         return replace(_forward(goal_state), stage="reset", merged=True), steps
+    red, told = "base_red" in event.blockers, goal_state.base_red_reported
+    goal_state = replace(goal_state, base_red_reported=red)
     queued = event.verdict == "MERGE-QUEUED" or set(event.blockers) == {"pending"}
-    if queued or "base_red" in event.blockers:  # a red base stops the line until it is green
-        poll = Step(kind="pr_land", wait_s=policy.merge_wait_s)
-        return replace(_forward(goal_state), waiting_since=event.at), (poll,)
+    if queued or red:  # a red base stops the line until it is green
+        batch: tuple[Effect, ...] = (Step(kind="pr_land", wait_s=policy.merge_wait_s),)
+        if red and not told:  # someone has to fix the base, so the owner hears of it once
+            why = f"the base is red; the merge waits (blockers: {', '.join(event.blockers)})"
+            batch = (Notice(detail=why), *batch)
+        return replace(_forward(goal_state), waiting_since=event.at), batch
     blockers = frozenset(event.blockers) - {"pending"}
     detail = f"merge blocked: {', '.join(event.blockers) or 'no reason'}"
     detail = f"{detail}\n{event.detail}" if event.detail else detail
@@ -644,10 +689,16 @@ def _short_of(
 def _refusal(
     goal_state: GoalState, policy: Policy, at: float, stage: AgentStage, counted: bool = True
 ) -> str:
-    """Why the cycle cap or a round cap refuses a run of `stage`, or ""."""
+    """Why the cycle cap, the token cap or a round cap refuses a run of `stage`, or ""."""
     hours = _active_hours(goal_state, at)
     if hours >= MAX_FULL_CYCLE_HOURS:
         return f"{hours:.1f}h active reaches the {MAX_FULL_CYCLE_HOURS:g}h cycle cap"
+    if policy.token_cap is not None:  # fail closed: a run of unknown usage cannot be summed
+        if goal_state.unmetered_runs:
+            unknown = f"{goal_state.unmetered_runs} run(s) reported no usage"
+            return f"token cap {policy.token_cap} cannot be checked: {unknown}"
+        if goal_state.tokens >= policy.token_cap:
+            return f"token cap {policy.token_cap} reached ({goal_state.tokens} used)"
     short = _short_of(goal_state, policy, stage, counted)
     if short is None:
         return ""
@@ -690,13 +741,14 @@ def _escalate(
     *,
     before: tuple[Effect, ...] = (),
     retry: Interrupted | None = None,
+    justifiable: bool = True,
 ) -> _Next:
     """Ask the model for a recovery; the goal stays at the stage that needs it.
 
     `retry` is what an owner resumes, by default the pending batch that could not go on.
     """
     retry = retry or (goal_state.stage, goal_state.pending)
-    ask = AskModel(failure=failure, detail=detail, retry=retry)
+    ask = AskModel(failure=failure, detail=detail, retry=retry, justifiable=justifiable)
     return _forward(goal_state), (*before, ask)
 
 

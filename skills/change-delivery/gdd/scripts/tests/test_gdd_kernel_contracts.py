@@ -51,13 +51,18 @@ def test_parse_goal_reads_the_header_block() -> None:
         ("# Goal 0007: drop the prerequisite field\nStatus: ready", "ready", (), None, False),
         ("Status: ready\nThe change has no prerequisite work to do.", "ready", (), None, False),
         ("Status: ready\n- No prerequisite is needed: the parser is pure.", "ready", (), None, False),
+        ("Status: ready\nWe drop the old prerequisite parser: 2 copies remain.", "ready", (), None,
+         False),
+        ("Status: provisional, once prerequisite 0003 lands\nPrerequisite: 0003", "provisional",
+         ("0003",), None, False),
         ("\n# Prerequisite cleanup\nStatus: ready", "ready", (), None, False),
         # Only the first 15 lines are the header block.
         ("Status: ready" + "\n" * 15 + "Prerequisite: 0001\nOracle: required", "ready", (), None,
          False),
     ],
     ids=["suffix", "bold", "State alias", "plural and none", "bold oracle value", "title",
-         "prose", "prose with a colon", "title after a blank", "past line 15"],
+         "prose", "prose with a colon", "prose with a count", "an id in prose beside a header",
+         "title after a blank", "past line 15"],
 )
 def test_parse_goal_header_forms(
     header: str, status: str, prerequisites: tuple[str, ...], hours: float | None, oracle: bool
@@ -86,6 +91,10 @@ def test_parse_goal_header_forms(
         (PATH, "Status: ready\n1. Prerequisite: 0003", "'1. Prerequisite: 0003' is not"),
         (PATH, "Status: ready\nHard prerequisites: 0003", "'Hard prerequisites: 0003' is not"),
         (PATH, "Status: ready\nPre-requisite: 0003", "'Pre-requisite: 0003' is not"),
+        (PATH, "Status: ready\nNeeds prerequisite goals 0003",
+         "'Needs prerequisite goals 0003' is not"),
+        (PATH, "Status: ready\nThese must land prerequisites: 0003",
+         "'These must land prerequisites: 0003' is not"),
         (PATH, "Status: ready\nPrereq: 0003", "'Prereq: 0003' is not"),
         (PATH, "Status: ready\nPrerequisite: none\nPrerequisite: 0003",
          "more than one Prerequisite header: ['Prerequisite: none', 'Prerequisite: 0003']"),
@@ -95,8 +104,8 @@ def test_parse_goal_header_forms(
     ],
     ids=["no id", "no status", "unknown status", "bad budget", "empty budget", "prose list",
          "trailing comma", "empty prerequisite", "key suffix", "key note", "dash for colon",
-         "numbered line", "key prefix", "hyphenated", "abbreviated", "declared twice",
-         "bad oracle", "bold oracle key"],
+         "numbered line", "key prefix", "hyphenated", "three words first, no colon",
+         "three words first", "abbreviated", "declared twice", "bad oracle", "bold oracle key"],
 )
 def test_parse_goal_names_the_file_and_header(path: str, text: str, message: str) -> None:
     with pytest.raises(GoalError) as error:
@@ -137,13 +146,14 @@ ARCHIVE = "goals/archive"
         ((goal("0001"), goal("0002"), goal("0003"), goal("0004")),
          factory(g0001="stopped", g0002="dropped", g0003="completed"), "0004"),
         ((goal("0001"), goal("0002")), factory(g0001="queued"), "0001"),
+        ((goal("0003"), goal("0007")), factory(g0007="queued"), "0007"),
         ((goal("0003"), goal("0004")), factory(g3="completed"), "0004"),
         ((), factory(), None),
     ],
     ids=["lowest id", "numeric order", "only ready starts", "prerequisite not landed",
          "prerequisite completed", "prerequisite landed by the factory", "prerequisite unknown",
          "archived counts as landed", "superseded does not land", "already run", "queued again",
-         "ran under another padding", "no goals"],
+         "a resolved goal comes first", "ran under another padding", "no goals"],
 )
 def test_next_goal(goals: tuple[Goal, ...], state: FactoryState, expected: str | None) -> None:
     chosen = next_goal(goals, state)
@@ -207,13 +217,14 @@ def test_classify_refuses_a_running_run() -> None:
 
 def test_policy_from_run_plan() -> None:
     plan = {
-        "budgets": {"rounds": {"implement": 4, "fix": None}},
+        "budgets": {"rounds": {"implement": 4, "fix": None}, "token_cap": 500},
         "roles": {"review": {"fallback_roles": [{"agent": "a"}, {"agent": "b"}]}},
         "recovery": {"timeout": ["retry"]},
     }
     policy = Policy.from_run_plan(plan)
     assert policy.caps == Counts(implement=4, simplify=2, apply=2, review=3, fix=2, land=5)
     assert policy.fallbacks == Counts(review=2)
+    assert policy.token_cap == 500
     assert policy.actions("timeout") == ("retry",)
     assert policy.actions("provider") == DEFAULT_RECOVERY["provider"]
     assert Policy.from_run_plan({}) == Policy()

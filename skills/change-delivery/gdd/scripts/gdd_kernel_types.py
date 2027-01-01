@@ -28,8 +28,9 @@ type Mode = Literal["auto", "supervised", "manual"]
 type Action = Literal[
     "resume", "retry", "fallback", "wait_retry", "fix", "reland", "ask_model", "stop"
 ]
-# The answer to `ask_model`. `abandon` drops the goal; a `justified_retry` that names its change and
-# fits the caps runs again; every other answer stops for the owner.
+# The answer to `ask_model`. `abandon` drops the goal; a `justified_retry` that names its change,
+# fits the caps and answers a `justifiable` question runs again; every other answer stops for the
+# owner.
 type Choice = Literal["reslice", "redesign", "clarify", "justified_retry", "abandon"]
 # Why a merge was refused, typed by the pr-land executor: `base` (behind or conflicting), `base_red`
 # (the base branch's required CI is red), `thread`, `review` (blocking findings), `checks` (failed),
@@ -84,9 +85,13 @@ class Finding:
 
 @dataclass(frozen=True)
 class Increment:
-    """What the branch changes against its base, measured by the gate executor."""
+    """What the branch changes against its base, measured by the gate executor.
+
+    `net_loc` is added minus deleted lines, new files included, as nonconvergence counts them.
+    """
 
     substantive_lines: int
+    net_loc: int
     human_code: bool = True  # False: only docs, data, config, generated, vendored or lockfiles
     mechanical: bool = False  # formatting, dependency bumps, lint-only fixes, renames
 
@@ -159,6 +164,7 @@ class Policy:
     caps: Counts = Counts(**{**STAGE_BUDGETS, "review": STAGE_BUDGETS["fix"] + 1}, land=5)
     fallbacks: Counts = Counts()  # `fallback_roles` entries per stage
     simplify: SimplifyRule = 30
+    token_cap: int | None = None  # no dispatch once the goal's runs report this many tokens
     provider_wait_s: float = 300.0
     merge_wait_s: float = 60.0  # before polling a queued, pending or red-base merge again
 
@@ -182,13 +188,15 @@ class Policy:
 
     @classmethod
     def from_run_plan(cls, plan: Mapping[str, Any]) -> Policy:
-        """Overrides from a run plan: `budgets.rounds`, `fallback_roles` and `recovery`.
+        """Overrides from a run plan: `budgets.rounds`, `budgets.token_cap`, `fallback_roles` and
+        `recovery`.
 
         Every fix is reviewed, so `review` defaults to fix + 1 and a lower one is refused: its last
         fix rounds could never run. `plan_problem` does not accept a `recovery` key yet; wiring the
         kernel adds it.
         """
-        rounds = (plan.get("budgets") or {}).get("rounds") or {}
+        budgets = plan.get("budgets") or {}
+        rounds = budgets.get("rounds") or {}
         caps = {stage: cap for stage, cap in rounds.items() if cap is not None}
         fix = caps.get("fix", cls.caps.fix)
         if caps.setdefault("review", fix + 1) <= fix:
@@ -210,6 +218,7 @@ class Policy:
             recovery={name: tuple(actions) for name, actions in recovery.items()},
             caps=replace(cls.caps, **caps),
             fallbacks=Counts(**routes),
+            token_cap=budgets.get("token_cap"),
         )
 
 
@@ -257,6 +266,7 @@ class AskModel(_Effect):
     failure: FailureClass
     detail: str
     retry: Interrupted | None = None
+    justifiable: bool = True  # False (diff growth): a justified retry is the owner's to give
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -269,13 +279,23 @@ class Stop(_Effect):
 
 
 @dataclass(frozen=True, kw_only=True)
+class Notice(_Effect):
+    """Tell the owner what needs no answer (a red base, a dropped goal); it has no outcome."""
+
+    kind: ClassVar[Literal["notice"]] = "notice"
+    detail: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class GoalLanded(_Effect):
     """The goal merged and its branch is reset; it has no outcome event."""
 
     kind: ClassVar[Literal["goal_landed"]] = "goal_landed"
 
 
-type Effect = Step | Dispatch | RunGates | AskModel | Stop | GoalLanded
+type Effect = Step | Dispatch | RunGates | AskModel | Stop | Notice | GoalLanded
+# Effects with no outcome: never pending and never parked.
+NOTIFICATIONS = (Stop, Notice, GoalLanded)
 # A stage and its unanswered effects: the step a stop or an escalation interrupted.
 type Interrupted = tuple[PipelineStage, tuple[Effect, ...]]
 
@@ -318,9 +338,11 @@ class RunDone(_Outcome):
 
     kind: ClassVar[Literal["run_done"]] = "run_done"
     verdict: Verdict
+    net_loc: int  # `Increment.net_loc` of the tree the run left
     summary: str = ""
     findings: tuple[Finding, ...] = ()
     overlap: tuple[str, ...] = ()  # paths outside the goal's scope
+    tokens: int | None = None  # the usage the launcher reports; None when it reports none
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -338,6 +360,7 @@ class Failed(_Outcome):
     failure: FailureClass
     detail: str = ""
     session_id: str = ""
+    tokens: int | None = None  # of a failed run, as in `RunDone`; 0 when no run started
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -383,7 +406,7 @@ class OperatorResolved(_Event):
 
     Its next `contract_ok` resumes the step the stop interrupted, granting the rounds that step
     lacks. After a reslice or redesign there is no step: the goal is implemented again with a fresh
-    allowance. No counter is reset, and the 24h cycle cap is never extended.
+    allowance. No counter is reset, and neither the 24h cycle cap nor the token cap is extended.
     """
 
     kind: ClassVar[Literal["operator_resolved"]] = "operator_resolved"
@@ -422,6 +445,11 @@ class GoalState:
     choice: Choice | None = None  # the model's choice that stopped or dropped the goal
     resume_at: Interrupted | None = None  # what a stop interrupted
     granted: Counts = Counts()  # rounds an owner's answer added to the caps
+    tokens: int = 0  # reported by this goal's runs
+    unmetered_runs: int = 0  # runs that reported no usage
+    # Diff growth is measured from the implementation, then from the last diff it stopped at.
+    initial_net_loc: int | None = None
+    base_red_reported: bool = False  # the owner has heard that the base is red
 
 
 @dataclass(frozen=True)

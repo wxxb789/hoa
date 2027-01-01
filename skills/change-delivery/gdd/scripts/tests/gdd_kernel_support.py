@@ -22,6 +22,7 @@ from gdd_kernel_types import (
     MergeOutcome,
     MergeVerdict,
     Mode,
+    Notice,
     PipelineStage,
     RunDone,
     RunGates,
@@ -55,6 +56,10 @@ def stop(failure: FailureClass, detail: str) -> Stop:
     return Stop(failure=failure, detail=detail)
 
 
+def notice(detail: str) -> Notice:
+    return Notice(detail=detail)
+
+
 def finding(name: str) -> Finding:
     return Finding("F1", "P1", f"{name}:3", "wrong", None, f"{name}|wrong")
 
@@ -77,10 +82,11 @@ def bare(effects: tuple[Effect, ...]) -> tuple[Effect, ...]:
 
 
 def assert_effects(actual: tuple[Effect, ...], expected: tuple[Effect, ...]) -> None:
-    """A `stop` or `ask_model` reason must carry the expected text; all else must be equal."""
+    """A `stop`, `notice` or `ask_model` text must carry the expected one; all else must be equal."""
     assert len(actual) == len(expected), actual
     for got, want in zip(bare(actual), expected, strict=True):
-        if isinstance(want, (Stop, AskModel)) and isinstance(got, (Stop, AskModel)):
+        texts = (Stop, Notice, AskModel)
+        if isinstance(want, texts) and isinstance(got, texts):
             assert want.detail in got.detail
             got = replace(got, detail=want.detail)
         if isinstance(want, AskModel) and isinstance(got, AskModel) and want.retry is None:
@@ -113,13 +119,28 @@ def tell[E](make: Callable[..., E], at: float = NOW, **fields: object) -> E:
 
 
 def done(
-    *, findings: tuple[Finding, ...] = (), overlap: tuple[str, ...] = (), effect: int = 0
+    *,
+    findings: tuple[Finding, ...] = (),
+    overlap: tuple[str, ...] = (),
+    effect: int = 0,
+    net_loc: int = 80,
 ) -> RunDone:
-    return answer(RunDone, effect=effect, verdict="DONE", findings=findings, overlap=overlap)
+    return answer(
+        RunDone, effect=effect, verdict="DONE", net_loc=net_loc, findings=findings, overlap=overlap
+    )
 
 
-def verdict(value: Verdict, *, findings: tuple[Finding, ...] = (), summary: str = "") -> RunDone:
-    return answer(RunDone, verdict=value, findings=findings, summary=summary)
+def verdict(
+    value: Verdict,
+    *,
+    findings: tuple[Finding, ...] = (),
+    summary: str = "",
+    net_loc: int = 80,
+    tokens: int | None = None,
+) -> RunDone:
+    return answer(
+        RunDone, verdict=value, net_loc=net_loc, findings=findings, summary=summary, tokens=tokens
+    )
 
 
 def gates(
@@ -128,15 +149,23 @@ def gates(
     human_code: bool = True,
     mechanical: bool = False,
     overlap: tuple[str, ...] = (),
+    net_loc: int = 80,
 ) -> GatesPassed:
-    increment = Increment(lines, human_code, mechanical)
+    increment = Increment(lines, net_loc, human_code, mechanical)
     return answer(GatesPassed, increment=increment, overlap=overlap)
 
 
 def failed(
-    failure: FailureClass, detail: str = "", *, session_id: str = "", at: float = NOW
+    failure: FailureClass,
+    detail: str = "",
+    *,
+    session_id: str = "",
+    at: float = NOW,
+    tokens: int | None = None,
 ) -> Failed:
-    return answer(Failed, at=at, failure=failure, detail=detail, session_id=session_id)
+    return answer(
+        Failed, at=at, failure=failure, detail=detail, session_id=session_id, tokens=tokens
+    )
 
 
 def merge(

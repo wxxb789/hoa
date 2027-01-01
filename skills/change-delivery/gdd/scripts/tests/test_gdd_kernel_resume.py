@@ -248,8 +248,10 @@ REPEATED = at_stage(
          (run("fix", detail="1 failed"),), Counts(fix=3), Counts(fix=1)),
         (at_stage("land", step("pr_land"), rounds=Counts(land=5)), merge("BLOCKED", "base"),
          (step("rebase"), *SEAL), Counts(land=5), Counts()),
+        (at_stage("seal", FINAL, initial_net_loc=40), gates(net_loc=191), SEAL, Counts(), Counts()),
     ],
-    ids=["repeated finding", "blocked run", "review cap", "no round for a gate fix", "land cap"],
+    ids=["repeated finding", "blocked run", "review cap", "no round for a gate fix", "land cap",
+         "diff growth before landing"],
 )
 def test_an_escalation_resumes_what_it_refused(
     before: FactoryState,

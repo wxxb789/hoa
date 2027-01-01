@@ -35,6 +35,7 @@ from gdd_kernel_support import (
     gates,
     idle,
     merge,
+    notice,
     run,
     step,
     stop,
@@ -43,6 +44,7 @@ from gdd_kernel_support import (
 )
 from gdd_kernel_types import (
     DEFAULT_POLICY,
+    NOTIFICATIONS,
     Action,
     AgentStage,
     Approved,
@@ -78,7 +80,6 @@ from gdd_kernel_types import (
     SimplifyRule,
     Step,
     StepDone,
-    Stop,
 )
 
 
@@ -113,6 +114,8 @@ ASKING_AT_CAP = at_stage(
 POLL = step("pr_land", wait_s=60.0)
 ORACLE_GOAL = replace(GOAL, requires_oracle=True)
 FALLBACKS = Policy(fallbacks=Counts(implement=2))
+TOKENS = Policy(token_cap=1000)
+GROWN = "diff_growth: net lines grew from 400 to 601"
 ROOMY = Policy(caps=Counts(5, 5, 5, 5, 5, 5))
 
 
@@ -265,10 +268,11 @@ TRANSITIONS = [
         {"waiting_since": NOW, "rounds": Counts()}),
     Row("pending checks are polled again", LAND, merge("BLOCKED", "pending"), "land", (POLL,),
         {"waiting_since": NOW}),
-    Row("a red base stops the line", LAND, merge("BLOCKED", "base_red"), "land", (POLL,),
-        {"waiting_since": NOW, "rounds": Counts()}),
+    Row("a red base stops the line", LAND, merge("BLOCKED", "base_red"), "land",
+        (notice("the base is red"), POLL), {"waiting_since": NOW, "rounds": Counts()}),
     Row("a red base waits before anything is fixed", LAND,
-        merge("BLOCKED", "base_red", "thread", "other"), "land", (POLL,)),
+        merge("BLOCKED", "base_red", "thread", "other"), "land",
+        (notice("base_red, thread, other"), POLL)),
     Row("base behind", LAND, merge("BLOCKED", "base"), "seal", (step("rebase"), *SEAL),
         {"landing": True, "rounds": Counts(land=1)}),
     Row("base behind with an open thread", LAND, merge("BLOCKED", "thread", "base"), "seal",
@@ -296,12 +300,43 @@ TRANSITIONS = [
         "land", (ask("cap_reached", "land round cap 5"),)),
     Row("reset done", at_stage("reset", step("reset_branch"), merged=True), answer(ResetDone),
         "completed", (GoalLanded(),)),
+    # Diff growth: measured from the implementation, checked before a fix and before landing.
+    Row("growth is measured from the implementation", IMPLEMENT, done(net_loc=120), "verify",
+        (RunGates(),), {"initial_net_loc": 120}),
+    Row("a fix loop that outgrows the implementation",
+        at_stage("review", run("review"), initial_net_loc=400),
+        verdict("MUST_FIX", findings=(F1,), net_loc=601), "review",
+        (replace(ask("nonconvergent", GROWN), justifiable=False),), {"initial_net_loc": 601}),
+    Row("growth under the ratio is fixed", at_stage("review", run("review"), initial_net_loc=400),
+        verdict("MUST_FIX", findings=(F1,), net_loc=600), "fix", (run("fix", findings=(F1,)),),
+        {"initial_net_loc": 400}),
+    Row("a grown diff does not land", at_stage("seal", FINAL, initial_net_loc=40),
+        gates(net_loc=191), "seal",
+        (replace(ask("nonconvergent", "from 40 to 191"), justifiable=False),),
+        {"initial_net_loc": 191}),
+    Row("growth under the floor lands", at_stage("seal", FINAL, initial_net_loc=40),
+        gates(net_loc=190), "land", LANDING, lands=True),
+    # The run plan's token cap, over the usage the runs report.
+    Row("the token cap counts the finished run",
+        at_stage("review", run("review"), tokens=900),
+        verdict("MUST_FIX", findings=(F1,), tokens=100), "review",
+        (ask("cap_reached", "token cap 1000 reached (1000 used)"),), policy=TOKENS),
+    Row("under the token cap the fix runs", at_stage("review", run("review"), tokens=900),
+        verdict("MUST_FIX", findings=(F1,), tokens=99), "fix", (run("fix", findings=(F1,)),),
+        {"tokens": 999}, policy=TOKENS),
+    Row("a run of unknown usage stops dispatch under a token cap", REVIEW,
+        verdict("MUST_FIX", findings=(F1,)), "review",
+        (ask("cap_reached", "cannot be checked: 1 run(s) reported no usage"),), policy=TOKENS),
+    Row("a failed run counts its usage", IMPLEMENT, failed("agent_error", tokens=1200),
+        "implement", (ask("cap_reached", "token cap 1000 reached (1200 used)"),),
+        policy=TOKENS),
     # Stops and the model's choice.
     Row("operator resolves a stop", at_stage("stopped", failure="red_line", waiting_since=T0),
         tell(OperatorResolved, goal_id="0001"), "queued", (), {"failure": None}),
     Row("operator resolves a stop after the merge", at_stage("stopped", merged=True),
         tell(OperatorResolved, goal_id="0001"), "completed", (GoalLanded(),)),
-    Row("the model abandons", ASKING, answer(RecoveryChosen, choice="abandon"), "dropped", (),
+    Row("the model abandons", ASKING, answer(RecoveryChosen, choice="abandon"), "dropped",
+        (notice("dropped after cap_reached"),),
         {"choice": "abandon", "failure": "cap_reached", "detail": "d"}),
     Row("the model reslices", ASKING_REVIEW, answer(RecoveryChosen, choice="reslice"), "stopped",
         (stop("contract_invalid", "chose reslice after cap_reached: d"),),
@@ -323,6 +358,14 @@ TRANSITIONS = [
     Row("a retry that names no change needs the owner", ASKING_REVIEW,
         answer(RecoveryChosen, choice="justified_retry"), "stopped",
         (stop("contract_invalid", "chose justified_retry"),)),
+    Row("a blank change is no change", ASKING_REVIEW,
+        answer(RecoveryChosen, choice="justified_retry", detail=" \n"), "stopped",
+        (stop("contract_invalid", "chose justified_retry"),)),
+    Row("diff growth takes no justified retry",
+        at_stage("review", replace(ASK, retry=("fix", (run("fix"),)), justifiable=False)),
+        answer(RecoveryChosen, choice="justified_retry", detail="one rule"), "stopped",
+        (stop("contract_invalid", "chose justified_retry"),),
+        {"resume_at": ("fix", (run("fix"),))}),
 ]
 
 RECOVERY = [
@@ -399,7 +442,7 @@ RECOVERY = [
     Row("broken contract stops", CONTRACT, failed("contract_invalid", "no proof"), "stopped",
         (stop("contract_invalid", "no proof"),)),
     Row("a failed step runs again with the rest", PUSH, failed("agent_error"), "land", LANDING,
-        {"tried": ("retry",)}),
+        {"tried": ("retry",), "unmetered_runs": 0}, policy=TOKENS),
     Row("a step waits out the provider", PUSH, failed("provider"), "land",
         (step("push", wait_s=300.0), step("open_pr"), step("pr_land"))),
     Row("a step that fails again escalates", at_stage("land", *LANDING, tried=("retry",)),
@@ -421,12 +464,14 @@ RECOVERY = [
     Row("a failed choice is asked again", ASKING, failed("agent_error"), "review", (ASK,),
         {"tried": ("retry",)}),
     Row("a choice that fails twice drops the goal",
-        at_stage("review", ASK, tried=("retry",)), failed("invalid_result"), "dropped", (),
+        at_stage("review", ASK, tried=("retry",)), failed("invalid_result"), "dropped",
+        (notice("ask_model failed (invalid_result)"),),
         {"choice": "abandon", "failure": "cap_reached"}),
     Row("asking waits out the provider", at_stage("review", ASK, tried=("retry",)),
         failed("provider"), "review", (replace(ASK, wait_s=300.0),)),
     Row("a provider outage ends at the cycle cap", at_stage("review", ASK, tried=("retry",)),
-        failed("provider", at=T0 + 25 * HOUR), "dropped", (), {"choice": "abandon"}),
+        failed("provider", at=T0 + 25 * HOUR), "dropped",
+        (notice("ask_model failed (provider)"),), {"choice": "abandon"}),
     # After the merge there is nothing to reslice: the owner cleans up.
     Row("cleanup runs again", RESET, failed("agent_error"), "reset", CLEANUP),
     Row("cleanup that keeps failing stops",
@@ -447,18 +492,19 @@ def test_transition(row: Row, mode: Mode) -> None:
     ended = row.stage in ("queued", "completed", "dropped")
     status = "idle" if ended else "stopped" if row.stage == "stopped" else "running"
     assert (state.status, state.current) == (status, None if ended else "0001")
-    # `stop` and `goal_landed` are notifications: no outcome, never parked.
-    awaited = tuple(e for e in row.effects if not isinstance(e, (Stop, GoalLanded)))
+    # Notifications have no outcome and are never parked; they lead their batch.
+    told = tuple(e for e in row.effects if isinstance(e, NOTIFICATIONS))
+    awaited = tuple(e for e in row.effects if not isinstance(e, NOTIFICATIONS))
     parks = bool(awaited) and (mode == "manual" or (mode == "supervised" and row.lands))
-    issued = goal_state.pending if parks else effects
     assert goal_state.parked is parks
-    assert_effects(issued, awaited if parks else row.effects)
+    assert_effects(effects, told if parks else row.effects)
+    if parks:
+        assert_effects(goal_state.pending, awaited)
+    else:
+        assert goal_state.pending == tuple(e for e in effects if not isinstance(e, NOTIFICATIONS))
+    issued = (*effects, *goal_state.pending) if parks else effects
     assert [e.effect_id for e in issued] == [f"{SEQ + 1}.{i}" for i in range(len(issued))]
     assert {e.goal_id for e in issued} <= {"0001"}
-    if parks:
-        assert effects == ()
-    else:
-        assert goal_state.pending == tuple(e for e in effects if not isinstance(e, (Stop, GoalLanded)))
 
 
 @pytest.mark.parametrize(
@@ -495,6 +541,24 @@ def test_a_merge_poll_is_a_new_effect_with_one_outcome(mode: Mode) -> None:
     goal_state = reduce(state, merged, DEFAULT_POLICY, mode)[0].goals[0]
     # Polling is not active time, and time parked while polling is counted only once.
     assert (goal_state.stage, goal_state.waited) == ("reset", 2 * HOUR)
+
+
+def test_a_red_base_is_reported_once_until_it_has_been_green() -> None:
+    state, told = LAND, []
+    for blocker in ("base_red", "base_red", "pending", "base_red"):
+        poll = state.goals[0].pending[0]
+        event = MergeVerdict(
+            seq=state.last_seq + 1, at=NOW, effect_id=poll.effect_id, verdict="BLOCKED",
+            blockers=(blocker,),
+        )
+        state, effects = reduce(state, event, DEFAULT_POLICY, "auto")
+        told.append("notice" in [effect.kind for effect in effects])
+    assert told == [True, False, False, True]
+
+
+def test_no_ready_goal_drains_the_factory() -> None:
+    state, effects = reduce(FactoryState(), tell(NoReadyGoal), DEFAULT_POLICY, "auto")
+    assert (state.status, effects) == ("drained", ())
 
 
 def drive(state: FactoryState, event: Event, mode: Mode) -> tuple[GoalState, tuple[Effect, ...]]:
@@ -540,7 +604,8 @@ def test_supervised_approval_releases_the_whole_landing() -> None:
 @pytest.mark.parametrize(
     ("before", "event", "message"),
     [
-        (IMPLEMENT, RunDone(seq=SEQ, at=NOW, effect_id="10.0", verdict="DONE"), "seq 10 is not"),
+        (IMPLEMENT, RunDone(seq=SEQ, at=NOW, effect_id="10.0", verdict="DONE", net_loc=0),
+         "seq 10 is not"),
         (IMPLEMENT, done(effect=1), r"effect '10.1' does not answer .*dispatch 10.0"),
         (PUSH, merge("MERGE-OK", effect=2), r"\(land, merge_verdict\).*push 10.0"),
         (at_stage("verify", step("commit")), failed("gate_failed"),
@@ -656,7 +721,8 @@ def random_event(rng: random.Random, state: FactoryState, seq: int, at: float) -
         )
         session = rng.choice(("", "s1"))
         return Failed(
-            seq=seq, at=at, effect_id=effect.effect_id, failure=failure, session_id=session
+            seq=seq, at=at, effect_id=effect.effect_id, failure=failure, session_id=session,
+            tokens=rng.choice((0, 100)),
         )
     overlap = ("x.py",) if rng.random() < 0.02 else ()
     head = Head(seq=seq, at=at, effect_id=effect.effect_id)
@@ -672,11 +738,16 @@ def respond_to(
             found = tuple(rng.sample((F1, F2, F3), rng.randrange(3)))
             usual = ("APPROVE", "MUST_FIX") if effect.stage == "review" else ("DONE",)
             value = rng.choice(usual if rng.random() < 0.95 else ("BLOCKED", "DECISION_NEEDED"))
-            return RunDone(verdict=value, findings=found, overlap=overlap, **head)
+            return RunDone(
+                verdict=value, net_loc=rng.randrange(500), findings=found, overlap=overlap,
+                tokens=100 if rng.random() < 0.98 else None, **head,
+            )
         case RunGates():
             if rng.random() < 0.2:
                 return Failed(failure="gate_failed", **head)
-            increment = Increment(rng.randrange(90), rng.random() < 0.8, rng.random() < 0.2)
+            increment = Increment(
+                rng.randrange(90), rng.randrange(500), rng.random() < 0.8, rng.random() < 0.2
+            )
             return GatesPassed(increment=increment, overlap=overlap, **head)
         case Step(kind="pr_land"):
             value = rng.choice(members(MergeOutcome))
@@ -701,6 +772,8 @@ def test_random_runs_are_pure_replayable_and_within_bounds(seed: int) -> None:
     rng = random.Random(seed)
     mode: Mode = MODES[seed % 3]
     policy = Policy(fallbacks=Counts(implement=1, review=2)) if seed % 2 else DEFAULT_POLICY
+    if seed % 5 == 0:
+        policy = replace(policy, token_cap=1500)
     state, log, issued, at = FactoryState(), [], [], T0
     for seq in range(1, 250):
         at += rng.choice((1.0, 60.0, HOUR))
@@ -718,6 +791,9 @@ def test_random_runs_are_pure_replayable_and_within_bounds(seed: int) -> None:
         issued += [effect.effect_id for effect in effects]
         for effect in effects:
             assert effect.kind != "stop" or effect.failure in ("red_line", "contract_invalid")
+            if effect.kind == "dispatch" and policy.token_cap is not None:
+                ran = state.goal(effect.goal_id)
+                assert ran.tokens < policy.token_cap and not ran.unmetered_runs
         for goal_state in state.goals:
             current = goal_state.goal.id == state.current
             assert current is (goal_state.stage not in ("queued", "completed", "dropped"))
@@ -742,9 +818,9 @@ def succeed(effect: Effect, **head: Unpack[Head]) -> Event:
             return ContractOk(**head)
         case "dispatch":
             value = "APPROVE" if effect.stage == "review" else "DONE"
-            return RunDone(verdict=value, **head)
+            return RunDone(verdict=value, net_loc=80, **head)
         case "run_gates":
-            return GatesPassed(increment=Increment(80), **head)
+            return GatesPassed(increment=Increment(80, 80), **head)
         case "pr_land":
             return MergeVerdict(verdict="MERGE-OK", **head)
         case "reset_branch":
