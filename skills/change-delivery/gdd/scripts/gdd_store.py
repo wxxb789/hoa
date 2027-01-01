@@ -2,11 +2,15 @@
 
 Each repository has one directory (`factory_dir`):
 
-- `events.ndjson`: every accepted event, one JSON object per line, its `seq` the line number. A
-  line is committed once its newline is written. Bytes after the last newline are a write that a
-  crash cut short: they are ignored and reported, and the next append overwrites them. Any other
-  line that does not read back, or that the kernel cannot take, is refused by line number and key.
+- `events.ndjson`: every accepted event, one JSON object per line, its `seq` the line number. The
+  first line, and each line where the `Policy` changes, records it under `policy`, so every event
+  replays under the policy that accepted it. A line is committed once its newline is written.
+  Bytes after the last newline are a write that a crash cut short: they are ignored and reported,
+  and the next append overwrites them. Any other line that does not read back, or that the kernel
+  cannot take, is refused by line number and key.
 - `state.json`: the projection of the log. It is only a cache, which `open` rewrites from the log.
+  It is written after the log is fsynced, so one that is ahead of the log means that committed
+  lines are gone, and `open` refuses it.
 - `writer.lock`: locked while a store is open. The OS releases the lock when its holder dies, so it
   never goes stale. Byte 0 is the locked byte and the holder's pid follows it.
 """
@@ -18,7 +22,7 @@ import os
 import reprlib
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, fields, is_dataclass, replace
 from functools import cache
 from io import FileIO
@@ -85,18 +89,29 @@ def factory_dir(repo: StrPath) -> Path:
     return root / repo_state_key(repo_common_root(repo))
 
 
-def dump_event(event: Event) -> bytes:
-    """One log line, newline included."""
-    return (json.dumps(_encode(event)) + "\n").encode("ascii")
+def dump_line(event: Event, policy: Policy | None = None) -> bytes:
+    """One log line, newline included; `policy` is one that takes effect with this event."""
+    record = cast("dict[str, object]", _encode(event))
+    if policy is not None:
+        record["policy"] = _encode(policy)
+    return (json.dumps(record) + "\n").encode("ascii")
 
 
-def load_event(line: bytes) -> Event:
-    return cast("Event", _load(Event, line))
+def load_line(line: bytes) -> tuple[Event, Policy | None]:
+    """The event of a log line, and its `Policy` if the line records one."""
+    record = _decode(line)
+    policy: Policy | None = None
+    if isinstance(record, dict) and "policy" in record:
+        try:
+            policy = cast("Policy", _parse(Policy, record.pop("policy"), "policy"))
+        except ValueError as exc:  # `Policy` refuses an unsafe recovery row itself
+            raise StoreError(f"policy.{exc}", key="policy") from exc
+    return cast("Event", _parse(Event, record, "")), policy
 
 
 def load_state(data: bytes) -> FactoryState:
     """The bytes of `state.json`, for a reader that does not hold the writer lock."""
-    return cast("FactoryState", _load(FactoryState, data))
+    return cast("FactoryState", _parse(FactoryState, _decode(data), ""))
 
 
 @dataclass(eq=False)
@@ -112,25 +127,37 @@ class FactoryStore:
     torn_line: int | None
     _lock: FileIO
     _size: int  # bytes of the log's committed lines
-    _policy: Policy
+    _policy: Policy  # governs the events appended from now on
     _mode: Mode
+    _logged: Policy | None  # in force at the end of the log; None while it is empty
 
     @classmethod
-    def open(cls, repo: StrPath, *, policy: Policy = DEFAULT_POLICY, mode: Mode = "auto") -> Self:
+    def open(cls, repo: StrPath, *, policy: Policy | None = None, mode: Mode = "auto") -> Self:
         """Take the writer lock and rebuild the state from the log with `gdd_kernel.replay`.
 
-        `policy` must be the one the log was written under. `mode` may differ: it only decides what
-        is parked.
+        The log's events replay under the policies it records. `policy` governs the ones this store
+        appends; without it, the log's last one stays in force (`DEFAULT_POLICY` in an empty log).
+        `mode` only decides what is parked. A log that ends before `state.json` is refused.
         """
         directory = factory_dir(repo)
         directory.mkdir(parents=True, exist_ok=True)
         lock = _lock(directory / LOCK_NAME)
         try:
-            log = directory / LOG_NAME
-            state, size, torn_line = _read_log(log, policy, mode)
+            log, state_path = directory / LOG_NAME, directory / STATE_NAME
+            state, logged, size, torn_line = _read_log(log, mode)
+            # `append` fsyncs a line before the cache counts it, so a cache that is ahead means
+            # lines are gone, and going on from the rest would run again what already ran.
+            if (cached := _cached_seq(state_path)) > state.last_seq:
+                raise StoreError(
+                    f"{log}: ends at seq {state.last_seq}, but {state_path} records {cached}: "
+                    "committed events are missing. Restore the log, or delete the state file to "
+                    "accept the loss",
+                    key="last_seq",
+                )
             if torn_line:
                 print(f"gdd: warning: {log}:{torn_line}: ignored a cut-short line", file=sys.stderr)
-            store = cls(directory, state, torn_line, lock, size, policy, mode)
+            policy = policy or logged or DEFAULT_POLICY
+            store = cls(directory, state, torn_line, lock, size, policy, mode, logged)
             store._write_cache()
         except BaseException:
             lock.close()
@@ -164,14 +191,18 @@ class FactoryStore:
         """
         if self._lock.closed:
             raise StoreError(f"{self.directory}: the store is closed")
-        line = dump_event(replace(event, seq=self.state.last_seq + 1))
-        state, effects = reduce(self.state, load_event(line), self._policy, self._mode)
+        changed = None if self._policy == self._logged else self._policy
+        line = dump_line(replace(event, seq=self.state.last_seq + 1), changed)
+        loaded, recorded = load_line(line)
+        policy = recorded or self._policy
+        state, effects = reduce(self.state, loaded, policy, self._mode)
         with (self.directory / LOG_NAME).open("ab") as log:
             log.truncate(self._size)  # a torn or failed write must not run into this line
             log.write(line)
             log.flush()
             os.fsync(log.fileno())
         self._size += len(line)
+        self._policy = self._logged = policy
         self.state = state
         self._write_cache()
         return state, effects
@@ -227,30 +258,40 @@ def _lock(path: Path) -> FileIO:
     return handle
 
 
-def _read_log(path: Path, policy: Policy, mode: Mode) -> tuple[FactoryState, int, int | None]:
-    """The state the log projects, the size of its committed lines and a torn line's number."""
+def _cached_seq(path: Path) -> int:
+    """The `last_seq` that `state.json` records, or 0 when it is missing or unreadable."""
+    try:
+        cached = _decode(path.read_bytes())
+    except (OSError, StoreError):
+        return 0
+    seq = cached.get("last_seq") if isinstance(cached, dict) else None
+    return seq if type(seq) is int else 0
+
+
+def _read_log(path: Path, mode: Mode) -> tuple[FactoryState, Policy | None, int, int | None]:
+    """The state the log projects, the policy in force at its end, the size of its committed lines
+    and a torn line's number.
+    """
     try:
         data = path.read_bytes()
     except FileNotFoundError:
         data = b""
     size = data.rfind(b"\n") + 1
     lines = data[:size].split(b"\n")[:-1]
-    number = 0
-
-    def events() -> Iterator[Event]:
-        nonlocal number
-        for number, line in enumerate(lines, 1):
-            event = load_event(line)
+    state, policy = FactoryState(), None
+    for number, line in enumerate(lines, 1):
+        try:
+            event, recorded = load_line(line)
             if event.seq != number:
                 raise StoreError(f"seq: expected {number}, got {event.seq}", key="seq")
-            yield event
-
-    try:
-        state = replay(events(), policy, mode)
-    except (StoreError, KernelError) as exc:
-        key = exc.key if isinstance(exc, StoreError) else ""
-        raise StoreError(f"{path}:{number}: {exc}", key=key, line=number) from exc
-    return state, size, None if size == len(data) else len(lines) + 1
+            policy = recorded or policy
+            if policy is None:
+                raise StoreError("policy: missing", key="policy")
+            state = replay((event,), policy, mode, start=state)
+        except (StoreError, KernelError) as exc:
+            key = exc.key if isinstance(exc, StoreError) else ""
+            raise StoreError(f"{path}:{number}: {exc}", key=key, line=number) from exc
+    return state, policy, size, None if size == len(data) else len(lines) + 1
 
 
 # The codec: the kernel's dataclasses and their type hints are the schema.
@@ -261,6 +302,8 @@ def _encode(value: object) -> object:
         kind = getattr(value, "kind", None)  # a class constant, or `Step`'s field
         named = {spec.name: _encode(getattr(value, spec.name)) for spec in fields(value)}
         return {"kind": kind, **named} if kind else named
+    if isinstance(value, Mapping):
+        return {name: _encode(each) for name, each in value.items()}
     if isinstance(value, frozenset):
         return sorted(value)
     if isinstance(value, tuple | list):
@@ -268,12 +311,11 @@ def _encode(value: object) -> object:
     return value
 
 
-def _load(hint: object, data: bytes) -> object:
+def _decode(data: bytes) -> object:
     try:
-        decoded = json.loads(data)
+        return json.loads(data)
     except (ValueError, RecursionError) as exc:  # the latter: nested too deep
         raise StoreError(f"not JSON: {exc}") from exc
-    return _parse(hint, decoded, "")
 
 
 def _members(hint: object) -> list[object]:
@@ -321,6 +363,13 @@ def _parse(hint: object, value: object, key: str) -> object:
                     _parse(item, each, f"{key}[{index}]")
                     for index, (item, each) in enumerate(zip(items, value, strict=True))
                 )
+    elif origin is Mapping:
+        if isinstance(value, dict):
+            return {
+                _parse(args[0], name, f"{key}.{name}"): _parse(args[1], each, f"{key}.{name}")
+                for name, each in value.items()
+            }
+        wanted = "an object"
     elif wanted is float:
         # The bound refuses NaN, the infinities and integers too large for a float.
         if type(value) in (int, float) and abs(cast("float", value)) <= sys.float_info.max:

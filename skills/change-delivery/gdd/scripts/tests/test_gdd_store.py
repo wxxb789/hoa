@@ -21,6 +21,7 @@ from gdd_kernel_types import (
     DEFAULT_POLICY,
     Approved,
     ContractOk,
+    Counts,
     Effect,
     Event,
     FactoryState,
@@ -34,12 +35,13 @@ from gdd_kernel_types import (
     Mode,
     NoReadyGoal,
     OperatorResolved,
+    Policy,
     RecoveryChosen,
     ResetDone,
     RunDone,
     StepDone,
 )
-from gdd_store import FactoryStore, StoreError, dump_event, factory_dir, load_event, load_state
+from gdd_store import FactoryStore, StoreError, dump_line, factory_dir, load_line, load_state
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 LOG, STATE = "events.ndjson", "state.json"
@@ -178,12 +180,25 @@ def kinds_of(hint: object) -> set[str]:
     return set().union(*map(kinds_of, parts)) if parts else {getattr(hint, "kind")}
 
 
-def test_every_event_kind_reads_back_from_its_line() -> None:
+# Every `Policy` field away from its default.
+OVERRIDES = Policy(
+    recovery={"timeout": ("retry", "ask_model"), "provider": ("wait_retry",)},
+    caps=Counts(implement=1, simplify=3, apply=3, review=8, fix=7, land=1),
+    fallbacks=Counts(implement=2),
+    simplify="required",
+    token_cap=0,
+    provider_wait_s=1.5,
+    merge_wait_s=2,
+)
+
+
+def test_every_event_kind_and_a_policy_read_back_from_their_line() -> None:
     assert {event.kind for event in EVENTS} == kinds_of(Event)
-    for event in EVENTS:
-        line = dump_event(event)
+    policies = [(EVENTS[0], DEFAULT_POLICY), (EVENTS[0], OVERRIDES)]
+    for event, policy in [(event, None) for event in EVENTS] + policies:
+        line = dump_line(event, policy)
         assert line.index(b"\n") == len(line) - 1, event
-        assert load_event(line) == event
+        assert load_line(line) == (event, policy)
 
 
 @pytest.mark.parametrize("mode", get_args(Mode.__value__))
@@ -204,7 +219,7 @@ def test_replaying_the_log_gives_each_appended_state(
             assert load_state((directory / STATE).read_bytes()) == state
             states.append(state)
     assert (states[-1].status, goal_of(states[-1]).stage) == ends
-    events = [load_event(line) for line in (directory / LOG).read_bytes().splitlines()]
+    events = [load_line(line)[0] for line in (directory / LOG).read_bytes().splitlines()]
     assert [event.seq for event in events] == list(range(1, len(states) + 1))
     for count, state in enumerate(states, 1):
         assert replay(events[:count], DEFAULT_POLICY, mode) == state, count
@@ -213,15 +228,16 @@ def test_replaying_the_log_gives_each_appended_state(
 
 
 def test_a_crash_at_any_byte_of_the_last_line_keeps_the_state_before_it(repo: Path) -> None:
-    log = factory_dir(repo) / LOG
+    log, cache = factory_dir(repo) / LOG, factory_dir(repo) / STATE
     with FactoryStore.open(repo) as store:
         list(drive(store, LANDED[:2]))
-        before, head = store.state, log.read_bytes()
+        before, head, cached = store.state, log.read_bytes(), cache.read_bytes()
         after, _ = store.append(LANDED[2](store.state))
     full = log.read_bytes()
-    event = load_event(full[len(head) :])
+    event, _ = load_line(full[len(head) :])
     for cut in range(len(head), len(full)):
         log.write_bytes(full[:cut])
+        cache.write_bytes(cached)  # a crash mid-write comes before the state file is replaced
         with FactoryStore.open(repo) as store:
             assert (store.state, store.torn_line) == (before, 3 if cut > len(head) else None), cut
             assert store.append(event)[0] == after, cut
@@ -261,6 +277,35 @@ CORRUPT: tuple[tuple[str, int, Callable[[bytes], bytes], str, type[Exception]], 
     ("in-list", 4, edited(lambda r: r.update(findings=[FINDING])), "findings[0].severity", StoreError),
     ("kernel-refusal", 3, edited(lambda r: r.update(effect_id="9.9")), "", KernelError),
     ("complete-last-line", 4, garbage(b"{"), "", StoreError),
+    ("no-policy", 1, edited(lambda r: r.pop("policy")), "policy", StoreError),
+    (
+        "policy-field",
+        1,
+        edited(lambda r: r["policy"].update(token_cap="many")),
+        "policy.token_cap",
+        StoreError,
+    ),
+    (
+        "policy-unsafe-row",
+        1,
+        edited(lambda r: r["policy"].update(recovery={"red_line": ["retry"]})),
+        "policy",
+        StoreError,
+    ),
+    (
+        "policy-unknown-action",
+        1,
+        edited(lambda r: r["policy"].update(recovery={"timeout": ["nap"]})),
+        "policy.recovery.timeout[0]",
+        StoreError,
+    ),
+    (
+        "policy-table-not-an-object",
+        1,
+        edited(lambda r: r["policy"].update(recovery=[])),
+        "policy.recovery",
+        StoreError,
+    ),
 )
 
 
@@ -355,6 +400,56 @@ def test_a_state_file_that_cannot_be_written_does_not_lose_the_event(repo: Path)
     cache.rmdir()
     with FactoryStore.open(repo) as store:
         assert store.state == state == load_state(cache.read_bytes())
+
+
+# What is left of a log of four events: each one lost lines that `state.json` counts.
+@pytest.mark.parametrize(
+    "left",
+    [
+        pytest.param(lambda log: b"".join(log.splitlines(keepends=True)[:2]), id="lines-lost"),
+        pytest.param(lambda log: log[:-9], id="cut-mid-line"),
+        pytest.param(lambda log: b"", id="emptied"),
+        pytest.param(lambda log: None, id="deleted"),
+    ],
+)
+def test_a_log_that_ends_before_the_state_file_is_refused(
+    repo: Path, left: Callable[[bytes], bytes | None]
+) -> None:
+    log, cache = factory_dir(repo) / LOG, factory_dir(repo) / STATE
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:4]))
+    data, cached = left(log.read_bytes()), cache.read_bytes()
+    log.unlink() if data is None else log.write_bytes(data)
+    with pytest.raises(StoreError) as refused:
+        FactoryStore.open(repo)
+    assert refused.value.key == "last_seq"
+    assert (log.read_bytes() if log.exists() else None, cache.read_bytes()) == (data, cached)
+    cache.unlink()  # the operator accepts the loss
+    with FactoryStore.open(repo) as store:
+        assert store.state.last_seq < 4
+
+
+def test_each_event_replays_under_the_policy_that_accepted_it(repo: Path) -> None:
+    log = factory_dir(repo) / LOG
+    # The default resumes a timed-out session, and waits 300s before it asks an unreachable model.
+    plan = Policy(recovery={"timeout": ("ask_model",)}, provider_wait_s=7.0)
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:3]))
+        written = store.state
+    with FactoryStore.open(repo, policy=plan) as store:
+        assert store.state == written
+        timeout = reply(Failed, failure="timeout", session_id="session-1")
+        state, effects = store.append(timeout(store.state))
+        assert names(effects) == ("ask_model",)
+    with FactoryStore.open(repo) as store:  # no policy named: the log's stays in force
+        assert store.state == state
+        state, effects = store.append(reply(Failed, failure="provider")(store.state))
+        assert [effect.wait_s for effect in effects] == [7.0]
+    for policy in (DEFAULT_POLICY, OVERRIDES):  # a later plan does not move the past
+        with FactoryStore.open(repo, policy=policy) as store:
+            assert store.state == state, policy
+    recorded = [load_line(line)[1] for line in log.read_bytes().splitlines()]
+    assert recorded == [DEFAULT_POLICY, None, None, plan, None]
 
 
 @pytest.mark.parametrize(

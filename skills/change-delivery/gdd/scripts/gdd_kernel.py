@@ -257,14 +257,19 @@ def reduce(
 
 
 def replay(
-    events: Iterable[Event], policy: Policy = DEFAULT_POLICY, mode: Mode = "auto"
+    events: Iterable[Event],
+    policy: Policy = DEFAULT_POLICY,
+    mode: Mode = "auto",
+    *,
+    start: FactoryState | None = None,
 ) -> FactoryState:
     """Fold `reduce` over a log of accepted events, discarding effects.
 
-    Pass the policy the log was written under. The mode may differ from the one in force then (it
-    only decides `parked`), so a log written under several modes replays.
+    Pass the policy the events were accepted under; where a log changes it, fold the parts in turn,
+    each from the `start` that the one before it gave. The mode may differ from the one in force
+    then (it only decides `parked`), so a log written under several modes replays.
     """
-    state = FactoryState()
+    state = FactoryState() if start is None else start
     for event in events:
         if isinstance(event, Approved):  # the goal was parked when this was accepted
             state = _park(state)
