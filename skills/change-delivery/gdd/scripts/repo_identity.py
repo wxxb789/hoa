@@ -1,5 +1,6 @@
 """Git repository identity and legacy checkout names shared by GDD state."""
 
+import hashlib
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -37,6 +38,11 @@ def repo_common_root(path: StrPath) -> str:
         return str(common.parent if common.name == ".git" else common)
     toplevel = _git_path(expanded, "rev-parse", "--show-toplevel")
     return str(toplevel if toplevel is not None else Path(expanded).resolve())
+
+
+def repo_state_key(common_root: StrPath) -> str:
+    """The directory that holds one repository's state beside the ledger."""
+    return hashlib.sha256(os.fsencode(os.path.normcase(common_root))).hexdigest()
 
 
 def _listed_worktrees(path: StrPath) -> Iterator[Path]:
