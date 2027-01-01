@@ -12,9 +12,16 @@ Each repository has one directory (`factory_dir`):
   It is written after the log is fsynced, so one that is ahead of the log means that committed
   lines are gone, and `open` refuses it.
 - `writer.lock`: locked while a store is open. The OS releases the lock when its holder dies, so it
-  never goes stale. Byte 0 is the locked byte and the holder's pid follows it. Deleting the file
-  lets a second writer in on POSIX; `append` then refuses a log that no longer ends where its own
-  store left it, so neither writer truncates away the other's events.
+  never goes stale. Byte 0 is the locked byte and the holder's pid follows it.
+
+One store writes at a time. Windows keeps `writer.lock` in place while a store holds it. POSIX lets
+it be removed, and a second store can then open. So there `open` and `append` refuse a store whose
+locked file is no longer the one at that path, and the log is locked while `open` reads it and while
+`append` checks and writes it. A store that takes over therefore reads every line of the one it
+displaces, which appends nothing after that.
+
+Limit: a displaced store finds out only at its next `append`, so effects that it released before may
+still run beside the new store's.
 """
 
 from __future__ import annotations
@@ -72,7 +79,10 @@ _hints = cache(get_type_hints)
 
 
 class StoreError(Exception):
-    """The store refused: `line` and `key` locate bad data, `holder` is the other writer's pid."""
+    """The store refused: `line` and `key` locate bad data, or `key` names the file at fault.
+
+    `holder` is the other writer's pid, where a lock file records one.
+    """
 
     def __init__(
         self, message: str, *, key: str = "", line: int | None = None, holder: int | None = None
@@ -188,9 +198,9 @@ class FactoryStore:
         """Log `event` under the next `seq` (the caller's is ignored); the new state and effects.
 
         The line is read back and reduced before it is written, so an event that would not replay
-        raises `StoreError` or `KernelError` and never reaches the log. A log that no longer ends
-        where this store left it raises `StoreError` too. The line is fsynced before `state.json`
-        changes.
+        raises `StoreError` or `KernelError` and never reaches the log. `StoreError` also refuses
+        a displaced store, a log that another store is using and one that no longer ends where
+        this store left it. The line is fsynced before `state.json` changes.
         """
         if self._lock.closed:
             raise StoreError(f"{self.directory}: the store is closed")
@@ -201,6 +211,10 @@ class FactoryStore:
         state, effects = reduce(self.state, loaded, policy, self._mode)
         path = self.directory / LOG_NAME
         with path.open("a+b") as log:
+            # Lock, then check: a store that takes over either reads the log after this line is
+            # written, or has read it already and this check refuses.
+            _lock_log(log, path)
+            _check_held(self._lock, self.directory / LOCK_NAME)
             end = log.seek(0, os.SEEK_END)
             log.seek(self._size)
             # Only a cut-short line may follow what this store has read and written.
@@ -215,10 +229,10 @@ class FactoryStore:
             log.write(line)
             log.flush()
             os.fsync(log.fileno())
-        self._size += len(line)
-        self._policy = self._logged = policy
-        self.state = state
-        self._write_cache()
+            self._size += len(line)
+            self._policy = self._logged = policy
+            self.state = state
+            self._write_cache()  # still locked, so it cannot overwrite a newer store's cache
         return state, effects
 
     def close(self) -> None:
@@ -255,21 +269,55 @@ def _lock(path: Path) -> FileIO:
     handle = FileIO(path, "a+")
     try:
         if not gdd_process.try_file_lock(handle):
-            handle.seek(1)  # Windows refuses to read the locked byte 0
-            try:
-                holder = int(handle.read())
-            except (OSError, ValueError):  # the holder has not written its pid yet
-                holder = None
+            holder = _holder(path)
             raise StoreError(
                 f"{path}: another writer (pid {holder or 'unknown'}) holds the factory state",
                 holder=holder,
             )
+        _check_held(handle, path)  # it may have been removed between the open and the lock
         handle.truncate(1)
         handle.write(str(os.getpid()).encode("ascii"))
     except BaseException:
         handle.close()
         raise
     return handle
+
+
+def _check_held(lock: FileIO, path: Path) -> None:
+    """Refuse a store whose locked file is no longer the one at `path`: it keeps nobody out."""
+    if gdd_process.IS_WINDOWS:  # Windows neither removes nor replaces a file that a store holds
+        return
+    try:
+        if os.path.samestat(os.fstat(lock.fileno()), path.stat()):
+            return
+    except FileNotFoundError:
+        pass
+    holder = _holder(path)
+    raise StoreError(
+        f"{path}: removed or replaced, so this store's lock keeps no writer out (pid recorded "
+        f"there now: {holder or 'none'}). Open the store again",
+        key=LOCK_NAME,
+        holder=holder,
+    )
+
+
+def _holder(path: Path) -> int | None:
+    """The pid that the lock file at `path` records."""
+    try:
+        with FileIO(path) as handle:
+            handle.seek(1)  # Windows refuses to read the locked byte 0
+            return int(handle.read())
+    except (OSError, ValueError):  # no file, or the holder has not written its pid yet
+        return None
+
+
+def _lock_log(log: gdd_process.LockHandle, path: Path) -> None:
+    """Lock the log until `log` closes, against another store's read or append.
+
+    Windows needs no lock, as no second store opens there, and its byte lock would stop readers.
+    """
+    if not gdd_process.IS_WINDOWS and not gdd_process.try_file_lock(log):
+        raise StoreError(f"{path}: another store is using it. Open the store again", key=LOG_NAME)
 
 
 def _cached_seq(path: Path) -> int:
@@ -287,7 +335,9 @@ def _read_log(path: Path, mode: Mode) -> tuple[FactoryState, Policy | None, int,
     and a torn line's number.
     """
     try:
-        data = path.read_bytes()
+        with path.open("r+b") as log:  # writable, as some filesystems need that to lock it
+            _lock_log(log, path)  # another store's append has ended, or this open is refused
+            data = log.read()
     except FileNotFoundError:
         data = b""
     size = data.rfind(b"\n") + 1

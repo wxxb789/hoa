@@ -8,10 +8,11 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import TypeAliasType, get_args
+from typing import IO, TypeAliasType, get_args
 
 import gdd_process
 import pytest
@@ -44,7 +45,7 @@ from gdd_kernel_types import (
 from gdd_store import FactoryStore, StoreError, dump_line, factory_dir, load_line, load_state
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-LOG, STATE = "events.ndjson", "state.json"
+LOG, STATE, LOCK = "events.ndjson", "state.json", "writer.lock"
 
 # Builds the next event from the store's state.
 type Make = Callable[[FactoryState], Event]
@@ -337,32 +338,49 @@ def test_a_corrupt_committed_line_is_fatal_and_named(
     FactoryStore.open(repo).close()  # the refused open left no lock behind
 
 
-HOLDER = """
+# A writer in its own process. It prints its pid once it holds the store, or the key of its refusal,
+# and appends one event when it is told to.
+WRITER = """
 import os, sys
 sys.path.insert(0, sys.argv[1])
-from gdd_store import FactoryStore
-store = FactoryStore.open(sys.argv[2])
+from gdd_kernel_types import NoReadyGoal
+from gdd_store import FactoryStore, StoreError
+try:
+    store = FactoryStore.open(sys.argv[2])
+except StoreError as exc:
+    print(exc.key)
+    sys.exit()
 print(os.getpid(), flush=True)
-sys.stdin.readline()
+if sys.stdin.readline():
+    store.append(NoReadyGoal(seq=0, at=9.0))
 os._exit(0)  # die without releasing anything
 """
 
 
-def test_one_writer_at_a_time_and_a_dead_writers_lock_is_recovered(repo: Path) -> None:
-    holder = gdd_process.popen(
-        [sys.executable, "-c", HOLDER, str(SCRIPTS), str(repo)],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+def writer_argv(repo: Path) -> list[str]:
+    return [sys.executable, "-c", WRITER, str(SCRIPTS), str(repo)]
+
+
+@contextmanager
+def other_writer(repo: Path) -> Generator[tuple[subprocess.Popen[str], int]]:
+    """Another process that holds the store, and its pid."""
+    process = gdd_process.popen(
+        writer_argv(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     )
     try:
-        assert holder.stdout is not None
-        pid = int(holder.stdout.readline())
+        assert process.stdout is not None
+        yield process, int(process.stdout.readline())
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_one_writer_at_a_time_and_a_dead_writers_lock_is_recovered(repo: Path) -> None:
+    with other_writer(repo) as (process, pid):
         with pytest.raises(StoreError) as refused:
             FactoryStore.open(repo)
         assert refused.value.holder == pid
-        holder.communicate("\n", timeout=30)
-    finally:
-        holder.kill()
-        holder.wait()
+        process.communicate("\n", timeout=30)
     deadline = time.monotonic() + 10  # Windows may release a dead process's lock late
     while True:
         try:
@@ -374,6 +392,106 @@ def test_one_writer_at_a_time_and_a_dead_writers_lock_is_recovered(repo: Path) -
     with store, pytest.raises(StoreError) as refused:
         FactoryStore.open(repo)
     assert refused.value.holder == os.getpid()
+
+
+POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="Windows keeps a held lock file in place")
+
+
+@POSIX_ONLY
+def test_deleting_the_lock_file_never_lets_two_writers_write(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log, lock = factory_dir(repo) / LOG, factory_dir(repo) / LOCK
+    idle = tell(NoReadyGoal)
+    with FactoryStore.open(repo) as store:
+        store.append(idle(store.state))
+        # After the first writer's checks and before its write, a second one finds the log in use.
+        second: list[str] = []
+        real_open = Path.open
+
+        def opening(path: Path, mode: str = "r") -> IO[bytes]:
+            handle = real_open(path, mode)
+            if path == log:
+                write = handle.write
+
+                def interrupted(data: bytes) -> int:
+                    lock.unlink()
+                    done = gdd_process.run(
+                        writer_argv(repo), input="\n", capture_output=True, text=True, timeout=60
+                    )
+                    second.append(done.stdout.strip())
+                    return write(data)
+
+                monkeypatch.setattr(handle, "write", interrupted)
+            return handle
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "open", opening)
+            store.append(idle(store.state))
+        assert second == [LOG]
+        # Once the log is free, the second writer takes over and the first one is refused.
+        with other_writer(repo) as (process, pid):
+            before = log.read_bytes()
+            with pytest.raises(StoreError) as refused:
+                store.append(idle(store.state))
+            assert (refused.value.key, refused.value.holder, log.read_bytes()) == (LOCK, pid, before)
+            process.communicate("\n", timeout=30)
+            assert process.returncode == 0
+    with FactoryStore.open(repo) as store:  # every `seq` is the line number
+        assert store.state.last_seq == 3
+
+
+@POSIX_ONLY
+def test_a_store_whose_lock_file_is_gone_can_neither_append_nor_open(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log, lock = factory_dir(repo) / LOG, factory_dir(repo) / LOCK
+    with FactoryStore.open(repo) as store:
+        store.append(tell(NoReadyGoal)(store.state))
+        before = log.read_bytes()
+        lock.unlink()  # removed, and no writer has taken over
+        with pytest.raises(StoreError) as refused:
+            store.append(tell(NoReadyGoal)(store.state))
+        assert (refused.value.key, refused.value.holder, log.read_bytes()) == (LOCK, None, before)
+    real_lock = gdd_process.try_file_lock
+
+    def taken_over_then_locked(handle: gdd_process.LockHandle) -> bool:
+        lock.unlink()  # a second writer comes and goes just before `append` locks the log
+        second = gdd_process.run(writer_argv(repo), input=b"", capture_output=True, timeout=60)
+        assert int(second.stdout), second.stderr  # it held the store
+        return real_lock(handle)
+
+    with FactoryStore.open(repo) as store, monkeypatch.context() as patch:
+        patch.setattr(gdd_process, "try_file_lock", taken_over_then_locked)
+        with pytest.raises(StoreError) as refused:  # the log is unchanged, yet the store is out
+            store.append(tell(NoReadyGoal)(store.state))
+        assert (refused.value.key, log.read_bytes()) == (LOCK, before)
+
+    def locked_then_replaced(handle: gdd_process.LockHandle) -> bool:
+        locked = real_lock(handle)
+        lock.unlink(missing_ok=True)  # between `open`'s opening of the file and its check
+        lock.write_bytes(b"\x004242")  # as another writer leaves it: byte 0, then its pid
+        return locked
+
+    monkeypatch.setattr(gdd_process, "try_file_lock", locked_then_replaced)
+    with pytest.raises(StoreError) as refused:
+        FactoryStore.open(repo)
+    assert (refused.value.key, refused.value.holder) == (LOCK, 4242)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows keeps a held lock file in place")
+def test_windows_keeps_the_lock_file_of_an_open_store(repo: Path) -> None:
+    lock = factory_dir(repo) / LOCK
+    with FactoryStore.open(repo):
+        other = lock.with_name("other")
+        other.touch()
+        for displace in (
+            lock.unlink,
+            lambda: other.replace(lock),
+            lambda: lock.rename(lock.with_name("aside")),
+        ):
+            with pytest.raises(PermissionError):
+                displace()
 
 
 def test_a_missing_or_stale_state_file_is_rebuilt_identically(repo: Path) -> None:
@@ -474,7 +592,7 @@ def test_a_refused_event_never_reaches_the_log(
     assert log.read_bytes() == data
 
 
-# An open store's log after a second writer (let in by a deleted `writer.lock`) or a hand edit.
+# An open store's log after something else changed it, such as a hand edit.
 @pytest.mark.parametrize(
     "change",
     [
