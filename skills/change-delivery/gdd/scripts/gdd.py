@@ -255,7 +255,7 @@ def cmd_stage(args):
         )
     if getattr(args, "probe_report", None) is not None and args.stage != "review":
         fail(f"--probe-report is only consumed by the read-only review stage, not {args.stage}")
-    if getattr(args, "land", False) and args.stage != "fix":
+    if args.land and args.stage != "fix":
         fail(f"--land marks a fix for a refused merge (the land-fix slot), not {args.stage}")
 
     # Timing is operator-only; don't discover a repo just to reject a mechanical stage.
@@ -371,7 +371,7 @@ def cmd_stage(args):
 
     if mechanical_error is not None:
         fail(mechanical_error)
-    slots = gdd_slots.goal_slots(repo, plan, getattr(args, "bind", None) or ())
+    slots = gdd_slots.goal_slots(repo, plan, args.bind or ())
     if isinstance(slots, gdd_slots.SlotProblem):
         return slots.refuse()
     templates = os.path.expanduser(
@@ -505,7 +505,7 @@ def cmd_stage(args):
         args.stage, rendered, getattr(args, "probe_report", None), expected_head=head
     )
     notes = (plan or {}).get("notes") or []
-    rendered = gdd_slots.attach(rendered, slots.for_stage("land-fix" if getattr(args, "land", False) else args.stage))
+    rendered = gdd_slots.attach(rendered, slots.for_stage("land-fix" if args.land else args.stage))
     prompt_path = write_stage_prompt(
         task_root(), repo_name, args.goal, args.stage, rendered, notes
     )
