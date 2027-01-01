@@ -61,7 +61,6 @@ from gdd_kernel_types import (
     StepDone,
     Stop,
 )
-from gdd_wave2 import FAILOVER_ERROR_RE
 from goal_headers import (
     MAX_FULL_CYCLE_HOURS,
     cycle_budget_header,
@@ -171,7 +170,7 @@ def classify(
 ) -> FailureClass | None:
     """The failure class of a finished run and its gate, or None when both succeeded.
 
-    Typed fields decide; only `provider` is read from the error text.
+    Typed fields decide; `run.error` is never read.
     """
     if run is not None:
         if run.state == "running":
@@ -181,7 +180,7 @@ def classify(
                 return "timeout"
             if run.stale_recovered or run.state in ("killed", "stale", "unknown"):
                 return "interrupted"
-            return "provider" if FAILOVER_ERROR_RE.search(run.error) else "agent_error"
+            return "provider" if run.provider_failure else "agent_error"
         if result != "valid":
             return "interrupted" if run.stream_incomplete else "invalid_result"
     if gate is None or (gate.exit_code == 0 and not gate.timed_out):

@@ -5,11 +5,13 @@ from __future__ import annotations
 from typing import cast
 
 import pytest
-from gdd_kernel import classify, next_goal, parse_goal
+from gdd_kernel import classify, next_goal, parse_goal, reduce
+from gdd_kernel_support import ask, assert_effects, at_stage, failed, run
 from gdd_kernel_types import (
     DEFAULT_RECOVERY,
     Action,
     Counts,
+    Effect,
     FailureClass,
     FactoryState,
     GateOutcome,
@@ -168,11 +170,14 @@ def ran(
     stale_recovered: bool = False,
     stream_incomplete: bool = False,
     error: str = "",
+    provider_failure: bool = False,
 ) -> RunRecord:
-    return RunRecord(state, exit_code, stale_recovered, stream_incomplete, error)
+    return RunRecord(state, exit_code, stale_recovered, stream_incomplete, error, provider_failure)
 
 
 OK = ran("done", 0)
+# An ordinary failure whose text holds a number that an HTTP status also has.
+ROWS_ERROR = "AssertionError: expected 500 rows, got 499"
 
 
 @pytest.mark.parametrize(
@@ -184,13 +189,14 @@ OK = ran("done", 0)
         (OK, "missing", None, "invalid_result"),
         (OK, "invalid", None, "invalid_result"),
         (ran("done", 0, stream_incomplete=True), "missing", None, "interrupted"),
-        (ran("failed", 124, error="429"), None, None, "timeout"),
+        (ran("failed", 124, provider_failure=True), None, None, "timeout"),
         (ran("failed", -1, stale_recovered=True), None, None, "interrupted"),
         (ran("killed", 143), None, None, "interrupted"),
         (ran("stale", None), None, None, "interrupted"),
         (ran("unknown", None), None, None, "interrupted"),
-        (ran("failed", error="429 Too Many Requests"), None, None, "provider"),
-        (ran("failed", error="529: service overloaded"), None, None, "provider"),
+        (ran("failed", provider_failure=True), None, None, "provider"),
+        (ran("failed", error=ROWS_ERROR), None, None, "agent_error"),
+        (ran("failed", error="429 Too Many Requests"), None, None, "agent_error"),
         (ran("failed", error="TypeError: bad input"), "valid", None, "agent_error"),
         (None, None, GateOutcome(1), "gate_failed"),
         (OK, "valid", GateOutcome(2), "gate_failed"),
@@ -208,6 +214,25 @@ def test_classify(
     expected: str | None,
 ) -> None:
     assert classify(record, result, gate) == expected
+
+
+@pytest.mark.parametrize(
+    ("record", "effect"),
+    [
+        (ran("failed", provider_failure=True), run("implement", route=0)),
+        (ran("failed", error=ROWS_ERROR), ask("cap_reached", "round_cap")),
+    ],
+    ids=["typed evidence takes a fallback route", "error text stays behind the round cap"],
+)
+def test_only_typed_evidence_reroutes_a_run_past_the_round_caps(
+    record: RunRecord, effect: Effect
+) -> None:
+    before = at_stage("implement", run("implement"), rounds=Counts(implement=2))
+    failure = classify(record)
+    assert failure
+    state, effects = reduce(before, failed(failure), Policy(fallbacks=Counts(implement=1)), "auto")
+    assert_effects(effects, (effect,))
+    assert state.goals[0].rounds == Counts(implement=2)
 
 
 def test_classify_refuses_a_running_run() -> None:

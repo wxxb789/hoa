@@ -113,9 +113,10 @@ class Increment:
 
 @dataclass(frozen=True)
 class RunRecord:
-    """The typed fields of a launcher `state.json` that classification reads.
+    """The typed fields of a launcher `state.json` that classification reads, and its error text.
 
-    `error` is all the failure text (`error`, `errors` and the stderr tail).
+    `error` is all the failure text (`error`, `errors` and the stderr tail), for humans: no failure
+    class is decided from it.
     """
 
     state: RunState
@@ -123,6 +124,14 @@ class RunRecord:
     stale_recovered: bool = False
     stream_incomplete: bool = False
     error: str = ""
+    provider_failure: bool = False
+    """The model provider failed the run's request: quota, rate limit, overload or outage.
+
+    The executor sets it only from structured producer evidence: an error event's HTTP status (402,
+    429 or 5xx) or the host's typed error kind, never from error or stderr text. Without such
+    evidence it stays False, and a failed run that did not time out or die is an `agent_error`, whose
+    retry spends a round (fail closed).
+    """
 
 
 @dataclass(frozen=True)
