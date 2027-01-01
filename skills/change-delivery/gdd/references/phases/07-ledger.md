@@ -54,9 +54,10 @@ When the further attempt should continue the run instead of starting over, dispa
 `--findings`. It resumes the run's Host session in the same worktree, keeps its route, model, thinking
 and profile (`--model`, `--thinking` and `--profile` override them), puts
 [`resume.md`](../stage-templates/resume.md) and the uncommitted paths in front of the stage prompt,
-records `resume_run=<run>` in the ledger and `lineage.json`, and spends a round. An authoring stage
-accepts the dirty tree and a contract the run had already completed; a path that was dirty before the
-goal's baseline and changed since still stops it.
+records `resume_run=<run>` in the ledger and `lineage.json`, and spends a round. Only the latest
+attempt can be resumed. An authoring stage accepts the dirt since the goal's baseline and a contract the
+run had already completed; a path that was dirty before the baseline and changed since still stops it.
+Without a baseline any dirt stops it: check that it is all the run's own work, then pass `--force`.
 
 It launches nothing, prints `{"code", "run", "detail"}` and exits 3 when:
 
@@ -66,6 +67,7 @@ It launches nothing, prints `{"code", "run", "detail"}` and exits 3 when:
 | `not_owned` | the ledger or `lineage.json` gives the run to another goal or stage |
 | `unreadable_lineage` | `lineage.json` exists and is not a JSON object |
 | `already_resumed` | a later dispatch continued it; resume that one |
+| `superseded` | a later dispatch of this stage or of an authoring stage, or a `done` row, follows it |
 | `other_worktree` | it ran in another worktree |
 | `external_owner` | an orchestrator adapter owns it |
 | `not_resumable_state` | it is not `failed`, `killed` or `stale` |

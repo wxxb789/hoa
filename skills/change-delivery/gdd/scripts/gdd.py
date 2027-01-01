@@ -328,10 +328,10 @@ def cmd_stage(args):
             dirty = pending_paths(inventory)
             if args.stage == "implement" and not inventory:
                 snapshot_tool = tool
-        if args.resume_run is not None and args.stage in AUTHORING_STAGES:
-            # The dirt is the interrupted run's partial work, reported below. A path that was dirty
-            # before the goal's baseline and changed since still stops the dispatch.
-            dirty = set(scope["overlapping_paths"]) if status else set()
+        if status and args.resume_run is not None and args.stage in AUTHORING_STAGES:
+            # The dirt is the interrupted run's partial work, reported below, except a path that was
+            # dirty before the goal's baseline and changed since. Without a baseline it stays refused.
+            dirty = set(scope["overlapping_paths"])
 
     budget_raw, budget = goal_cycle_budget_spec(goal_file) if args.stage == "implement" else (None, None)
     active_seconds = None

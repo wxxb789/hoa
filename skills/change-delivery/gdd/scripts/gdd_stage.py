@@ -427,6 +427,9 @@ def dispatch_problems(
                 if stage == "implement"
                 else "resolve the dirt before dispatching without a baseline"
             )
+            if resuming and stage in AUTHORING_STAGES:
+                # A snapshot taken now would record the run's own partial work as pre-existing.
+                hint = "no baseline tells the run's work from other changes; check it, then pass --force"
         problems.append(
             f"worktree is dirty before {stage}: {', '.join(dirty_paths)} — {hint}"
         )

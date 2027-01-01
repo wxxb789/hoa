@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import unittest
+from dataclasses import dataclass, field
 
 import agent_run
 import gdd_process
@@ -42,6 +43,20 @@ def run_dir_of(done: subprocess.CompletedProcess[str]) -> str:
 def refusal_of(done: subprocess.CompletedProcess[str]) -> tuple[int, str, str]:
     refusal = json.loads(done.stderr.splitlines()[-1])
     return done.returncode, refusal["code"], refusal["run"]
+
+
+@dataclass(frozen=True)
+class Case:
+    """One `--resume-run` of the run `name`, after its dispatch row and the ledger rows `later`."""
+
+    code: str | None  # the refusal; None: the resume is accepted
+    name: str
+    state: dict[str, object] | None = field(default_factory=dict)  # state.json keys; None: no run
+    args: tuple[str, ...] = ()
+    stage: str = "implement"  # of the dispatch row
+    goal: str = "0001"  # of the dispatch row
+    lineage: str = ""  # lineage.json content
+    later: tuple[tuple[str, str], ...] = ()  # (stage, note)
 
 
 class ResumeCase(RunPlanCase):
@@ -93,53 +108,59 @@ class RefusalTests(ResumeCase):
         pid, identity = dead_pid(self.children)
         launcher = os.path.join(self.tmp, "launcher.py")
         write(launcher, "raise SystemExit('must not run')\n")
-        # code (None: accepted), case, state.json keys, extra gdd.py arguments
-        cases: list[tuple[str | None, str, dict[str, object], tuple[str, ...]]] = [
-            (None, "ended-failed", {}, ()),
-            (None, "ended-killed", {"state": "killed"}, ()),
-            (None, "ended-stale", {"state": "running", "pid": pid, "pid_identity": identity}, ()),
-            ("other_worktree", "elsewhere", {"cwd": self.tmp}, ()),
-            ("external_owner", "adapter", {"execution_owner": "external"}, ()),
-            ("not_resumable_state", "finished", {"state": "done"}, ()),
-            ("not_resumable_state", "live", {"state": "running"}, ()),
-            ("agent_alive", "agent-left", {"agent_pid": os.getpid()}, ()),
-            ("no_session", "sessionless", {"session_id": ""}, ()),
-            ("route_mismatch", "wrong-agent", {}, ("--agent", "claude")),
-            ("route_without_resume", "no-resume", {"agent": "noresume"}, ()),
-            ("route_without_resume", "uninstalled", {"agent": "gone"}, ()),
-            ("route_without_resume", "routeless", {"agent": ""}, ()),
-            ("custom_launcher", "adapter-launcher", {}, ("--launcher", launcher)),
+        cases = [
+            Case(None, "ended-failed"),
+            Case(None, "ended-killed", {"state": "killed"}),
+            Case(None, "ended-stale", {"state": "running", "pid": pid, "pid_identity": identity}),
+            # Neither a record nor a later read-only run replaces the attempt.
+            Case(None, "noted-since", later=(
+                ("blocked", "reconciled by hand"), ("implement", "exit=1"), ("commit", "exit=0"),
+                ("review", "run=a-reader"),
+            )),
+            Case(None, "same-name", later=(("implement", "run=between"), ("implement", "run=same-name"))),
+            Case("other_worktree", "elsewhere", {"cwd": self.tmp}),
+            Case("external_owner", "adapter", {"execution_owner": "external"}),
+            Case("not_resumable_state", "finished", {"state": "done"}),
+            Case("not_resumable_state", "live", {"state": "running"}),
+            Case("agent_alive", "agent-left", {"agent_pid": os.getpid()}),
+            Case("no_session", "sessionless", {"session_id": ""}),
+            Case("route_mismatch", "wrong-agent", args=("--agent", "claude")),
+            Case("route_without_resume", "no-resume", {"agent": "noresume"}),
+            Case("route_without_resume", "uninstalled", {"agent": "gone"}),
+            Case("route_without_resume", "routeless", {"agent": ""}),
+            Case("custom_launcher", "adapter-launcher", args=("--launcher", launcher)),
+            Case("unknown_run", "never-ran", None),
+            Case("not_owned", "other-goal", goal="0002"),
+            Case("not_owned", "other-stage", stage="review"),
+            Case("not_owned", "foreign-lineage", lineage='{"goal": "0002"}'),
+            Case("unreadable_lineage", "torn-lineage", lineage="{"),
+            Case("already_resumed", "consumed", later=(("implement", "run=its-successor resume_run=consumed"),)),
+            Case("superseded", "redispatched", later=(("implement", "run=a-fresh-run"),)),
+            Case("superseded", "overwritten", later=(("fix", "run=a-later-writer"),)),
+            Case("superseded", "closed", later=(("done", "pr=7"),)),
         ]
-        for _, name, state, _ in cases:
-            self.interrupted(name, state)
-        # Dispatches the ledger records under another goal or stage.
-        self.interrupted("other-goal", goal="0002")
-        self.interrupted("other-stage", stage="review")
-        cases += [("not_owned", "other-goal", {}, ()), ("not_owned", "other-stage", {}, ())]
-        # Refusals that need more than one run's state: its lineage, or a later ledger row.
-        for code, name, lineage in (
-            ("not_owned", "foreign-lineage", '{"goal": "0002"}'),
-            ("unreadable_lineage", "torn-lineage", "{"),
-        ):
-            write(os.path.join(self.interrupted(name), "lineage.json"), lineage)
-            cases.append((code, name, {}, ()))
-        self.interrupted("consumed")
-        self.append_row("implement", "run=its-successor resume_run=consumed")
-        cases.append(("already_resumed", "consumed", {}, ()))
-        cases.append(("unknown_run", "never-ran", {}, ()))
-
-        before = len(self.run_dirs()), self.ledger()
-        for code, name, _, args in cases:
-            with self.subTest(case=name):
+        ledger = os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")
+        for case in cases:
+            with self.subTest(case=case.name):
+                if os.path.exists(ledger):
+                    os.remove(ledger)  # each case reads only its own rows
+                if case.state is not None:
+                    run_dir = self.interrupted(case.name, case.state, stage=case.stage, goal=case.goal)
+                    if case.lineage:
+                        write(os.path.join(run_dir, "lineage.json"), case.lineage)
+                for stage, note in case.later:
+                    self.append_row(stage, note)
+                before = len(self.run_dirs()), self.ledger()
                 done = self.stage(
-                    "implement", "--resume-run", name, "--dry-run", "--force", "--over-budget", *args,
+                    "implement", "--resume-run", case.name, "--dry-run", "--force", "--over-budget", *case.args,
                     env={"GDD_SKILLS_ROOT": skills},
                 )
-                if code is None:
+                if case.code is None:
                     self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                 else:
-                    self.assertEqual(refusal_of(done), (3, code, name), done.stderr)
-        self.assertEqual((len(self.run_dirs()), self.ledger()), before)
+                    self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+                    self.assertEqual(refusal_of(done), (3, case.code, case.name), done.stderr)
+                self.assertEqual((len(self.run_dirs()), self.ledger()), before)
 
 
 class ResumeDispatchTests(ResumeCase):
@@ -200,14 +221,16 @@ class ResumeDispatchTests(ResumeCase):
                 self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         os.replace(archived, goal)
         self.commit("restored")
+        resume = ("implement", "--resume-run", "implementing", "--dry-run", "--over-budget")
         write(os.path.join(self.repo, "a.txt"), "dirty before the baseline\n")
+        # Without a baseline nothing tells the run's partial work from anyone else's.
+        self.assertEqual(self.stage(*resume).returncode, 3)
         scope = os.path.join(agent_run.SCRIPT_DIR, "worktree-scope.py")
         snapshot = gdd_process.run(
             [agent_run.interpreter(), scope, "snapshot", "--repo", self.repo, "--label", "0001"],
             capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(snapshot.returncode, 0, snapshot.stdout + snapshot.stderr)
-        resume = ("implement", "--resume-run", "implementing", "--dry-run", "--over-budget")
         partial = os.path.join(self.repo, "partial.txt")
         write(partial, "half\n")  # the interrupted run's own work
         self.assertEqual(self.stage(*resume).returncode, 0)

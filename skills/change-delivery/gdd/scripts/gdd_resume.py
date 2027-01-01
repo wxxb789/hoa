@@ -1,9 +1,10 @@
 """Managed resume: whether `gdd.py stage --resume-run <run>` may continue a run's Host session.
 
-The run must be this goal's own dispatch of this stage, not resumed before, run in this worktree and
-ended `failed`, `killed` or `stale` with no surviving agent. It needs a session id and a route that
-declares `resume=True`, and only the bundled runner takes the session. Anything else is a typed
-`Refusal`, and nothing is launched.
+The run must be this goal's own dispatch of this stage and still its latest attempt: not resumed
+before, with no later dispatch of the stage or of an authoring stage and no `done` row. It must have run
+in this worktree and ended `failed`, `killed` or `stale` with no surviving agent. It needs a session id
+and a route that declares `resume=True`, and only the bundled runner takes the session. Anything else is
+a typed `Refusal`, and nothing is launched.
 """
 
 from __future__ import annotations
@@ -19,14 +20,14 @@ import skill_config
 from gdd_commit import git_inventory, pending_paths
 from gdd_launch import LINEAGE_FILE
 from gdd_plan import dispatch_run_name, ledger_rows
-from gdd_stage import render_template
+from gdd_stage import AUTHORING_STAGES, render_template
 
 RESUMABLE_STATES = ("failed", "killed", "stale")
 LISTED_PATHS = 50
 
 type RefusalCode = Literal[
-    "custom_launcher", "unknown_run", "not_owned", "unreadable_lineage", "already_resumed", "other_worktree",
-    "external_owner", "not_resumable_state", "agent_alive", "no_session", "route_mismatch",
+    "custom_launcher", "unknown_run", "not_owned", "unreadable_lineage", "already_resumed", "superseded",
+    "other_worktree", "external_owner", "not_resumable_state", "agent_alive", "no_session", "route_mismatch",
     "route_without_resume",
 ]
 
@@ -110,14 +111,16 @@ def check_resume(
     if not run_dir or not state:
         return refuse("unknown_run", f"no run of that name records a state under {agent_run.run_root()}")
 
-    owned, continued_by = False, ""
+    owned, continued_by, superseded_by = False, "", ""
     for row_stage, note in ledger_rows(state_path, repo_name, goal, repos=repos):
         # A dispatch row's note is `run=<name> [resume_run=<name>]`; other notes are free text.
-        name = dispatch_run_name(note) if row_stage == stage else None
-        if name == run:
-            owned, continued_by = True, ""  # a later dispatch under the same name is a new attempt
-        elif name and f"resume_run={run}" in note.split():
+        name = dispatch_run_name(note) if row_stage == stage or row_stage in AUTHORING_STAGES else None
+        if name == run and row_stage == stage:
+            owned, continued_by, superseded_by = True, "", ""  # the same name again is a new attempt
+        elif name and row_stage == stage and f"resume_run={run}" in note.split():
             continued_by = name
+        elif owned and (name or row_stage == "done"):
+            superseded_by = f"{row_stage!r} dispatch {name!r}" if name else "a 'done' row"
     if not owned:
         return refuse("not_owned", f"the ledger records no {stage!r} dispatch of it for goal {goal!r}")
     # The launch writes the sidecar best effort, so the ledger decides without one; a broken one does not.
@@ -131,6 +134,8 @@ def check_resume(
                 return refuse("not_owned", f"its lineage records {key} {lineage[key]!r}, not {expected!r}")
     if continued_by:
         return refuse("already_resumed", f"{continued_by!r} continued it; resume that run instead")
+    if superseded_by:
+        return refuse("superseded", f"{superseded_by} follows it; only the latest attempt can be resumed")
 
     cwd = _text(state.get("cwd"))
     if not cwd or not os.path.isdir(cwd) or not os.path.samefile(cwd, repo):
