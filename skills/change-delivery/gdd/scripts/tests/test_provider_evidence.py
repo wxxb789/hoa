@@ -96,6 +96,9 @@ CASES: dict[str, tuple[str, Events, dict[str, object] | None]] = {
          claude_result(400, api_error_type="invalid_request_error")],
         None,
     ),
+    "claude-balance-wording-without-result": (
+        "claude", [claude_error(400, "billing_error")], None
+    ),
     "claude-max-turns": (
         "claude",
         [claude_reply(BAIT),
