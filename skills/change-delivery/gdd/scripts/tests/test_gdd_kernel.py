@@ -793,7 +793,7 @@ def test_random_runs_are_pure_replayable_and_within_bounds(seed: int) -> None:
             assert effect.kind != "stop" or effect.failure in ("red_line", "contract_invalid")
             if effect.kind == "dispatch" and policy.token_cap is not None:
                 ran = state.goal(effect.goal_id)
-                assert ran.tokens < policy.token_cap and not ran.unmetered_runs
+                assert ran and ran.tokens < policy.token_cap and not ran.unmetered_runs
         for goal_state in state.goals:
             current = goal_state.goal.id == state.current
             assert current is (goal_state.stage not in ("queued", "completed", "dropped"))
