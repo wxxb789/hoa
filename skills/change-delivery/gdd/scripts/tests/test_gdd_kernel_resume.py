@@ -41,31 +41,50 @@ from gdd_kernel_types import (
     GoalStarted,
     OperatorResolved,
     PipelineStage,
+    Policy,
     RecoveryChosen,
     RunGates,
     StepDone,
 )
 
 
-def turn(state: FactoryState, event: Event) -> tuple[FactoryState, tuple[Effect, ...]]:
-    state, effects = reduce(state, event, DEFAULT_POLICY, "auto")
+TOKENS = Policy(token_cap=1000)
+
+
+def turn(
+    state: FactoryState, event: Event, policy: Policy = DEFAULT_POLICY
+) -> tuple[FactoryState, tuple[Effect, ...]]:
+    state, effects = reduce(state, event, policy, "auto")
     return state, bare(effects)
 
 
 def restart(
-    state: FactoryState, goal: Goal = GOAL, at: float = NOW
+    state: FactoryState,
+    goal: Goal = GOAL,
+    at: float = NOW,
+    policy: Policy = DEFAULT_POLICY,
+    over_budget: bool = False,
 ) -> tuple[FactoryState, tuple[Effect, ...]]:
     """The owner clears the stop and the factory starts the goal again."""
-    state, effects = turn(state, OperatorResolved(seq=state.last_seq + 1, at=at, goal_id=goal.id))
+    resolved = OperatorResolved(
+        seq=state.last_seq + 1, at=at, goal_id=goal.id, over_budget=over_budget
+    )
+    state, effects = turn(state, resolved, policy)
     assert effects == ()
-    return turn(state, GoalStarted(seq=state.last_seq + 1, at=at, goal=goal))
+    return turn(state, GoalStarted(seq=state.last_seq + 1, at=at, goal=goal), policy)
 
 
-def resume(state: FactoryState, at: float = NOW) -> tuple[FactoryState, tuple[Effect, ...]]:
+def resume(
+    state: FactoryState,
+    at: float = NOW,
+    policy: Policy = DEFAULT_POLICY,
+    over_budget: bool = False,
+) -> tuple[FactoryState, tuple[Effect, ...]]:
     """`restart`, then the contract check passes."""
-    state, _ = restart(state, at=at)
+    state, _ = restart(state, at=at, policy=policy, over_budget=over_budget)
     check = state.goals[0].pending[0]
-    return turn(state, ContractOk(seq=state.last_seq + 1, at=at, effect_id=check.effect_id))
+    ok = ContractOk(seq=state.last_seq + 1, at=at, effect_id=check.effect_id)
+    return turn(state, ok, policy)
 
 
 DEFAULT_ROUNDS = Counts()
@@ -191,8 +210,12 @@ def test_a_rewritten_contract_is_implemented_again_with_a_fresh_allowance(choice
         (question("fix", run("fix", findings=(F1,)), Counts(review=2, fix=2)),
          answer(RecoveryChosen, choice="justified_retry", detail="one rule"),
          run("fix", findings=(F1,), detail="one rule"), Counts(fix=1)),
+        (at_stage("seal", replace(ASK, failure="nonconvergent", retry=("seal", SEAL), growth=True),
+                  rounds=Counts(fix=2)),
+         answer(RecoveryChosen, choice="justified_retry", detail="one rule"),
+         run("fix", detail="d\none rule"), Counts(fix=1)),
     ],
-    ids=["clarify", "a justified retry keeps its change"],
+    ids=["clarify", "a justified retry keeps its change", "so does one for growth before landing"],
 )
 def test_the_owner_resumes_what_the_model_could_not(
     before: FactoryState, chosen: Event, effect: Effect, granted: Counts
@@ -203,10 +226,12 @@ def test_the_owner_resumes_what_the_model_could_not(
     assert (effects, state.goals[0].granted) == ((effect,), granted)
 
 
-def test_the_owner_never_extends_the_cycle_cap() -> None:
+@pytest.mark.parametrize("over_budget", [False, True], ids=["plain", "over budget"])
+def test_the_owner_never_extends_the_cycle_cap(over_budget: bool) -> None:
     late = T0 + 24 * HOUR
     state, _ = turn(at_stage("review", run("review")), failed("red_line", at=late))
-    state, effects = resume(state, at=late + HOUR)  # waiting for the owner is not active time
+    # Waiting for the owner is not active time.
+    state, effects = resume(state, at=late + HOUR, over_budget=over_budget)
     (asked,) = effects
     assert isinstance(asked, AskModel) and "24h cycle cap" in asked.detail
 
@@ -220,13 +245,30 @@ def escalate(state: FactoryState, event: Event) -> FactoryState:
 
 
 def choose(
-    state: FactoryState, choice: Choice, detail: str = ""
+    state: FactoryState, choice: Choice, detail: str = "", policy: Policy = DEFAULT_POLICY
 ) -> tuple[FactoryState, tuple[Effect, ...]]:
     ask_id = state.goals[0].pending[0].effect_id
     chosen = RecoveryChosen(
         seq=state.last_seq + 1, at=NOW, effect_id=ask_id, choice=choice, detail=detail
     )
-    return turn(state, chosen)
+    return turn(state, chosen, policy)
+
+
+@pytest.mark.parametrize("used", [100, None], ids=["cap reached", "usage unknown"])
+def test_only_the_owner_lifts_the_token_cap_and_for_the_rest_of_the_goal(used: int | None) -> None:
+    before = at_stage("review", run("review"), tokens=900)
+    asked, _ = turn(before, verdict("MUST_FIX", findings=(F1,), tokens=used), TOKENS)
+    stopped, _ = choose(asked, "clarify", policy=TOKENS)
+    _, effects = resume(stopped, policy=TOKENS)  # without the override it still fails closed
+    assert [effect.kind for effect in effects] == ["ask_model"]
+    state, effects = resume(stopped, policy=TOKENS, over_budget=True)
+    assert effects == (run("fix", findings=(F1,)),)
+    # A later stop, resolved without the flag, keeps the cap lifted.
+    fix_id = state.goals[0].pending[0].effect_id
+    again = replace(failed("red_line"), seq=state.last_seq + 1, effect_id=fix_id)
+    state, _ = turn(state, again, TOKENS)
+    _, effects = resume(state, policy=TOKENS)
+    assert effects == (run("fix", findings=(F1,)),)
 
 
 REPEATED = at_stage(

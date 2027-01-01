@@ -225,13 +225,14 @@ def reduce(
         case OperatorResolved() if current and current.stage == "stopped":
             if event.goal_id != current.goal.id:
                 raise _no_transition(state, event, f"goal {event.goal_id} is not stopped")
-            resolved = replace(current, failure=None, detail="", choice=None)
+            lifted = current.over_budget or event.over_budget  # for the rest of the goal
+            resolved = replace(current, failure=None, detail="", choice=None, over_budget=lifted)
             if not current.merged:
                 return _put(state, replace(resolved, stage="queued")), ()
             landed = replace(resolved, stage="completed", resume_at=None)
             goal_state, effects = landed, (GoalLanded(),)
         case Approved() if current and current.parked and event.goal_id == current.goal.id:
-            # Parked time is not active time; a merge being polled already counts it as waiting.
+            # Parked time is not active time; time already counted as waiting is not counted twice.
             idle_s = event.at - current.updated_at if current.waiting_since is None else 0.0
             released = replace(
                 current, parked=False, waited=current.waited + idle_s, updated_at=event.at
@@ -287,8 +288,12 @@ def _waited(goal_state: GoalState, at: float) -> float:
     return goal_state.waited + (at - since if since is not None else 0.0)
 
 
-def _active_hours(goal_state: GoalState, at: float) -> float:
-    return (at - goal_state.started_at - goal_state.waited) / 3600
+def _over_cycle(goal_state: GoalState, at: float) -> str:
+    """Why the cap on a goal's active time is reached, or ""."""
+    hours = (at - goal_state.started_at - goal_state.waited) / 3600
+    if hours < MAX_FULL_CYCLE_HOURS:
+        return ""
+    return f"{hours:.1f}h active reaches the {MAX_FULL_CYCLE_HOURS:g}h cycle cap"
 
 
 def _put(state: FactoryState, goal_state: GoalState) -> FactoryState:
@@ -394,11 +399,17 @@ def _outcome(goal_state: GoalState, event: Outcome, policy: Policy) -> _Next:
 def _chosen(goal_state: GoalState, event: RecoveryChosen, ask: AskModel, policy: Policy) -> _Next:
     """Drop the goal, run a justified retry within the caps, or stop it for the owner."""
     choice, retry = event.choice, ask.retry
-    # A retry is justified only when it names what changes, and it never passes a cap. Diff growth
-    # takes none: `nonconvergence.refusal` does not offer it.
+    # A retry is justified only when it names what changes, and it never passes a cap.
     if choice == "justified_retry" and ask.justifiable and event.detail.strip() and retry:
         stage, batch = retry
-        if isinstance(run := batch[0], Dispatch):
+        run = batch[0]
+        if ask.growth:  # the one this growth spell takes
+            goal_state = replace(goal_state, growth_retried=True)
+            if not isinstance(run, Dispatch):  # the diff was about to land: a fix makes the change
+                returns = "seal" if goal_state.landing else "review"
+                goal_state = replace(goal_state, fix_returns=returns)
+                stage, run = "fix", Dispatch(stage="fix", detail=ask.detail)
+        if isinstance(run, Dispatch):
             detail = _joined(run.detail, event.detail)
             again = replace(run, resume="", wait_s=0.0, route=None, detail=detail)
             if not _refusal(goal_state, policy, event.at, run.stage):
@@ -485,7 +496,7 @@ def _run_done(goal_state: GoalState, event: RunDone, effect: Effect, policy: Pol
     goal_state = _forward(goal_state)
     commit = (Step(kind="commit"),)
     if stage == "implement":  # diff growth is measured from here
-        goal_state = replace(goal_state, initial_net_loc=event.net_loc)
+        goal_state = replace(goal_state, initial_net_loc=event.net_loc, growth_retried=False)
     if stage == "implement" or (stage == "fix" and goal_state.fix_returns == "verify"):
         return replace(goal_state, stage="verify"), (RunGates(),)
     if stage == "fix" and goal_state.fix_returns == "seal":
@@ -521,20 +532,24 @@ def _must_fix(goal_state: GoalState, event: RunDone, policy: Policy) -> _Next:
         stalled = f"repeated findings: {'; '.join(repeated)}"
     elif len(counts) >= 3 and counts[-3] <= counts[-2] <= counts[-1]:
         stalled = f"open findings did not drop over two fix rounds: {counts[-3:]}"
-    growth = _diff_growth(goal_state, event.net_loc)
-    if growth:  # surfaced once: whoever goes on measures from this size
-        goal_state = replace(goal_state, initial_net_loc=event.net_loc)
-    if detail := _joined(stalled, growth):
+    goal_state, grown = _grown(goal_state, event.net_loc)
+    if detail := _joined(stalled, grown):
         retry = ("fix", (dispatch,))
-        return _escalate(goal_state, "nonconvergent", detail, retry=retry, justifiable=not growth)
+        return _escalate(goal_state, "nonconvergent", detail, retry=retry, growth=bool(grown))
     return _dispatch(goal_state, policy, event.at, dispatch)
 
 
-def _diff_growth(goal_state: GoalState, net_loc: int) -> str:
-    """Nonconvergence's `diff_growth` stop against the first implementation, or ""."""
+def _grown(goal_state: GoalState, net_loc: int) -> tuple[GoalState, str]:
+    """Nonconvergence's `diff_growth` stop for a diff of `net_loc` lines: why it fires, or "".
+
+    A stop moves the baseline to this size. A check that passes ends the growth spell, so the next
+    growth gets its own justified retry.
+    """
     first = goal_state.initial_net_loc
-    grown = stop_reasons([], net_loc=net_loc, initial_net_loc=first)
-    return f"diff_growth: net lines grew from {first} to {net_loc}" if grown else ""
+    if not stop_reasons([], net_loc=net_loc, initial_net_loc=first):
+        return replace(goal_state, growth_retried=False), ""
+    why = f"diff_growth: net lines grew from {first} to {net_loc}"
+    return replace(goal_state, initial_net_loc=net_loc), why
 
 
 def _gates_passed(goal_state: GoalState, event: GatesPassed, policy: Policy) -> _Next:
@@ -542,12 +557,11 @@ def _gates_passed(goal_state: GoalState, event: GatesPassed, policy: Policy) -> 
         return _scope_stop(goal_state, event.overlap, event.at)
     goal_state = _forward(goal_state)
     if goal_state.stage == "seal":
-        size = event.increment.net_loc
-        if growth := _diff_growth(goal_state, size):
+        goal_state, grown = _grown(goal_state, event.increment.net_loc)
+        if grown:
             _, again = _seal(goal_state)  # what an owner who accepts the growth runs
-            goal_state = replace(goal_state, initial_net_loc=size)
             retry = ("seal", again)
-            return _escalate(goal_state, "nonconvergent", growth, retry=retry, justifiable=False)
+            return _escalate(goal_state, "nonconvergent", grown, retry=retry, growth=True)
         landing = (Step(kind="push"), Step(kind="open_pr"), Step(kind="pr_land"))
         return replace(goal_state, stage="land"), landing
     # `required` from the contract or the profile outranks every skip condition.
@@ -566,12 +580,18 @@ def _merge_verdict(goal_state: GoalState, event: MergeVerdict, policy: Policy) -
     red, told = "base_red" in event.blockers, goal_state.base_red_reported
     goal_state = replace(goal_state, base_red_reported=red)
     queued = event.verdict == "MERGE-QUEUED" or set(event.blockers) == {"pending"}
-    if queued or red:  # a red base stops the line until it is green
-        batch: tuple[Effect, ...] = (Step(kind="pr_land", wait_s=policy.merge_wait_s),)
+    if queued or red:  # a red base stops the line until it is green or the cycle cap
+        goal_state = _forward(goal_state)
+        news: tuple[Effect, ...] = ()
         if red and not told:  # someone has to fix the base, so the owner hears of it once
             why = f"the base is red; the merge waits (blockers: {', '.join(event.blockers)})"
-            batch = (Notice(detail=why), *batch)
-        return replace(_forward(goal_state), waiting_since=event.at), batch
+            news = (Notice(detail=why),)
+        if not red:  # time in a queue or on checks is not active time
+            goal_state = replace(goal_state, waiting_since=event.at)
+        elif over := _over_cycle(goal_state, event.at):  # polling a red base is active time
+            detail = f"{over} while the base is red"
+            return _escalate(goal_state, "cap_reached", detail, before=news)
+        return goal_state, (*news, Step(kind="pr_land", wait_s=policy.merge_wait_s))
     blockers = frozenset(event.blockers) - {"pending"}
     detail = f"merge blocked: {', '.join(event.blockers) or 'no reason'}"
     detail = f"{detail}\n{event.detail}" if event.detail else detail
@@ -652,7 +672,7 @@ def _ask_failed(
 ) -> _Next:
     """Wait out a provider outage until the cycle cap; otherwise ask once more, then abandon."""
     again = replace(ask, wait_s=policy.provider_wait_s if failure == "provider" else 0.0)
-    if failure == "provider" and _active_hours(goal_state, at) < MAX_FULL_CYCLE_HOURS:
+    if failure == "provider" and not _over_cycle(goal_state, at):
         return goal_state, (again,)
     if "retry" not in goal_state.tried:
         return replace(goal_state, tried=("retry",)), (again,)
@@ -690,10 +710,10 @@ def _refusal(
     goal_state: GoalState, policy: Policy, at: float, stage: AgentStage, counted: bool = True
 ) -> str:
     """Why the cycle cap, the token cap or a round cap refuses a run of `stage`, or ""."""
-    hours = _active_hours(goal_state, at)
-    if hours >= MAX_FULL_CYCLE_HOURS:
-        return f"{hours:.1f}h active reaches the {MAX_FULL_CYCLE_HOURS:g}h cycle cap"
-    if policy.token_cap is not None:  # fail closed: a run of unknown usage cannot be summed
+    if over := _over_cycle(goal_state, at):
+        return over
+    # Fail closed, since a run of unknown usage cannot be summed, unless the owner lifted the cap.
+    if policy.token_cap is not None and not goal_state.over_budget:
         if goal_state.unmetered_runs:
             unknown = f"{goal_state.unmetered_runs} run(s) reported no usage"
             return f"token cap {policy.token_cap} cannot be checked: {unknown}"
@@ -741,14 +761,18 @@ def _escalate(
     *,
     before: tuple[Effect, ...] = (),
     retry: Interrupted | None = None,
-    justifiable: bool = True,
+    growth: bool = False,
 ) -> _Next:
     """Ask the model for a recovery; the goal stays at the stage that needs it.
 
-    `retry` is what an owner resumes, by default the pending batch that could not go on.
+    `retry` is what an owner resumes, by default the pending batch that could not go on. A `growth`
+    stop takes a justified retry only while its spell has not used one.
     """
     retry = retry or (goal_state.stage, goal_state.pending)
-    ask = AskModel(failure=failure, detail=detail, retry=retry, justifiable=justifiable)
+    justifiable = not (growth and goal_state.growth_retried)
+    ask = AskModel(
+        failure=failure, detail=detail, retry=retry, growth=growth, justifiable=justifiable
+    )
     return _forward(goal_state), (*before, ask)
 
 

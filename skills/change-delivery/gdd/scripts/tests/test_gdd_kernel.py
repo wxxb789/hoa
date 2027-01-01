@@ -59,6 +59,7 @@ from gdd_kernel_types import (
     Failed,
     FailureClass,
     FactoryState,
+    Finding,
     GatesPassed,
     Goal,
     GoalLanded,
@@ -117,6 +118,7 @@ FALLBACKS = Policy(fallbacks=Counts(implement=2))
 TOKENS = Policy(token_cap=1000)
 GROWN = "diff_growth: net lines grew from 400 to 601"
 ROOMY = Policy(caps=Counts(5, 5, 5, 5, 5, 5))
+GREW_AT_SEAL = replace(ask("nonconvergent", "d"), retry=("seal", SEAL), growth=True)
 
 
 def over(failure: FailureClass, *actions: Action) -> Policy:
@@ -269,7 +271,10 @@ TRANSITIONS = [
     Row("pending checks are polled again", LAND, merge("BLOCKED", "pending"), "land", (POLL,),
         {"waiting_since": NOW}),
     Row("a red base stops the line", LAND, merge("BLOCKED", "base_red"), "land",
-        (notice("the base is red"), POLL), {"waiting_since": NOW, "rounds": Counts()}),
+        (notice("the base is red"), POLL), {"waiting_since": None, "rounds": Counts()}),
+    Row("a red base at the cycle cap", LAND,
+        replace(merge("BLOCKED", "base_red"), at=T0 + 24 * HOUR), "land",
+        (notice("the base is red"), ask("cap_reached", "24h cycle cap"))),
     Row("a red base waits before anything is fixed", LAND,
         merge("BLOCKED", "base_red", "thread", "other"), "land",
         (notice("base_red, thread, other"), POLL)),
@@ -301,18 +306,19 @@ TRANSITIONS = [
     Row("reset done", at_stage("reset", step("reset_branch"), merged=True), answer(ResetDone),
         "completed", (GoalLanded(),)),
     # Diff growth: measured from the implementation, checked before a fix and before landing.
-    Row("growth is measured from the implementation", IMPLEMENT, done(net_loc=120), "verify",
-        (RunGates(),), {"initial_net_loc": 120}),
+    Row("growth is measured from the implementation",
+        at_stage("implement", run("implement"), growth_retried=True), done(net_loc=120), "verify",
+        (RunGates(),), {"initial_net_loc": 120, "growth_retried": False}),
     Row("a fix loop that outgrows the implementation",
         at_stage("review", run("review"), initial_net_loc=400),
         verdict("MUST_FIX", findings=(F1,), net_loc=601), "review",
-        (replace(ask("nonconvergent", GROWN), justifiable=False),), {"initial_net_loc": 601}),
+        (replace(ask("nonconvergent", GROWN), growth=True),), {"initial_net_loc": 601}),
     Row("growth under the ratio is fixed", at_stage("review", run("review"), initial_net_loc=400),
         verdict("MUST_FIX", findings=(F1,), net_loc=600), "fix", (run("fix", findings=(F1,)),),
         {"initial_net_loc": 400}),
     Row("a grown diff does not land", at_stage("seal", FINAL, initial_net_loc=40),
         gates(net_loc=191), "seal",
-        (replace(ask("nonconvergent", "from 40 to 191"), justifiable=False),),
+        (replace(ask("nonconvergent", "from 40 to 191"), growth=True),),
         {"initial_net_loc": 191}),
     Row("growth under the floor lands", at_stage("seal", FINAL, initial_net_loc=40),
         gates(net_loc=190), "land", LANDING, lands=True),
@@ -361,8 +367,16 @@ TRANSITIONS = [
     Row("a blank change is no change", ASKING_REVIEW,
         answer(RecoveryChosen, choice="justified_retry", detail=" \n"), "stopped",
         (stop("contract_invalid", "chose justified_retry"),)),
-    Row("diff growth takes no justified retry",
-        at_stage("review", replace(ASK, retry=("fix", (run("fix"),)), justifiable=False)),
+    Row("growth before landing is retried as a fix", at_stage("seal", GREW_AT_SEAL),
+        answer(RecoveryChosen, choice="justified_retry", detail="one rule"), "fix",
+        (run("fix", detail="d\none rule"),), {"fix_returns": "review", "growth_retried": True}),
+    Row("that fix returns to landing after a refused merge",
+        at_stage("seal", GREW_AT_SEAL, landing=True),
+        answer(RecoveryChosen, choice="justified_retry", detail="one rule"), "fix",
+        (run("fix", detail="d\none rule"),), {"fix_returns": "seal", "rounds": Counts(land=1)}),
+    Row("a second growth stop in the spell takes no justified retry",
+        at_stage("review", replace(ASK, retry=("fix", (run("fix"),)), growth=True,
+                                   justifiable=False)),
         answer(RecoveryChosen, choice="justified_retry", detail="one rule"), "stopped",
         (stop("contract_invalid", "chose justified_retry"),),
         {"resume_at": ("fix", (run("fix"),))}),
@@ -566,6 +580,51 @@ def drive(state: FactoryState, event: Event, mode: Mode) -> tuple[GoalState, tup
     return state.goals[0], bare(effects)
 
 
+def follow(state: FactoryState, *events: Event) -> tuple[FactoryState, tuple[Effect, ...]]:
+    """Apply `events` in order, each as the answer to the next pending effect, with roomy caps."""
+    effects: tuple[Effect, ...] = ()
+    for event in events:
+        pending = state.goals[0].pending[0]
+        answered = replace(event, seq=state.last_seq + 1, effect_id=pending.effect_id)
+        state, effects = reduce(state, answered, ROOMY, "auto")
+    return state, bare(effects)
+
+
+def fix_round(net_loc: int, *findings: Finding) -> tuple[Event, ...]:
+    """A fix that leaves `net_loc` lines, its commit, and the review that asks for `findings`."""
+    review = verdict("MUST_FIX", findings=findings, net_loc=net_loc)
+    return done(net_loc=net_loc), answer(StepDone), review
+
+
+# implement (400 lines), gates, commit, review, fix (601 lines), commit, review.
+GREW_IN_A_FIX = (
+    done(net_loc=400), gates(5, net_loc=400), answer(StepDone),
+    verdict("MUST_FIX", findings=(F1, F2), net_loc=400), *fix_round(601, F3),
+)
+
+
+def test_growth_left_by_a_fix_run_asks_the_model() -> None:
+    _, effects = follow(IMPLEMENT, *GREW_IN_A_FIX)
+    assert_effects(effects, (replace(ask("nonconvergent", GROWN), growth=True),))
+
+
+@pytest.mark.parametrize(
+    ("rounds", "justifiable"),
+    [(fix_round(1000, F1, F2), False), ((*fix_round(610, F1, F2), *fix_round(1000, F3)), True)],
+    ids=["the retried fix grew again", "a check passed in between"],
+)
+def test_each_growth_spell_takes_one_justified_retry(
+    rounds: tuple[Event, ...], justifiable: bool
+) -> None:
+    asked, _ = follow(IMPLEMENT, *GREW_IN_A_FIX)
+    retry = answer(RecoveryChosen, choice="justified_retry", detail="one rule")
+    state, effects = follow(asked, retry)
+    assert effects == (run("fix", findings=(F3,), detail="one rule"),)
+    _, effects = follow(state, *rounds)
+    grew = replace(ask("nonconvergent", "to 1000"), growth=True, justifiable=justifiable)
+    assert_effects(effects, (grew,))
+
+
 def test_manual_approves_one_effect_at_a_time() -> None:
     state, effects = reduce(CONTRACT, answer(ContractOk), DEFAULT_POLICY, "manual")
     assert effects == ()
@@ -710,7 +769,8 @@ def random_event(rng: random.Random, state: FactoryState, seq: int, at: float) -
         goal = Goal(number, f"docs/goals/{number}-x.md", status, (), rng.choice((2.0, 36.0)), False)
         return GoalStarted(seq=seq, at=at, goal=goal)
     if current.stage == "stopped":
-        return OperatorResolved(seq=seq, at=at, goal_id=current.goal.id)
+        over = rng.random() < 0.3
+        return OperatorResolved(seq=seq, at=at, goal_id=current.goal.id, over_budget=over)
     if current.parked:
         return Approved(seq=seq, at=at, goal_id=current.goal.id)
     effect = current.pending[0]
@@ -793,7 +853,8 @@ def test_random_runs_are_pure_replayable_and_within_bounds(seed: int) -> None:
             assert effect.kind != "stop" or effect.failure in ("red_line", "contract_invalid")
             if effect.kind == "dispatch" and policy.token_cap is not None:
                 ran = state.goal(effect.goal_id)
-                assert ran and ran.tokens < policy.token_cap and not ran.unmetered_runs
+                within = ran and ran.tokens < policy.token_cap and not ran.unmetered_runs
+                assert ran and (ran.over_budget or within)
         for goal_state in state.goals:
             current = goal_state.goal.id == state.current
             assert current is (goal_state.stage not in ("queued", "completed", "dropped"))
@@ -852,7 +913,9 @@ def test_a_goal_that_keeps_failing_ends(failure: FailureClass) -> None:
     assert run_until_over(respond).stage in ("stopped", "dropped")
 
 
-@pytest.mark.parametrize("blocker", ["base", "thread", "review", "checks", "gates", "other"])
+@pytest.mark.parametrize(
+    "blocker", ["base", "base_red", "thread", "review", "checks", "gates", "other"]
+)
 def test_a_merge_that_keeps_being_refused_ends(blocker: Blocker) -> None:
     def respond(effect: Effect, **head: Unpack[Head]) -> Event:
         if effect.kind == "pr_land":

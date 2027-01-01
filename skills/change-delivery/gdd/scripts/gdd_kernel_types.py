@@ -30,7 +30,8 @@ type Action = Literal[
 ]
 # The answer to `ask_model`. `abandon` drops the goal; a `justified_retry` that names its change,
 # fits the caps and answers a `justifiable` question runs again; every other answer stops for the
-# owner.
+# owner. A diff-growth question is justifiable once per growth spell (the stops up to the next
+# growth check that passes), and its retry is always a fix run, even when landing was next.
 type Choice = Literal["reslice", "redesign", "clarify", "justified_retry", "abandon"]
 # Why a merge was refused, typed by the pr-land executor: `base` (behind or conflicting), `base_red`
 # (the base branch's required CI is red), `thread`, `review` (blocking findings), `checks` (failed),
@@ -164,7 +165,9 @@ class Policy:
     caps: Counts = Counts(**{**STAGE_BUDGETS, "review": STAGE_BUDGETS["fix"] + 1}, land=5)
     fallbacks: Counts = Counts()  # `fallback_roles` entries per stage
     simplify: SimplifyRule = 30
-    token_cap: int | None = None  # no dispatch once the goal's runs report this many tokens
+    # No dispatch once the goal's runs report this many tokens, or one reports none, unless the
+    # owner resolved the goal with `over_budget`.
+    token_cap: int | None = None
     provider_wait_s: float = 300.0
     merge_wait_s: float = 60.0  # before polling a queued, pending or red-base merge again
 
@@ -247,7 +250,8 @@ class Dispatch(_Effect):
     kind: ClassVar[Literal["dispatch"]] = "dispatch"
     stage: AgentStage
     findings: tuple[Finding, ...] = ()
-    detail: str = ""  # gate output, merge blockers or the failed attempt's error
+    # Gate output, merge blockers, the failed attempt's error, or a justified retry's change.
+    detail: str = ""
     resume: str = ""  # session id to resume
     route: int | None = None  # index into the stage's `fallback_roles`
 
@@ -266,7 +270,8 @@ class AskModel(_Effect):
     failure: FailureClass
     detail: str
     retry: Interrupted | None = None
-    justifiable: bool = True  # False (diff growth): a justified retry is the owner's to give
+    growth: bool = False  # the diff-growth stop fired
+    justifiable: bool = True  # False: a justified retry is the owner's to give
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -406,11 +411,13 @@ class OperatorResolved(_Event):
 
     Its next `contract_ok` resumes the step the stop interrupted, granting the rounds that step
     lacks. After a reslice or redesign there is no step: the goal is implemented again with a fresh
-    allowance. No counter is reset, and neither the 24h cycle cap nor the token cap is extended.
+    allowance. No counter is reset and the 24h cycle cap is never extended. The token cap is lifted
+    only by `over_budget`, and then for the rest of the goal.
     """
 
     kind: ClassVar[Literal["operator_resolved"]] = "operator_resolved"
     goal_id: str
+    over_budget: bool = False  # the owner's `--over-budget`
 
 
 type Outcome = (
@@ -437,8 +444,10 @@ class GoalState:
     skipped_simplify: str = ""  # why the simplify pass was skipped
     findings: frozenset[str] = frozenset()  # keys of the last MUST_FIX review; APPROVE clears them
     open_counts: tuple[int, ...] = ()  # finding count of each MUST_FIX review since an APPROVE
-    waited: float = 0.0  # seconds parked, stopped, queued or polling a merge; not active time
-    waiting_since: float | None = None  # stopped, or a merge is being polled
+    # Seconds that are not active time: parked, stopped, queued for another start, or polling a
+    # queued or pending merge. Polling a red base is active time.
+    waited: float = 0.0
+    waiting_since: float | None = None  # stopped, or a queued or pending merge is being polled
     updated_at: float = 0.0  # the last event applied to this goal
     failure: FailureClass | None = None  # why the goal stopped or was dropped
     detail: str = ""
@@ -447,8 +456,10 @@ class GoalState:
     granted: Counts = Counts()  # rounds an owner's answer added to the caps
     tokens: int = 0  # reported by this goal's runs
     unmetered_runs: int = 0  # runs that reported no usage
+    over_budget: bool = False  # the owner lifted the token cap for this goal
     # Diff growth is measured from the implementation, then from the last diff it stopped at.
     initial_net_loc: int | None = None
+    growth_retried: bool = False  # the current growth spell has had its justified retry
     base_red_reported: bool = False  # the owner has heard that the base is red
 
 
