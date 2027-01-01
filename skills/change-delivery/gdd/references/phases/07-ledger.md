@@ -67,7 +67,7 @@ It launches nothing, prints `{"code", "run", "detail"}` and exits 3 when:
 | `not_owned` | the ledger or `lineage.json` gives the run to another goal or stage |
 | `unreadable_lineage` | `lineage.json` exists and is not a JSON object |
 | `already_resumed` | a later dispatch continued it; resume that one |
-| `superseded` | a later dispatch of this stage or of an authoring stage, or a `done` row, follows it |
+| `superseded` | a later dispatch of this stage or of an authoring stage, or a `gates`, `pr`, `babysit`, `merge` or `done` row, follows it |
 | `other_worktree` | it ran in another worktree |
 | `external_owner` | an orchestrator adapter owns it |
 | `not_resumable_state` | it is not `failed`, `killed` or `stale` |

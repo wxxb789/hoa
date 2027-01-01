@@ -1,10 +1,10 @@
 """Managed resume: whether `gdd.py stage --resume-run <run>` may continue a run's Host session.
 
 The run must be this goal's own dispatch of this stage and still its latest attempt: not resumed
-before, with no later dispatch of the stage or of an authoring stage and no `done` row. It must have run
-in this worktree and ended `failed`, `killed` or `stale` with no surviving agent. It needs a session id
-and a route that declares `resume=True`, and only the bundled runner takes the session. Anything else is
-a typed `Refusal`, and nothing is launched.
+before, with no later dispatch of the stage or of an authoring stage and no later delivery row (`gates`
+through `done`). It must have run in this worktree and ended `failed`, `killed` or `stale` with no
+surviving agent. It needs a session id and a route that declares `resume=True`, and only the bundled
+runner takes the session. Anything else is a typed `Refusal`, and nothing is launched.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from gdd_plan import dispatch_run_name, ledger_rows
 from gdd_stage import AUTHORING_STAGES, render_template
 
 RESUMABLE_STATES = ("failed", "killed", "stale")
+# Any row of these stages says the increment has left authoring; `blocked` only records a failed run.
+DELIVERY_STAGES = ("gates", "pr", "babysit", "merge", "done")
 LISTED_PATHS = 50
 
 type RefusalCode = Literal[
@@ -119,8 +121,8 @@ def check_resume(
             owned, continued_by, superseded_by = True, "", ""  # the same name again is a new attempt
         elif name and row_stage == stage and f"resume_run={run}" in note.split():
             continued_by = name
-        elif owned and (name or row_stage == "done"):
-            superseded_by = f"{row_stage!r} dispatch {name!r}" if name else "a 'done' row"
+        elif owned and (name or row_stage in DELIVERY_STAGES):
+            superseded_by = f"{row_stage!r} dispatch {name!r}" if name else f"a {row_stage!r} row"
     if not owned:
         return refuse("not_owned", f"the ledger records no {stage!r} dispatch of it for goal {goal!r}")
     # The launch writes the sidecar best effort, so the ledger decides without one; a broken one does not.

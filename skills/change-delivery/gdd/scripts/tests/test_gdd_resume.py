@@ -114,10 +114,13 @@ class RefusalTests(ResumeCase):
             Case(None, "ended-stale", {"state": "running", "pid": pid, "pid_identity": identity}),
             # Neither a record nor a later read-only run replaces the attempt.
             Case(None, "noted-since", later=(
-                ("blocked", "reconciled by hand"), ("implement", "exit=1"), ("commit", "exit=0"),
-                ("review", "run=a-reader"),
+                ("blocked", "reconciled by hand"), ("implement", "exit=1"), ("verify", "partial"),
+                ("commit", "exit=0"), ("review", "run=a-reader"),
             )),
-            Case(None, "same-name", later=(("implement", "run=between"), ("implement", "run=same-name"))),
+            # Only rows after the latest attempt count: a run dispatched after a PR row stays resumable.
+            Case(None, "same-name", later=(
+                ("implement", "run=between"), ("pr", "pr=7"), ("implement", "run=same-name"),
+            )),
             Case("other_worktree", "elsewhere", {"cwd": self.tmp}),
             Case("external_owner", "adapter", {"execution_owner": "external"}),
             Case("not_resumable_state", "finished", {"state": "done"}),
@@ -137,7 +140,10 @@ class RefusalTests(ResumeCase):
             Case("already_resumed", "consumed", later=(("implement", "run=its-successor resume_run=consumed"),)),
             Case("superseded", "redispatched", later=(("implement", "run=a-fresh-run"),)),
             Case("superseded", "overwritten", later=(("fix", "run=a-later-writer"),)),
-            Case("superseded", "closed", later=(("done", "pr=7"),)),
+            *(
+                Case("superseded", f"closed-by-{row}", later=((row, "pr=7"),))
+                for row in ("gates", "pr", "babysit", "merge", "done")
+            ),
         ]
         ledger = os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")
         for case in cases:
