@@ -357,12 +357,15 @@ os._exit(0)  # die without releasing anything
 """
 
 
+type Process = "subprocess.Popen[str]"
+
+
 def writer_argv(repo: Path) -> list[str]:
     return [sys.executable, "-c", WRITER, str(SCRIPTS), str(repo)]
 
 
 @contextmanager
-def other_writer(repo: Path) -> Generator[tuple[subprocess.Popen[str], int]]:
+def other_writer(repo: Path) -> Generator[tuple[Process, int]]:
     """Another process that holds the store, and its pid."""
     process = gdd_process.popen(
         writer_argv(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
