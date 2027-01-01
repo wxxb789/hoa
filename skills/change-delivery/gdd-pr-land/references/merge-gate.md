@@ -150,7 +150,8 @@ Invocation/evidence/readback commands, finding dispositions, thread ids, and ret
   gate is a script.
 - **The machine-review loop repeats after a fix.** A P0/P1 fix needs a NEW review on the new head
   with its own findings; budget the re-review round, capped per
-  [the review loop](bot-review-loop.md).
+  [the review loop](bot-review-loop.md). In gdd, dispatch that fix with `gdd.py stage --stage fix
+  --land`, which applies the `land-fix` stage slot (gdd's `references/stage-slots.md`).
 - **A release job that bumps after the merge invalidates every other open branch.** If the repo mirrors
   a new version into artifacts on each main push, a branch cut before that bump passes the version check
   on its own head and fails it on the pull-request *merge ref*. Either the repo has each pull request

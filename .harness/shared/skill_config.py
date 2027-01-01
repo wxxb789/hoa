@@ -82,6 +82,11 @@ REPO_ALLOWED_KEYS: dict[str, frozenset[str]] = {
 OPERATOR_STRUCTURED_TABLES: dict[str, frozenset[str]] = {
     "gdd": frozenset({"tiers"}),
 }
+# Nested tables only TOML and JSON carry; YAML writes them as a quoted JSON string, so the sectioned
+# YAML parser refuses a nested block instead of dropping it.
+OPERATOR_TOML_JSON_TABLES: dict[str, frozenset[str]] = {
+    "gdd": frozenset({"stages"}),
+}
 
 _ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
@@ -618,6 +623,7 @@ def read_skills_config(
             )
         structured_keys = (
             OPERATOR_STRUCTURED_TABLES.get(skill, frozenset())
+            | OPERATOR_TOML_JSON_TABLES.get(skill, frozenset())
             if allow_structured_tables
             else frozenset()
         )
