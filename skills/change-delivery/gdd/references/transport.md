@@ -188,7 +188,7 @@ Route documentation (configuration, input, and exit-0 success marker):
   | `dsh` | `final.reason.error`: `status`, and `code` (`STREAM_CLOSED` only, without a status) | other failures without a 402, 429 or 5xx status, such as a refused connection (DSH may take their code from the wording); not run against the CLI, read from its source |
   | `omo` | assistant message: `providerDiagnostic`, `diagnostics[].details.statusCode` (Anthropic API) | a quota or balance Omo reports only as its usage-limit cause; errors it leaves untyped, such as its OpenAI Responses API |
   | `omp` | assistant message: `errorStatus`, only when `errorId` has bit 1024 (an HTTP error response OMP will not retry, such as one that said `x-should-retry: false`) | exhausted quotas and balances, 402 included (OMP sets no bit 1024 on a usage limit); errors reported inside a stream; a 429 or 5xx response without that bit; a failure without a response, such as a refused connection |
-  | `opencode` | `error.error`: `status`, `type` | a quota or balance without a 402 or 429 status; retries that reach `--max-time` (the run times out), as on a refused connection; errors reported inside a stream |
+  | `opencode` | `error.error`: `status`, `type` | a quota or balance without a 402 or 429 status; retries that reach `--max-time` (the run times out); errors reported inside a stream |
   | `pi` | assistant message: `diagnostics[].details` (Bedrock and Pi Messages APIs) | its other APIs |
 
 - **Results:** when a route does not use a native schema flag, the stage
