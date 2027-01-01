@@ -42,7 +42,7 @@ def copilot(kind: str, agent: str = "", **data: object) -> dict[str, object]:
     return {"type": kind, "data": data, **({"agentId": agent} if agent else {})}
 
 
-def reply(stop: str = "error", **message: object) -> dict[str, object]:
+def reply(stop: str = "error", /, **message: object) -> dict[str, object]:
     """The assistant `message_end` that OMP, Pi and Omo share."""
     return {"type": "message_end",
             "message": {"role": "assistant", "stopReason": stop, "content": [], **message}}
