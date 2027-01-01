@@ -23,7 +23,7 @@ from gdd_launch import active_runs, resolve_lineage_dir
 from gdd_plan import dispatch_run_name, ledger_rows, run_state_for, state_file
 from gdd_stage import AUTHORING_STAGES, _validate_repo_relative_pattern, goal_requires_oracle
 from gdd_wave2 import count_open_json_findings
-from repo_identity import normalize_repo, repo_common_root, repo_worktree_paths
+from repo_identity import normalize_repo, repo_common_root, repo_state_key, repo_worktree_paths
 
 ORACLE_SCHEMA = "gdd-oracle:v1"
 STOP_SCHEMA = "gdd-premise-reopen:v1"
@@ -175,7 +175,7 @@ def _segment(name):
 
 
 def _keyed_oracle_path(state, root, filename):
-    return state / _sha(os.fsencode(os.path.normcase(root))) / "oracles" / filename
+    return state / repo_state_key(root) / "oracles" / filename
 
 
 def _oracle_path(repo, goal, *, common=None):
