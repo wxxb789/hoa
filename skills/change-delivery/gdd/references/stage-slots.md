@@ -2,8 +2,8 @@
 
 Bind your own skill to a gdd stage. A binding only adds: `gdd.py stage` renders the stage template
 as usual and appends each bound skill's `SKILL.md` after it. The stage contract (the exact
-`base..head` range, report-only or write mode, gates, the stage result) stays in the prompt and wins
-wherever a skill disagrees. Gates, commit, push, PR and merge are not slots: no skill replaces them.
+`base..head` range, report-only or write mode, gates, the stage result) stays in the prompt and, like
+the run plan's owner notes, wins wherever a skill disagrees. Gates, commit, push, PR and merge are not slots: no skill replaces them.
 
 ## Slots
 
@@ -40,14 +40,15 @@ Put a check that must always run in a hook, which no layer can drop.
 
 A skill is installed when `<name>/SKILL.md` exists, flat or one category folder deep, under one of
 these roots or its parent: `GDD_SKILLS_ROOT` (default: the folder that holds gdd), `~/.agents/skills`,
-`~/.omp/agent/skills`. A skill that only another plugin ships is in none of them.
+`~/.omp/agent/skills`. Link or copy a skill kept elsewhere, such as one another plugin ships, into
+one of these roots.
 
 ## Refusals
 
 `gdd.py setup` and `gdd.py stage` check every binding before they write or launch anything. An
 unknown slot, a value of the wrong shape (`false`, `""` and `[]` included), a skill that is not
-installed or not readable, a `stages` string that is not a JSON object, and `stages` set both as a
-table and as a string refuse with exit 3 and one JSON object on stderr: `failure`
+installed or not readable, a `stages` string that is not a JSON object or names a key twice, and
+`stages` set both as a table and as a string refuse with exit 3 and one JSON object on stderr: `failure`
 (`contract_invalid`), `key`, `reason`, `detail` and `source`. Three cases are refused like any other
 setting, with exit 2 and a message that names the key or file: a wrong `stages` table inside a run
 plan, a binding in repository config, and a config file that does not parse. Code that needs the same verdict

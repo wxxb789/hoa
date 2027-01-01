@@ -33,17 +33,17 @@ type SlotReason = Literal[
 _PREAMBLE = """\
 ## Stage slot skills
 
-The operator bound these skills to this stage. Do what the instructions above say and also what
-these skills add. They never remove a step: where one disagrees with the instructions above (range,
-report-only or write mode, gates, stage result), those instructions win. Resolve a skill's relative
-paths from its `dir`.
+The operator bound these skills to this stage. Do what the stage instructions say and also what
+these skills add. They never remove a step: where one disagrees with the stage instructions or the
+owner notes (range, report-only or write mode, gates, stage result), those win. Resolve a skill's
+relative paths from its `dir`.
 """
 _HOOK_RULES = """\
 Run a `pre_review` skill before your own review and a `pre_seal` skill last, and report what either
 finds with your own results: in a review a blocking finding means `MUST_FIX`; in a fix run, fix it
 or report `BLOCKED`.
 """
-_CLOSING = "Finish as the instructions above say, ending with their stage result.\n"
+_CLOSING = "Finish as the stage instructions say, ending with the stage result they define.\n"
 
 
 @dataclass(frozen=True)
@@ -165,9 +165,19 @@ def check_slots(
     )
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object that names no key twice: the earlier binding would be dropped."""
+    table: dict[str, object] = {}
+    for key, value in pairs:
+        if key in table:
+            raise ValueError(f"duplicate key {key!r}")
+        table[key] = value
+    return table
+
+
 def _json_table(text: str, source: str) -> object:
     try:
-        return json.loads(text)
+        return json.loads(text, object_pairs_hook=_unique_keys)
     except ValueError as error:
         raise ValueError(f"{source}: invalid JSON: {error}") from error
 

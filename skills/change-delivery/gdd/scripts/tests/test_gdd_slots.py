@@ -40,6 +40,7 @@ REFUSED: tuple[tuple[str, dict[str, str], tuple[str, ...], str, str], ...] = (
     ("pre_seal = 'sec'", {}, (), "stages.pre_seal", "not_a_skill_name"),
     ("", {"GDD_STAGES": '["rv"]'}, (), "stages", "not_a_table"),
     ("", {"GDD_STAGES": "{"}, (), "stages", "config"),
+    ("", {"GDD_STAGES": '{"pre_seal": ["sec"], "pre_seal": ["lic"]}'}, (), "stages", "config"),
     # A table and a string in one file: neither may silently win.
     ("review = 'rv'\n[gdd]\nGDD_STAGES = '{\"fix\": \"fx\"}'", {}, (), "stages", "config"),
     ("", {"GDD_STAGES": '{"review": "absent-skill"}'}, (), "stages.review", "skill_missing"),
