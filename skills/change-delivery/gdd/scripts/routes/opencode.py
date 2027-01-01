@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from agent_run import Route, add_usage, die, flags, obj, sanitize, tokens
+from provider_evidence import provider_failure
 
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,11 @@ if TYPE_CHECKING:
     from argparse import Namespace
     from agent_run import Acc, Event
 
+
+# OpenCode's `error.type` values that count without an HTTP error status. Its quota kinds do not:
+# OpenCode also takes the provider's code out of the message, even on an HTTP 400. Without a status,
+# its rate-limit and internal kinds are read off the message too.
+_KINDS = ("provider.transport", "provider.timeout")
 
 
 def fold_opencode(acc: Acc, event: Event) -> None:
@@ -42,6 +48,8 @@ def fold_opencode(acc: Acc, event: Event) -> None:
     elif kind == "error":
         error = obj(event, "error")
         acc["success_marker"], acc["error"] = "error", str(error.get("message") or error.get("type") or "error event")
+        acc["provider_failure"] = provider_failure(
+            kind, error.get("status"), error.get("type"), kinds=_KINDS)
 
 
 def opencode_argv(args: Namespace, extra: list[str]) -> list[str]:

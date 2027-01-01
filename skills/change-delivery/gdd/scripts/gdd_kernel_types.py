@@ -1,14 +1,15 @@
 """The data of the GDD v2 kernel: records, effects, events, state and the run plan's `Policy`.
 
-Data only: frozen dataclasses, `Literal`s and a `Policy` that validates itself. `gdd_kernel` holds
-the behaviour: it parses and classifies into these types, and `reduce` takes and returns them.
+Data and its boundary parsers: frozen dataclasses, `Literal`s, a `Policy` that validates itself and
+`run_record`, which reads a launcher's `state.json`. `gdd_kernel` holds the behaviour: it parses
+goals and classifies into these types, and `reduce` takes and returns them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, get_args
 
 from gdd_plan import STAGE_BUDGETS
 
@@ -72,6 +73,14 @@ class KernelError(ValueError):
     """An event the current state cannot take."""
 
 
+class RunStateError(ValueError):
+    """A launcher `state.json` that `run_record` cannot classify; `key` is the offending key."""
+
+    def __init__(self, key: str, value: object, expected: str) -> None:
+        super().__init__(f"state.json {key}: {value!r} is not {expected}")
+        self.key = key
+
+
 @dataclass(frozen=True)
 class Goal:
     id: str
@@ -127,11 +136,48 @@ class RunRecord:
     provider_failure: bool = False
     """The model provider failed the run's request: quota, rate limit, overload or outage.
 
-    The executor sets it only from structured producer evidence: an error event's HTTP status (402,
-    429 or 5xx) or the host's typed error kind, never from error or stderr text. Without such
-    evidence it stays False, and a failed run that did not time out or die is an `agent_error`, whose
-    retry spends a round (fail closed).
+    Only structured producer evidence sets it: an error event's HTTP status (402, 429 or 5xx) or
+    the host's typed error kind, never error or stderr text, nor a value the host took from that
+    text. A launcher records that evidence as
+    `provider_failure`, which `run_record` reads. Without it this stays False, and a failed run that
+    did not time out or die is an `agent_error`, whose retry spends a round (fail closed).
     """
+
+
+def run_record(state: Mapping[str, object], stderr_tail: str = "") -> RunRecord:
+    """A launcher's `state.json` object as a `RunRecord`; raises `RunStateError` on a bad shape.
+
+    A missing or unrecognized `state` is `unknown`, as the launchers read it. `error` is the `error`
+    and `errors` texts plus `stderr_tail`. Without a `provider_failure` key there is no evidence.
+    """
+    states: tuple[RunState, ...] = get_args(RunState.__value__)
+    exit_code = state.get("exit")
+    if exit_code is not None and type(exit_code) is not int:
+        raise RunStateError("exit", exit_code, "an integer or null")
+    flags: dict[str, bool] = {}
+    for key in ("stale_recovered", "stream_incomplete"):
+        value = state.get(key, False)
+        if not isinstance(value, bool):
+            raise RunStateError(key, value, "a boolean")
+        flags[key] = value
+    match state.get("provider_failure"):
+        case None:
+            failed_by_provider = False
+        case {"status": int() | None as status, "kind": str() | None as kind, "source": str()} if (
+            not isinstance(status, bool) and (kind if status is None else status >= 400)
+        ):
+            failed_by_provider = True
+        case other:
+            raise RunStateError("provider_failure", other, "null or {status, kind, source}")
+    listed = state.get("errors")
+    texts = (state.get("error"), *(listed if isinstance(listed, list) else ()), stderr_tail)
+    return RunRecord(
+        state=next((name for name in states if name == state.get("state")), "unknown"),
+        exit_code=exit_code,
+        error="\n".join(dict.fromkeys(str(text) for text in texts if text)),
+        provider_failure=failed_by_provider,
+        **flags,
+    )
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import os
 
-from agent_run import Route, die
+from agent_run import Route, die, obj
+from provider_evidence import provider_failure
 
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,11 @@ if TYPE_CHECKING:
     from argparse import Namespace
     from agent_run import Acc, Event
 
+
+# The one `LlmFailure.code` that counts without an HTTP status: both DSH adapters raise it from the
+# stream's shape. Its pi-ai adapter reads the other codes off the message wording, quota codes even
+# on an HTTP 400, and `--json` does not name the adapter.
+_CODES = ("STREAM_CLOSED",)
 
 
 def fold_dsh(acc: Acc, event: Event) -> None:
@@ -35,7 +41,11 @@ def fold_dsh(acc: Acc, event: Event) -> None:
         acc["answer"] = str(event["text"])
     elif kind == "final":
         acc["answer"] = str(event.get("text") or acc["answer"])
-        acc["success_marker"] = (event.get("reason") or {}).get("kind")
+        reason = obj(event, "reason")
+        acc["success_marker"] = reason.get("kind")
+        error = obj(reason, "error")  # the turn's `LlmFailure`, when it ended on one
+        acc["provider_failure"] = provider_failure(
+            kind, error.get("status"), error.get("code"), kinds=_CODES)
     elif kind == "error":
         acc["error"] = str(event.get("message") or "error event")
 

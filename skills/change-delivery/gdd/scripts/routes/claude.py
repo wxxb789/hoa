@@ -5,6 +5,7 @@ import json
 import uuid
 
 from agent_run import Route, flags, obj, read_json, text_parts, tokens
+from provider_evidence import provider_failure
 
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,10 @@ if TYPE_CHECKING:
     from argparse import Namespace
     from agent_run import Acc, Event
 
+
+# Provider-side error kinds of a `result` that ended on an API error. An API-error message's own
+# `error` is not read: Claude takes its `billing_error` from the message wording.
+_RESULT_KINDS = ("rate_limit_error", "overloaded_error", "api_error", "connection_failed", "request_timeout")
 
 
 def fold_claude(acc: Acc, event: Event) -> None:
@@ -39,6 +44,9 @@ def fold_claude(acc: Acc, event: Event) -> None:
                               "cache_read_input_tokens", "cache_creation_input_tokens")
         cost = event.get("total_cost_usd")
         acc["cost_usd"] = round(cost, 6) if isinstance(cost, (int, float)) else acc["cost_usd"]
+        acc["provider_failure"] = None if ok else provider_failure(
+            kind, event.get("api_error_status"), event.get("api_error_type") or event.get("api_error"),
+            kinds=_RESULT_KINDS, quota=("billing_error",))
 
 
 def claude_argv(args: Namespace, extra: list[str]) -> list[str]:

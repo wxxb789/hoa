@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 
 def fold_codex(acc: Acc, event: Event) -> None:
+    """`--json` failures are message text only, so this route records no `provider_failure`."""
     kind, item = event.get("type"), obj(event, "item")
     if isinstance(event.get("model"), str) and event["model"].strip():
         acc["observed_model"] = event["model"].strip()
