@@ -258,7 +258,7 @@ class HoaCliTests(unittest.TestCase):
         xdg = self.root / "xdg"
         (xdg / "hoa").mkdir(parents=True)
         (xdg / "hoa" / "skills.toml").write_text(
-            '[mirror]\nrates_file = "rates.json"\n[gdd.tiers.fast]\nnotes = []\n[gdd.stages]\nreview = "rv"\n',
+            '[mirror]\nrates_file = "rates.json"\n[gdd.stages]\nreview = "rv"\n',
             encoding="utf-8",
         )
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)}, clear=True):
