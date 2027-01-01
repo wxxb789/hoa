@@ -11,11 +11,9 @@ if TYPE_CHECKING:
     from agent_run import Acc, Event
 
 
-# OpenCode's `error.type` values for an exhausted quota or budget, and the others that count without an
-# HTTP error status. Without one, its rate-limit and internal kinds are read off the message.
-_QUOTA_KINDS = ("provider.quota", "provider.budget-limit", "provider.model-budget-limit", "provider.free-limit",
-                "provider.go-limit", "provider.go-active", "provider.chatgpt-limit",
-                "provider.chatgpt-workspace-limit")
+# OpenCode's `error.type` values that count without an HTTP error status. Its quota kinds do not:
+# OpenCode also takes the provider's code out of the message, even on an HTTP 400. Without a status,
+# its rate-limit and internal kinds are read off the message too.
 _KINDS = ("provider.transport", "provider.timeout")
 
 
@@ -51,7 +49,7 @@ def fold_opencode(acc: Acc, event: Event) -> None:
         error = obj(event, "error")
         acc["success_marker"], acc["error"] = "error", str(error.get("message") or error.get("type") or "error event")
         acc["provider_failure"] = provider_failure(
-            kind, error.get("status"), error.get("type"), kinds=_KINDS, quota=_QUOTA_KINDS)
+            kind, error.get("status"), error.get("type"), kinds=_KINDS)
 
 
 def opencode_argv(args: Namespace, extra: list[str]) -> list[str]:

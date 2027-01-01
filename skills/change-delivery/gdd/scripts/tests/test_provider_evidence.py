@@ -18,6 +18,7 @@ from gdd_kernel_types import RunRecord, RunStateError, run_record
 from runner_cases import HERE, RunnerCase, read, write
 
 BAIT = "the prompt mentions 429 rate limit, quota and overloaded"
+USAGE_LIMIT = {"type": "usage_limit", "scope": "account"}
 
 type Events = list[dict[str, object]]
 
@@ -83,15 +84,16 @@ CASES: dict[str, tuple[str, Events, dict[str, object] | None]] = {
         [claude_error(None, "server_error"), claude_result(None, api_error="connection_failed")],
         evidence("result", None, "connection_failed"),
     ),
-    "claude-balance-is-a-400": (
+    "claude-typed-balance": (
+        "claude",
+        [claude_error(400, "billing_error"), claude_result(400, api_error_type="billing_error")],
+        evidence("result", 400, "billing_error"),
+    ),
+    # Claude types this one from the wording; the provider typed the request as invalid.
+    "claude-balance-wording": (
         "claude",
         [claude_error(400, "billing_error"),
          claude_result(400, api_error_type="invalid_request_error")],
-        evidence("assistant", 400, "billing_error"),
-    ),
-    "claude-invalid-request": (
-        "claude",
-        [claude_error(400, "unknown"), claude_result(400, api_error_type="invalid_request_error")],
         None,
     ),
     "claude-max-turns": (
@@ -99,22 +101,6 @@ CASES: dict[str, tuple[str, Events, dict[str, object] | None]] = {
         [claude_reply(BAIT),
          {"type": "result", "subtype": "error_max_turns", "is_error": True, "result": BAIT}],
         None,
-    ),
-    "claude-recovered": (
-        "claude",
-        [claude_error(429, "rate_limit"), claude_reply("done"),
-         {"type": "result", "subtype": "error_max_turns", "is_error": True}],
-        None,
-    ),
-    "claude-ended-for-another-reason": (
-        "claude",
-        [claude_error(429, "rate_limit"),
-         {"type": "result", "subtype": "error_max_turns", "is_error": True,
-          "terminal_reason": "max_turns"}],
-        None,
-    ),
-    "claude-subagent": (
-        "claude", [claude_error(429, "rate_limit", parent_tool_use_id="toolu_1")], None
     ),
     "codex-has-no-typed-field": (
         "codex",
@@ -166,49 +152,57 @@ CASES: dict[str, tuple[str, Events, dict[str, object] | None]] = {
         [dsh_final("error", code="RATE_LIMIT", status=429)],
         evidence("final", 429, "RATE_LIMIT"),
     ),
-    "dsh-unreachable": (
-        "dsh", [dsh_final("error", code="TRANSPORT")], evidence("final", None, "TRANSPORT")
+    "dsh-cut-stream": (
+        "dsh", [dsh_final("error", code="STREAM_CLOSED")], evidence("final", None, "STREAM_CLOSED")
     ),
-    "dsh-invalid-request": (
-        "dsh", [dsh_final("error", code="INVALID_REQUEST", status=400)], None
+    "dsh-quota": (
+        "dsh", [dsh_final("error", code="QUOTA", status=402)], evidence("final", 402, "QUOTA")
     ),
+    # DSH also types these codes from the wording, so only a status counts for them.
+    "dsh-quota-wording": ("dsh", [dsh_final("error", code="QUOTA", status=400)], None),
+    "dsh-rate-limit-wording": ("dsh", [dsh_final("error", code="RATE_LIMIT")], None),
     "dsh-aborted": ("dsh", [dsh_final("aborted")], None),
     "dsh-runner-error": ("dsh", [{"type": "error", "message": BAIT}], None),
     "omo-rate-limit": (
         "omo", [diagnosed("rate_limit", 429)], evidence("message_end", 429, "rate_limit")
     ),
     "omo-unreachable": ("omo", [diagnosed("network")], evidence("message_end", None, "network")),
-    "omo-account-limit": (
+    "omo-quota": ("omo", [diagnosed("quota")], evidence("message_end", None, "quota")),
+    # Omo's Anthropic API leaves `providerDiagnostic` off a 429 it words as a quota.
+    "omo-quota-status": (
         "omo",
-        [reply(errorCause={"type": "usage_limit", "scope": "account"}, errorMessage=BAIT)],
-        evidence("message_end", None, "usage_limit"),
+        [reply(errorCause=USAGE_LIMIT, errorMessage=BAIT, diagnostics=[
+            {"type": "provider_retry_failure", "details": {"statusCode": 429}}])],
+        evidence("message_end", 429, None),
     ),
-    "omo-balance-is-a-400": (
-        "omo",
-        [diagnosed("invalid_request", 400,
-                   errorCause={"type": "usage_limit", "scope": "account"})],
-        evidence("message_end", 400, "usage_limit"),
+    # Omo reads its usage-limit cause off the wording.
+    "omo-quota-wording": (
+        "omo", [diagnosed("invalid_request", 400, errorCause=USAGE_LIMIT)], None
     ),
-    "omo-invalid-request": ("omo", [diagnosed("invalid_request", 400)], None),
+    "omo-quota-wording-untyped": (
+        "omo", [reply(errorCause=USAGE_LIMIT, errorMessage=BAIT)], None
+    ),
     "omp-rate-limit": (
         "omp",
         [reply(errorStatus=429, errorId=136192, errorMessage=BAIT)],
         evidence("message_end", 429, None),
     ),
-    # OMP classes this refusal as transient from its wording alone (a stream error, no status).
-    "omp-transient-is-a-guess": ("omp", [reply(errorId=135168, errorMessage=BAIT)], None),
-    "omp-balance-is-a-400": (
-        "omp",
-        [reply(errorStatus=400, errorId=528384, errorMessage=BAIT)],
-        evidence("message_end", 400, "usage_limit"),
+    # An error with no status of its own: OMP fills `errorStatus` from the message. A real 429 or
+    # 5xx response without the no-retry bit looks the same, so neither is recorded.
+    "omp-status-off-the-message": (
+        "omp", [reply(errorStatus=503, errorId=135168, errorMessage=BAIT)], None
     ),
-    "omp-invalid-request": ("omp", [reply(errorStatus=400, errorId=400, errorMessage=BAIT)], None),
+    "omp-bare-status-off-the-message": (
+        "omp", [reply(errorStatus=599, errorId=599, errorMessage=BAIT)], None
+    ),
+    # Its usage-limit class comes from the wording as well.
+    "omp-quota-wording": (
+        "omp", [reply(errorStatus=400, errorId=528384, errorMessage=BAIT)], None
+    ),
+    "omp-quota-and-status-wording": (
+        "omp", [reply(errorStatus=429, errorId=659456, errorMessage=BAIT)], None
+    ),
     "omp-output-limit": ("omp", [reply("length", errorMessage=BAIT)], None),
-    "omp-usage-limit-without-status": (
-        "omp",
-        [reply(errorId=528384, errorMessage=BAIT)],
-        evidence("message_end", None, "usage_limit"),
-    ),
     "omp-recovered": (
         "omp",
         [reply(errorStatus=429, errorId=136192), reply("stop"), reply("aborted")],
@@ -224,10 +218,8 @@ CASES: dict[str, tuple[str, Events, dict[str, object] | None]] = {
         [opencode_error("provider.transport")],
         evidence("error", None, "provider.transport"),
     ),
-    # OpenCode reads its kind off the message; the HTTP status says the request was invalid.
-    "opencode-invalid-request": (
-        "opencode", [opencode_error("provider.rate-limit", 400)], None
-    ),
+    # OpenCode also takes a quota code out of the message, so only the status counts.
+    "opencode-quota-wording": ("opencode", [opencode_error("provider.quota", 400)], None),
     "opencode-stream-error": ("opencode", [opencode_error("provider.rate-limit", 200)], None),
     "opencode-quota": (
         "opencode",

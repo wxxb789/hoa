@@ -1,9 +1,9 @@
 """Typed evidence that the model provider failed a run: quota, rate limit, overload or outage.
 
 A route decides from the structured fields of one parsed event, never from message or stderr text.
-A Host may itself read a kind off the message: its quota classes count, its rate-limit and
-transient ones do not. The runner records the result as `state.json` `provider_failure`
-(references/transport.md), and `gdd_kernel_types.run_record` reads it.
+A Host may fill a typed field from the message's wording: such a field never decides on its own,
+so some real failures go unrecorded (references/transport.md lists them). The runner records the
+result as `state.json` `provider_failure`, and `gdd_kernel_types.run_record` reads it.
 """
 
 from __future__ import annotations
@@ -18,9 +18,11 @@ _PI_DIAGNOSTICS = ("bedrock_response_failure", "pi_messages_response_failure")
 _BEDROCK_CODES = ("ThrottlingException", "ServiceUnavailableException", "InternalServerException",
                   "ModelStreamErrorException")
 _MESSAGE_KINDS = (*_OMO_CATEGORIES, *_BEDROCK_CODES)
-# OMP's `errorId` is a bit field of error classes (its packages/ai/src/error/flags.ts) when bit 4096
-# is set, else a bare HTTP status. These two bits are the class marker and its usage-limit class.
-_OMP_USAGE_LIMIT = 4096 | 524288
+# OMP fills `errorStatus` from the message when a failure has no HTTP status of its own. It sets bit
+# 1024 of `errorId` (packages/ai/src/error/flags.ts; 4096 marks a bit field) when it will not retry an
+# HTTP error response, such as one that said `x-should-retry: false`, so only then is the status read.
+# Its usage-limit class can come from the wording, so that is never read.
+_OMP_NO_RETRY_RESPONSE = 4096 | 1024
 
 
 class ProviderFailure(TypedDict):
@@ -50,22 +52,19 @@ def provider_failure(
 
 def message_failure(message: Mapping[str, Any]) -> ProviderFailure | None:
     """The evidence on a failed assistant message of the stream OMP, Pi and Omo share."""
-    status, kind = message.get("errorStatus"), None  # OMP
-    diagnostic = message.get("providerDiagnostic")  # Omo
+    status, kind = None, None
+    error_id = message.get("errorId")  # OMP
+    if isinstance(error_id, int) and error_id & _OMP_NO_RETRY_RESPONSE == _OMP_NO_RETRY_RESPONSE:
+        status = message.get("errorStatus")
+    diagnostic = message.get("providerDiagnostic")  # Omo; its `errorCause` can come from the wording
     if isinstance(diagnostic, dict):
         status, kind = diagnostic.get("httpStatus"), diagnostic.get("category")
-    entries = message.get("diagnostics")  # Pi
+    entries = message.get("diagnostics")  # Pi and Omo
     for entry in entries if isinstance(entries, list) else ():
-        if isinstance(entry, dict) and entry.get("type") in _PI_DIAGNOSTICS:
-            details = entry.get("details")
-            if isinstance(details, dict):
-                status, kind = details.get("status", status), details.get("errorCode", kind)
-    # A quota class outranks the Host's other typing: an exhausted balance can be a plain 400.
-    cause, error_id = message.get("errorCause"), message.get("errorId")  # Omo, OMP
-    if (isinstance(cause, dict) and cause.get("type") == "usage_limit") or (
-        isinstance(error_id, int) and error_id & _OMP_USAGE_LIMIT == _OMP_USAGE_LIMIT
-    ):
-        kind = "usage_limit"
-    return provider_failure(
-        "message_end", status, kind, kinds=_MESSAGE_KINDS, quota=("quota", "usage_limit")
-    )
+        if not isinstance(entry, dict) or not isinstance(details := entry.get("details"), dict):
+            continue
+        if entry.get("type") in _PI_DIAGNOSTICS:
+            status, kind = details.get("status", status), details.get("errorCode", kind)
+        elif entry.get("type") == "provider_retry_failure":  # Omo's Anthropic API
+            status = details.get("statusCode", status)
+    return provider_failure("message_end", status, kind, kinds=_MESSAGE_KINDS, quota=("quota",))

@@ -14,8 +14,8 @@ if TYPE_CHECKING:
     from agent_run import Acc, Event
 
 
-# Provider-side `error` values of an API-error message, and kinds of a `result` that ended on one.
-_MESSAGE_KINDS = ("rate_limit", "server_error")
+# Provider-side error kinds of a `result` that ended on an API error. An API-error message's own
+# `error` is not read: Claude takes its `billing_error` from the message wording.
 _RESULT_KINDS = ("rate_limit_error", "overloaded_error", "api_error", "connection_failed", "request_timeout")
 
 
@@ -35,12 +35,6 @@ def fold_claude(acc: Acc, event: Event) -> None:
             acc["observed_model"] = message["model"].strip()
         if isinstance(message.get("provider"), str) and message["provider"].strip():
             acc["observed_provider"] = message["provider"].strip()
-        if not event.get("parent_tool_use_id"):  # a sub-agent's requests are not the run's
-            # A real reply has neither field and clears the evidence. An exhausted balance is HTTP 400:
-            # only this message's `error` types it.
-            acc["provider_failure"] = provider_failure(
-                kind, event.get("api_error_status"), event.get("error"), kinds=_MESSAGE_KINDS,
-                quota=("billing_error",))
     elif kind == "result":
         ok = event.get("subtype") == "success" and event.get("is_error") is False
         acc["success_marker"] = "success" if ok else str(event.get("terminal_reason") or event.get("subtype"))
@@ -50,11 +44,9 @@ def fold_claude(acc: Acc, event: Event) -> None:
                               "cache_read_input_tokens", "cache_creation_input_tokens")
         cost = event.get("total_cost_usd")
         acc["cost_usd"] = round(cost, 6) if isinstance(cost, (int, float)) else acc["cost_usd"]
-        found = provider_failure(
+        acc["provider_failure"] = None if ok else provider_failure(
             kind, event.get("api_error_status"), event.get("api_error_type") or event.get("api_error"),
             kinds=_RESULT_KINDS, quota=("billing_error",))
-        carried = acc["provider_failure"] if event.get("terminal_reason") == "api_error" else None
-        acc["provider_failure"] = None if ok else found or carried
 
 
 def claude_argv(args: Namespace, extra: list[str]) -> list[str]:

@@ -13,9 +13,10 @@ if TYPE_CHECKING:
     from agent_run import Acc, Event
 
 
-# DSH's provider-side `LlmFailure.code` values: an exhausted quota, then the rest.
-_QUOTA_CODES = ("QUOTA", "ACCOUNT_QUOTA")
-_CODES = ("RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT", "STREAM_CLOSED")
+# The one `LlmFailure.code` that counts without an HTTP status: both DSH adapters raise it from the
+# stream's shape. Its pi-ai adapter reads the other codes off the message wording, quota codes even
+# on an HTTP 400, and `--json` does not name the adapter.
+_CODES = ("STREAM_CLOSED",)
 
 
 def fold_dsh(acc: Acc, event: Event) -> None:
@@ -44,7 +45,7 @@ def fold_dsh(acc: Acc, event: Event) -> None:
         acc["success_marker"] = reason.get("kind")
         error = obj(reason, "error")  # the turn's `LlmFailure`, when it ended on one
         acc["provider_failure"] = provider_failure(
-            kind, error.get("status"), error.get("code"), kinds=_CODES, quota=_QUOTA_CODES)
+            kind, error.get("status"), error.get("code"), kinds=_CODES)
     elif kind == "error":
         acc["error"] = str(event.get("message") or "error event")
 

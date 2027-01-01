@@ -137,7 +137,8 @@ class RunRecord:
     """The model provider failed the run's request: quota, rate limit, overload or outage.
 
     Only structured producer evidence sets it: an error event's HTTP status (402, 429 or 5xx) or
-    the host's typed error kind, never error or stderr text. A launcher records that evidence as
+    the host's typed error kind, never error or stderr text, nor a value the host took from that
+    text. A launcher records that evidence as
     `provider_failure`, which `run_record` reads. Without it this stays False, and a failed run that
     did not time out or die is an `agent_error`, whose retry spends a round (fail closed).
     """
