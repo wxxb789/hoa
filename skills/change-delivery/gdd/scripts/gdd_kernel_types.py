@@ -73,6 +73,14 @@ class KernelError(ValueError):
     """An event the current state cannot take."""
 
 
+class RunStateError(ValueError):
+    """A launcher `state.json` that `run_record` cannot classify; `key` is the offending key."""
+
+    def __init__(self, key: str, value: object, expected: str) -> None:
+        super().__init__(f"state.json {key}: {value!r} is not {expected}")
+        self.key = key
+
+
 @dataclass(frozen=True)
 class Goal:
     id: str
@@ -136,7 +144,7 @@ class RunRecord:
 
 
 def run_record(state: Mapping[str, object], stderr_tail: str = "") -> RunRecord:
-    """A launcher's `state.json` object as a `RunRecord`; a `ValueError` names a key of a bad shape.
+    """A launcher's `state.json` object as a `RunRecord`; raises `RunStateError` on a bad shape.
 
     A missing or unrecognized `state` is `unknown`, as the launchers read it. `error` is the `error`
     and `errors` texts plus `stderr_tail`. Without a `provider_failure` key there is no evidence.
@@ -144,12 +152,12 @@ def run_record(state: Mapping[str, object], stderr_tail: str = "") -> RunRecord:
     states: tuple[RunState, ...] = get_args(RunState.__value__)
     exit_code = state.get("exit")
     if exit_code is not None and type(exit_code) is not int:
-        raise ValueError(f"state.json exit: {exit_code!r} is not an integer or null")
+        raise RunStateError("exit", exit_code, "an integer or null")
     flags: dict[str, bool] = {}
     for key in ("stale_recovered", "stream_incomplete"):
         value = state.get(key, False)
         if not isinstance(value, bool):
-            raise ValueError(f"state.json {key}: {value!r} is not a boolean")
+            raise RunStateError(key, value, "a boolean")
         flags[key] = value
     match state.get("provider_failure"):
         case None:
@@ -159,9 +167,7 @@ def run_record(state: Mapping[str, object], stderr_tail: str = "") -> RunRecord:
         ):
             failed_by_provider = True
         case other:
-            raise ValueError(
-                f"state.json provider_failure: {other!r} is not null or {{status, kind, source}}"
-            )
+            raise RunStateError("provider_failure", other, "null or {status, kind, source}")
     listed = state.get("errors")
     texts = (state.get("error"), *(listed if isinstance(listed, list) else ()), stderr_tail)
     return RunRecord(

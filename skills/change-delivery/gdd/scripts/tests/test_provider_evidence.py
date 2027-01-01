@@ -14,7 +14,7 @@ import agent_run
 import pytest
 import stage_result
 from gdd_kernel import classify
-from gdd_kernel_types import RunRecord, run_record
+from gdd_kernel_types import RunRecord, RunStateError, run_record
 from runner_cases import HERE, RunnerCase, read, write
 
 BAIT = "the prompt mentions 429 rate limit, quota and overloaded"
@@ -308,10 +308,10 @@ def test_run_record_appends_the_stderr_tail_to_the_error_text() -> None:
         ("provider_failure", {"status": 429, "kind": None}),
     ],
 )
-def test_run_record_names_a_key_of_a_bad_shape(key: str, value: object) -> None:
-    with pytest.raises(ValueError) as error:
+def test_run_record_names_the_key_of_a_bad_shape(key: str, value: object) -> None:
+    with pytest.raises(RunStateError) as error:
         run_record({"state": "failed", key: value})
-    assert f"state.json {key}:" in str(error.value)
+    assert error.value.key == key
 
 
 class ProviderEvidenceRunnerTests(RunnerCase):
