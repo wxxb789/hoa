@@ -42,9 +42,11 @@ CONSUMERS: dict[str, list[str]] = {
     "challenge.py": ["skills/change-delivery/gdd/scripts"],
     "_challenge_runner.py": ["skills/change-delivery/gdd/scripts"],
     "gdd_process.py": ["skills/change-delivery/gdd/scripts",
+                       "skills/change-delivery/gdd-pr-land/scripts",
                        "skills/repo-engineering/gdd-consolidate/scripts"],
     "skill_config.py": [
         "skills/change-delivery/gdd/scripts",
+        "skills/change-delivery/gdd-pr-land/scripts",
         "skills/verification/inference-latency/scripts",
         "skills/change-delivery/spin-breaker/scripts",
     ],
@@ -67,6 +69,7 @@ CONSUMERS: dict[str, list[str]] = {
         "skills/research-writing/exact-deliverable/references",
         "skills/research-writing/claim-boundary/references",
         "skills/change-delivery/gdd/references",
+        "skills/change-delivery/gdd-pr-land/references",
         "skills/repo-engineering/git-auto-sync/references",
         "skills/practice-reflection/hoa-mine/references",
         "skills/agent-equipment/hoa-skill-curate/references",
@@ -80,6 +83,7 @@ CONSUMERS: dict[str, list[str]] = {
     "troubleshooting.md": [
         "skills/agent-equipment/agent-contract/references",
         "skills/change-delivery/gdd/references",
+        "skills/change-delivery/gdd-pr-land/references",
         "skills/research-writing/ghc-search/references",
         "skills/practice-reflection/hoa-mine/references",
         "skills/practice-reflection/hoa-retro/references",

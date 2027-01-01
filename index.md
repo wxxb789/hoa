@@ -43,6 +43,7 @@ targets:  runtime-agnostic | repo-only |
 | exact-deliverable | skill | work-management,software-development | runtime-agnostic | hidden | `skills/research-writing/exact-deliverable/` | meet a measurable brief: freeze the evidence packet, draft in parallel, assemble to the number, verify with the contract's own metric |
 | gdd | skill | software-development,work-management | runtime-agnostic | hidden | `skills/change-delivery/gdd/` | deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping |
 | gdd-consolidate | skill | software-development | runtime-agnostic | hidden | `skills/repo-engineering/gdd-consolidate/` | evidence-triggered architectural deepening, anti-rot consolidation, and Core Design reconciliation when churn or duplication signals warrant |
+| gdd-pr-land | skill | software-development | runtime-agnostic | hidden | `skills/change-delivery/gdd-pr-land/` | exact-head PR merge verdict, review evidence, check watching, serial landing queue and branch restack |
 | ghc-search | skill | software-development | runtime-agnostic | hidden | `skills/research-writing/ghc-search/` | web and X/Twitter search via a local ghc-proxy Responses API; answer plus deduped sources |
 | git-auto-sync | skill | software-development,work-management | runtime-agnostic | hidden | `skills/repo-engineering/git-auto-sync/` | scheduled commit/push for hand-edited repos: ordered gates, allowlist and size caps, staged secret scan, heartbeat and deduped alerts |
 | harness-engineering | skill | software-development | runtime-agnostic | hidden | `skills/repo-engineering/harness-engineering/` | restructure and design harness scripts: self-containment, obligations bound to owner decisions, pure checks plus one thin runner, net-negative line budget |
@@ -103,6 +104,7 @@ command below. A skill without a row has none: `npx skills add wxxb789/hoa -g -s
 
 | Skill | Needs (declared transitive dependencies) | Install command |
 |---|---|---|
+| gdd | gdd-pr-land | `npx skills add wxxb789/hoa -g -s gdd -s gdd-pr-land -y` |
 | hoa-retro | hoa-mine | `npx skills add wxxb789/hoa -g -s hoa-retro -s hoa-mine -y` |
 | hoa-skill-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-audit -s hoa-skill-create -y` |
 | north-star | define-goal | `npx skills add wxxb789/hoa -g -s north-star -s define-goal -y` |

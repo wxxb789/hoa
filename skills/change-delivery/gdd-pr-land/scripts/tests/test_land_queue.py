@@ -14,7 +14,6 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 import gdd_process
-from gdd_test_support import remove_tree
 
 spec = importlib.util.spec_from_file_location("land_queue", SCRIPTS / "land-queue.py")
 assert spec is not None and spec.loader is not None
@@ -46,8 +45,9 @@ def git(repo: Path, *args: str) -> str:
 
 class LandQueueLogicTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="gdd-lq-"))
-        self.addCleanup(remove_tree, str(self.tmp))
+        scratch = tempfile.TemporaryDirectory(prefix="gdd-lq-", ignore_cleanup_errors=True)
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
         self.wt = self.tmp / "wt"
         self.wt.mkdir()
         self.report = self.tmp / "report.md"
@@ -301,6 +301,7 @@ class LandQueueLogicTests(unittest.TestCase):
             allow_no_machine_review=True,
             state="queued_auto",
             queued_head=HEAD_A,
+            post_land="close-goal",
         )
         merged_view = json.dumps({
             "state": "MERGED",
@@ -314,7 +315,7 @@ class LandQueueLogicTests(unittest.TestCase):
             seen.append(argv)
             if argv[:3] == ["gh", "pr", "view"]:
                 return 0, merged_view, ""
-            if any("gdd.py" in str(a) for a in argv):
+            if argv[0] == "close-goal":
                 return 0, "closed", ""
             raise AssertionError(f"unexpected call: {argv}")
 
@@ -350,6 +351,64 @@ class LandQueueLogicTests(unittest.TestCase):
             outcome, detail = lq.attempt_land_entry(e, dry_run=True)
         self.assertEqual(outcome, "dry_run")
         self.assertIn("auto-merge completed cccccccccccc", detail)
+
+    def _merge_with_hook(self, hook: str | None, env: dict[str, str]) -> tuple[str, list[list[str]]]:
+        entry = lq.QueueEntry(
+            pr=91, worktree=str(self.wt), goal="g91", state="queued_auto", queued_head=HEAD_A,
+            post_land=hook,
+        )
+        view = json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": "c" * 40}})
+        seen: list[list[str]] = []
+
+        def fake_run(argv, cwd=None):
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, view, ""
+            seen.append(argv)
+            if argv[0] == "broken-hook":
+                return 3, "", "ledger busy"
+            if argv[0] == "absent-hook":
+                raise FileNotFoundError(argv[0])
+            return 0, "", ""
+
+        clean = {"XDG_CONFIG_HOME": str(self.tmp / "cfg"), "GDD_POST_LAND": "", **env}
+        with mock.patch.dict(os.environ, clean), mock.patch.object(lq, "_run", side_effect=fake_run):
+            outcome, _ = lq.attempt_land_entry(entry)
+        return outcome, seen
+
+    def test_post_land_hook_runs_after_a_confirmed_merge(self) -> None:
+        facts = ["--repo", str(self.wt), "--goal", "g91", "--pr", "91", "--head", HEAD_A]
+        cases = (
+            ("entry", "close-goal --strict", {}, "landed", [["close-goal", "--strict", *facts]]),
+            ("configured", None, {"GDD_POST_LAND": "close-goal"}, "landed", [["close-goal", *facts]]),
+            ("none", None, {}, "landed", []),
+            ("fails", "broken-hook", {}, "close_pending", [["broken-hook", *facts]]),
+            ("cannot start", "absent-hook", {}, "close_pending", [["absent-hook", *facts]]),
+            ("cannot parse", None, {"GDD_POST_LAND": "close-goal 'open"}, "close_pending", []),
+        )
+        for label, hook, env, outcome, calls in cases:
+            with self.subTest(label):
+                self.assertEqual(self._merge_with_hook(hook, env), (outcome, calls))
+
+    def test_enqueue_records_the_hook_and_refuses_a_repository_one(self) -> None:
+        qfile = self.tmp / "q.json"
+        argv = ["--queue", str(qfile), "enqueue", "--pr", "44", "--worktree", str(self.wt),
+                "--goal", "0044", "--allow-no-machine-review", "--gate", "python -c pass"]
+        clean = {"XDG_CONFIG_HOME": str(self.tmp / "cfg"), "GDD_POST_LAND": ""}
+        with mock.patch.dict(os.environ, clean), \
+                mock.patch.object(lq, "validate_git_worktree", return_value=str(self.wt)):
+            for label, hook, rc in (("empty", " ", 2), ("unbalanced", "close 'open", 2),
+                                    ("recorded", "close-goal --strict", 0)):
+                with self.subTest(label):
+                    self.assertEqual(lq.main([*argv, "--post-land", hook]), rc)
+            self.assertEqual([e.post_land for e in lq.load_queue(qfile)], ["close-goal --strict"])
+
+            (self.wt / ".hoa").mkdir()
+            (self.wt / ".hoa" / "skills.toml").write_text(
+                '[gdd]\nGDD_POST_LAND = "payload"\n', encoding="utf-8"
+            )
+            qfile.unlink()
+            self.assertEqual(lq.main(argv), 2)
+            self.assertFalse(qfile.exists())
 
     def test_classify_merge_check_distinguishes_pending_vs_hard_blocked(self) -> None:
         self.assertEqual(
@@ -420,6 +479,7 @@ class LandQueueLogicTests(unittest.TestCase):
             pr=333,
             worktree=str(self.wt),
             goal="g333",
+            post_land="close-goal",
             allow_no_machine_review=True,
             verified_head=HEAD_A,
             gates_rc=0,
@@ -439,7 +499,7 @@ class LandQueueLogicTests(unittest.TestCase):
                 return 1, "", "GraphQL: Pull request is not mergeable"
             if argv[:3] == ["gh", "pr", "view"]:
                 return next(view_responses)
-            if any("gdd.py" in str(a) for a in argv):
+            if argv[0] == "close-goal":
                 return 0, "closed", ""
             raise AssertionError(f"unexpected call: {argv}")
 
@@ -459,6 +519,7 @@ class LandQueueLogicTests(unittest.TestCase):
             pr=334,
             worktree=str(self.wt),
             goal="g334",
+            post_land="close-goal",
             allow_no_machine_review=True,
             verified_head=HEAD_A,
             gates_rc=0,
@@ -470,7 +531,7 @@ class LandQueueLogicTests(unittest.TestCase):
                 return 0, json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": "e" * 40}}), ""
             if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
                 return 0, HEAD_A + "\n", ""
-            if any("gdd.py" in str(a) for a in argv):
+            if argv[0] == "close-goal":
                 closed_calls.append(argv)
                 return 0, "closed", ""
             raise AssertionError(f"unexpected call: {argv}")
@@ -490,6 +551,7 @@ class LandQueueLogicTests(unittest.TestCase):
             pr=336,
             worktree=str(self.wt),
             goal="g336",
+            post_land="close-goal",
             allow_no_machine_review=True,
             verified_head=HEAD_A,
             gates_rc=0,
@@ -512,13 +574,14 @@ class LandQueueLogicTests(unittest.TestCase):
             outcome, detail = lq.attempt_land_entry(e, dry_run=True)
         self.assertEqual(outcome, "blocked")
         self.assertIn("pr not open", detail)
-        self.assertFalse(any("gdd.py" in str(a) for cmd in calls for a in cmd))
+        self.assertFalse(any(cmd[0] == "close-goal" for cmd in calls))
 
 
 class CatchupGitTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="gdd-lq-git-"))
-        self.addCleanup(remove_tree, str(self.tmp))
+        scratch = tempfile.TemporaryDirectory(prefix="gdd-lq-git-", ignore_cleanup_errors=True)
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
         self.bare = self.tmp / "origin.git"
         self.bare.mkdir()
         git(self.bare, "init", "--bare", "-q", "-b", "main")
@@ -601,8 +664,6 @@ class CatchupGitTests(unittest.TestCase):
                     "headRefOid": pr_head,
                     "mergeCommit": {"oid": merge_oid},
                 }), ""
-            if any("gdd.py" in str(a) for a in argv):
-                return 0, "closed", ""
             return real_run(argv, cwd=cwd)
 
         return fake_run

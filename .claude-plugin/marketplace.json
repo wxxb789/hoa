@@ -38,6 +38,7 @@
         "./agent-equipment/hoa-skill-review",
         "./change-delivery/define-goal",
         "./change-delivery/gdd",
+        "./change-delivery/gdd-pr-land",
         "./change-delivery/north-star",
         "./change-delivery/privileged-host-handoff",
         "./change-delivery/release-verify",
@@ -96,6 +97,7 @@
       "skills": [
         "./define-goal",
         "./gdd",
+        "./gdd-pr-land",
         "./north-star",
         "./privileged-host-handoff",
         "./release-verify",

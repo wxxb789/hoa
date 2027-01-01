@@ -1,4 +1,4 @@
-"""Unit tests for skills/change-delivery/gdd/scripts/pr-status.py and pr-merge-check.py enhancements."""
+"""Unit tests for skills/change-delivery/gdd-pr-land/scripts/pr-status.py and pr-merge-check.py enhancements."""
 
 from __future__ import annotations
 
@@ -240,6 +240,61 @@ class PrMergeCheckSafeguardTests(unittest.TestCase):
             PR_MERGE.main()
         self.assertEqual(raised.exception.code, 2)
         run.assert_not_called()
+
+
+class CrossModelGateTests(unittest.TestCase):
+    def test_pr_merge_check_cross_model_gate_rejects_self_review_and_passes_distinct_models(self) -> None:
+        # Off by default -> zero overhead (returns None, []).
+        facts_off, reasons_off = PR_MERGE.evaluate_cross_model({"model": "alpha-model"}, None, require_cross_model=False)
+        self.assertIsNone(facts_off)
+        self.assertEqual(reasons_off, [])
+
+        # Same model (even with provider prefix or effort suffix) -> blocked as self-review.
+        facts_same, reasons_same = PR_MERGE.evaluate_cross_model(
+            {"model": "prov-x/alpha-model:high"}, "alpha-model", require_cross_model=True,
+        )
+        self.assertFalse(facts_same["pass"])
+        self.assertEqual(reasons_same, ["self-review"])
+
+        # Distinct models -> passes cleanly.
+        facts_diff, reasons_diff = PR_MERGE.evaluate_cross_model(
+            {"model": "reviewer-model-v2"}, "author-model-v1", require_cross_model=True,
+        )
+        self.assertTrue(facts_diff["pass"])
+        self.assertEqual(reasons_diff, [])
+
+        # P2-3: @upstream suffix (either order with :effort) and req: prefix still detect self-review.
+        for review_m, author_m in (
+            ("prov/model-a@upstream:high", "model-a"),
+            ("prov/model-a:high@upstream", "model-a"),
+            ("req:model-a", "model-a"),
+            ("req:prov/model-a@route1:medium", "prov2/model-a@route2:low"),
+        ):
+            facts_m, reasons_m = PR_MERGE.evaluate_cross_model(
+                {"model": review_m}, author_m, require_cross_model=True,
+            )
+            self.assertFalse(facts_m["pass"], (review_m, author_m))
+            self.assertEqual(reasons_m, ["self-review"], (review_m, author_m))
+
+        # Empty / punctuation-only model strings must fail closed instead of matching each other.
+        facts_empty_a, reasons_empty_a = PR_MERGE.evaluate_cross_model(
+            {"model": "reviewer-v1"}, "req::high", require_cross_model=True,
+        )
+        self.assertFalse(facts_empty_a["pass"])
+        self.assertEqual(reasons_empty_a, ["cross-model author missing"])
+
+        facts_empty_r, reasons_empty_r = PR_MERGE.evaluate_cross_model(
+            {"model": "@upstream"}, "author-v1", require_cross_model=True,
+        )
+        self.assertFalse(facts_empty_r["pass"])
+        self.assertEqual(reasons_empty_r, ["cross-model review missing"])
+
+        # --require-cross-model without --author-model fails closed.
+        facts_no_author, reasons_no_author = PR_MERGE.evaluate_cross_model(
+            {"model": "reviewer-v1"}, None, require_cross_model=True,
+        )
+        self.assertFalse(facts_no_author["pass"])
+        self.assertEqual(reasons_no_author, ["cross-model author missing"])
 
 
 if __name__ == "__main__":

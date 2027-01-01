@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "change-delivery" / "gdd" / "scripts"
+PR_LAND_SCRIPTS = SCRIPTS.parents[1] / "gdd-pr-land" / "scripts"
 sys.path.insert(0, str(SCRIPTS / "tests"))
 from gdd_test_support import run_python_cli  # noqa: E402
 GOAL = "0123"
@@ -1231,7 +1232,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
 
     # Fetch a real base from the local fixture; only GitHub observations are synthetic.
     git(repo, "remote", "add", "origin", str(repo))
-    monkeypatch.syspath_prepend(str(SCRIPTS))
+    monkeypatch.syspath_prepend(str(PR_LAND_SCRIPTS))
     merge = importlib.import_module("pr-merge-check")
     machine_review = importlib.import_module("machine_review")
     monkeypatch.setattr(sys, "argv", [

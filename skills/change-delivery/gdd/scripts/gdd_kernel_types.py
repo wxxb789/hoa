@@ -230,7 +230,7 @@ class Policy:
     recovery: Mapping[FailureClass, tuple[Action, ...]] = field(default_factory=dict)
     # `STAGE_BUDGETS`, but one more review than fix rounds: the table reviews every fix.
     # land: the PR loop after a refused merge, separate from the review-fix caps
-    # (bot-review-loop.md): each re-seal, and each fix run in it, spends one.
+    # (gdd-pr-land: bot-review-loop.md): each re-seal, and each fix run in it, spends one.
     caps: Counts = Counts(**{**STAGE_BUDGETS, "review": STAGE_BUDGETS["fix"] + 1}, land=5)
     fallbacks: Counts = Counts()  # `fallback_roles` entries per stage
     simplify: SimplifyRule = 30

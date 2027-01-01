@@ -23,13 +23,15 @@ dev = [
 ]
 
 [tool.hatch.build]
-# Keep both direct and sdist-built wheels on the same canonical six base skills.
+# Keep both direct and sdist-built wheels on the same canonical six base skills and their
+# declared dependencies.
 only-include = [
     "src/hoa_cli",
     "skills/verification/verification-probes",
     "skills/change-delivery/north-star",
     "skills/change-delivery/define-goal",
     "skills/change-delivery/gdd",
+    "skills/change-delivery/gdd-pr-land",
     "skills/change-delivery/spec-convergence",
     "skills/agent-equipment/hoa-skill-create",
 ]
@@ -44,6 +46,7 @@ dev-mode-dirs = ["src"]
 "skills/change-delivery/north-star" = "hoa_cli/data/personal-skills/north-star"
 "skills/change-delivery/define-goal" = "hoa_cli/data/personal-skills/define-goal"
 "skills/change-delivery/gdd" = "hoa_cli/data/personal-skills/gdd"
+"skills/change-delivery/gdd-pr-land" = "hoa_cli/data/personal-skills/gdd-pr-land"
 "skills/change-delivery/spec-convergence" = "hoa_cli/data/personal-skills/spec-convergence"
 "skills/agent-equipment/hoa-skill-create" = "hoa_cli/data/personal-skills/hoa-skill-create"
 
@@ -74,6 +77,7 @@ extra-paths = [
     "skills/verification/verification-probes/scripts",
     "skills/repo-engineering/gdd-consolidate/scripts",
     "skills/change-delivery/gdd/scripts",
+    "skills/change-delivery/gdd-pr-land/scripts",
     "skills/agent-equipment/agent-contract/scripts",
     "skills/change-delivery/revise-candidate/scripts",
     "skills/change-delivery/spin-breaker/scripts",

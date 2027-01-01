@@ -13,8 +13,10 @@ from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GDD_SCRIPTS = REPO_ROOT / "skills" / "change-delivery" / "gdd" / "scripts"
-if str(GDD_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(GDD_SCRIPTS))
+PR_LAND_SCRIPTS = REPO_ROOT / "skills" / "change-delivery" / "gdd-pr-land" / "scripts"
+for _scripts in (GDD_SCRIPTS, PR_LAND_SCRIPTS):
+    if str(_scripts) not in sys.path:
+        sys.path.insert(0, str(_scripts))
 
 import freeze_gate  # noqa: E402
 import gdd_stage  # noqa: E402
@@ -22,7 +24,7 @@ import probe_mandate  # noqa: E402
 
 
 def _load_land_queue():
-    spec = importlib.util.spec_from_file_location("land_queue_wave1b", GDD_SCRIPTS / "land-queue.py")
+    spec = importlib.util.spec_from_file_location("land_queue_wave1b", PR_LAND_SCRIPTS / "land-queue.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     sys.modules["land_queue_wave1b"] = mod
@@ -350,6 +352,7 @@ class LandQueueOuterloopFixesTests(unittest.TestCase):
             pr=501,
             worktree=str(self.wt),
             goal="g501",
+            post_land="close-goal",
             allow_no_machine_review=True,
             verified_head=HEAD_A,
             gates_rc=0,
@@ -368,7 +371,7 @@ class LandQueueOuterloopFixesTests(unittest.TestCase):
                 return 0, "", ""
             if argv[:3] == ["gh", "pr", "view"]:
                 return 0, json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": MERGE_OID}}), ""
-            if any("gdd.py" in str(a) for a in argv):
+            if argv[0] == "close-goal":
                 close_calls += 1
                 return 1, "", "transient ledger lock error"
             raise AssertionError(f"unexpected call: {argv}")
@@ -395,7 +398,7 @@ class LandQueueOuterloopFixesTests(unittest.TestCase):
             nonlocal close_calls
             if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
                 return 0, HEAD_A + "\n", ""
-            if any("gdd.py" in str(a) for a in argv):
+            if argv[0] == "close-goal":
                 close_calls += 1
                 return 0, "closed", ""
             raise AssertionError(f"unexpected non-close call during close_pending recovery: {argv}")

@@ -3,9 +3,9 @@
 # requires-python = ">=3.14"
 # dependencies = []
 # ///
-"""Serial PR landing queue for gdd (stdlib only, cross-platform).
+"""Serial PR landing queue (stdlib only, cross-platform).
 
-Lands queued PRs strictly one at a time through gdd's own Phase 6 merge gate
+Lands queued PRs strictly one at a time through the exact-head merge gate
 (`pr-merge-check.py`), preventing parallel merges from racing `origin/<base>`
 and invalidating each other's CI.
 
@@ -25,7 +25,11 @@ Design invariants (learned from production landing daemons):
     pre-verified `--gates-rc` bound to that exact `verified_head`; `--gates-rc 0`
     is never fabricated.
   - Auto-merged PRs (`queued_auto`) poll live PR state to confirm `MERGED` and
-    run `gdd.py close` instead of re-entering the open-PR merge gate.
+    run the post-land hook instead of re-entering the open-PR merge gate.
+  - The queue never calls its callers: what happens after a confirmed merge is the
+    operator's post-land hook (`--post-land` / `GDD_POST_LAND`), run as
+    `<hook> --repo WORKTREE --goal GOAL --pr N --head SHA`; a failing hook stays
+    `close_pending` and is retried without re-merging.
   - `--dry-run` skips remote/worktree mutations (`catchup_worktree`, marker comments,
     merge, queue writes) while still executing local read-only gate/merge checks.
   - Queue file updates are lock-serialized and reconciled against the latest
@@ -34,7 +38,7 @@ Design invariants (learned from production landing daemons):
 from __future__ import annotations
 
 # Python 3.15 defers these until first use (PEP 810); older interpreters import eagerly.
-__lazy_modules__ = ["gdd_process", "hashlib", "shlex", "skill_config", "tempfile"]
+__lazy_modules__ = ["gdd_process", "hashlib", "operator_commands", "shlex", "skill_config", "tempfile"]
 import argparse
 import contextlib
 import hashlib
@@ -57,6 +61,7 @@ sys.dont_write_bytecode = True
 
 import gdd_process
 import skill_config
+from operator_commands import configured_list, split_command
 
 RAW_UNICODE_ESCAPE = re.compile(r"\\u[0-9a-fA-F]{4}")
 FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
@@ -97,6 +102,7 @@ class QueueEntry:
     base_branch: str = "main"
     remote: str = "origin"
     allow_no_machine_review: bool = False
+    post_land: str | None = None
     state: str = "queued"
     queued_head: str | None = None
     marker_posted_head: str | None = None
@@ -362,18 +368,12 @@ def catchup_worktree(repo: str, remote: str, base_branch: str) -> tuple[str, str
 
 
 def resolve_configured_gates(cli_gates: list[str] | None, *, repo: str | Path | None = None) -> list[str]:
-    if cli_gates:
-        return [g for g in cli_gates if g.strip()]
-    raw = skill_config.resolve("gdd", "GDD_GATES", default=None, repo_root=repo, allow_repo=False)
-    if not raw:
-        return []
-    try:
-        parsed = json.loads(raw)
-    except ValueError as exc:
-        raise QueueError(f"GDD_GATES must be a JSON array of command strings: {exc}") from exc
-    if not isinstance(parsed, list) or not all(isinstance(x, str) and x.strip() for x in parsed):
-        raise QueueError("GDD_GATES must be a JSON array of non-empty strings")
-    return list(parsed)
+    return configured_list("GDD_GATES", cli_gates, repo=repo)
+
+
+def resolve_post_land(flag: str | None, *, repo: str | Path) -> str | None:
+    """The operator-only command run after a confirmed merge; None runs nothing."""
+    return skill_config.resolve("gdd", "GDD_POST_LAND", flag=flag, repo_root=repo, allow_repo=False)
 
 
 def run_local_gates(worktree: str, gates: list[str]) -> tuple[int, str]:
@@ -440,6 +440,8 @@ def validate_entry_preconditions(entry: QueueEntry) -> None:
         raise QueueError(f"verified_head must be a full 40-hex SHA, got {entry.verified_head!r}")
     if entry.gates_rc is not None and not entry.verified_head:
         raise QueueError("verified_head is required when gates_rc is supplied")
+    if entry.post_land is not None:
+        split_command(entry.post_land)
 
 
 def select_next_entry(
@@ -506,17 +508,19 @@ def classify_merge_check(rc: int, payload: dict | None, raw_out: str) -> tuple[s
 def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str, *, cleanup: bool = True) -> tuple[str, str]:
     entry.merge_commit = merge_oid
     entry.merged_head = head_sha
-    close_cmd = [
-        sys.executable, "-B", str(SCRIPT_DIR / "gdd.py"), "close",
-        "--repo", entry.worktree, "--goal", entry.goal,
-        "--pr", str(entry.pr), "--head", head_sha,
-    ]
-    rc_c, c_out, c_err = _run(close_cmd, cwd=entry.worktree)
-    if rc_c != 0:
-        return "close_pending", f"merged {merge_oid[:12]} but gdd close failed: {(c_err or c_out).strip()}"
+    # The merge already happened: whatever the hook does, keep the entry retryable.
+    try:
+        hook = entry.post_land or resolve_post_land(None, repo=entry.worktree)
+        if hook:
+            facts = ["--repo", entry.worktree, "--goal", entry.goal, "--pr", str(entry.pr), "--head", head_sha]
+            rc_c, c_out, c_err = _run([*split_command(hook), *facts], cwd=entry.worktree)
+            if rc_c != 0:
+                raise QueueError((c_err or c_out).strip() or f"exit {rc_c}")
+    except (OSError, ValueError, QueueError, skill_config.ConfigError) as exc:
+        return "close_pending", f"merged {merge_oid[:12]} but the post-land hook failed: {exc}"
     if cleanup:
         _cleanup_merged_branch_and_worktree(entry, head_sha)
-    return "landed", f"merged {merge_oid[:12]}"
+    return "landed", f"merged {merge_oid[:12]}" + ("" if hook else " (no post-land hook)")
 
 
 def _poll_auto_merge(entry: QueueEntry, *, dry_run: bool = False) -> tuple[str, str]:
@@ -853,6 +857,7 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
         base_branch=args.base_branch,
         remote=args.remote,
         allow_no_machine_review=args.allow_no_machine_review,
+        post_land=resolve_post_land(args.post_land, repo=worktree),
         enqueued_at=ts,
         updated_at=ts,
     )
@@ -940,6 +945,9 @@ def build_parser() -> argparse.ArgumentParser:
     enq.add_argument("--base-branch", default="main")
     enq.add_argument("--remote", default="origin")
     enq.add_argument("--allow-no-machine-review", action="store_true")
+    enq.add_argument("--post-land", default=None,
+                     help="command run after the merge is confirmed, with --repo/--goal/--pr/--head "
+                          "appended (default: GDD_POST_LAND; none runs nothing)")
     enq.set_defaults(func=cmd_enqueue)
 
     st = sub.add_parser("status", help="print queue entries and state")

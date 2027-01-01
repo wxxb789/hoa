@@ -13,7 +13,6 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import gdd_process
-from gdd_test_support import remove_tree
 
 WATCHER = SCRIPTS / "watch-pr-checks.py"
 LINK = "https://example.invalid/actions/runs/11/job/1"
@@ -50,8 +49,9 @@ def check(conclusion="SUCCESS", *, status="COMPLETED", **fields):
 class WatchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.seed = Path(tempfile.mkdtemp(prefix="watch-pr.seed."))
-        cls.addClassCleanup(remove_tree, cls.seed)
+        scratch = tempfile.TemporaryDirectory(prefix="watch-pr.seed.", ignore_cleanup_errors=True)
+        cls.addClassCleanup(scratch.cleanup)
+        cls.seed = Path(scratch.name)
         for args in (
             ["init", "-q", "--template="],
             ["-c", "user.email=t@example.invalid", "-c", "user.name=t",
@@ -65,8 +65,9 @@ class WatchTests(unittest.TestCase):
         ).stdout.strip()
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="watch-pr."))
-        self.addCleanup(remove_tree, self.tmp)
+        scratch = tempfile.TemporaryDirectory(prefix="watch-pr.", ignore_cleanup_errors=True)
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
         stub = self.tmp / "gh.py"
         stub.write_text(GH_STUB, encoding="utf-8")
         if os.name == "nt":

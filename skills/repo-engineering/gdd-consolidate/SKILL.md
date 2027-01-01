@@ -87,5 +87,5 @@ Execute accepted refactors on a clean branch from freshly fetched `origin/main`:
 ### Phase 3 — Seal, Review, Merge & Reset Checkpoint
 
 Run an independent read-only review (`ce-code-review` or cross-family reviewer), merge through the
-repository's PR gate (gdd's `pr-merge-check.py` is one), and record the consolidation
+repository's PR gate (`gdd-pr-land`'s `pr-merge-check.py` is one), and record the consolidation
 baseline commit SHA so the next evidence-triggered sweep scans only commits after this checkpoint.

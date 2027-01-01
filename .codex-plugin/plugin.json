@@ -28,6 +28,7 @@
     "./skills/agent-equipment/hoa-skill-review",
     "./skills/change-delivery/define-goal",
     "./skills/change-delivery/gdd",
+    "./skills/change-delivery/gdd-pr-land",
     "./skills/change-delivery/north-star",
     "./skills/change-delivery/privileged-host-handoff",
     "./skills/change-delivery/release-verify",
