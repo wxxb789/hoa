@@ -244,29 +244,29 @@ def garbage(data: bytes) -> Callable[[bytes], bytes]:
 FINDING = {"id": "F1", "severity": "P9", "location": "a", "claim": "b", "fix": None, "key": "k"}
 
 
+# The line to corrupt, the corruption, the key the error names and the type of its cause.
+CORRUPT: tuple[tuple[str, int, Callable[[bytes], bytes], str, type[Exception]], ...] = (
+    ("not-json", 2, garbage(b"{"), "", StoreError),
+    ("nested-too-deep", 2, garbage(b"[" * 100_000), "", StoreError),
+    ("blank", 2, garbage(b""), "", StoreError),
+    ("not-an-object", 2, garbage(b"[]"), "", StoreError),
+    ("unknown-kind", 2, edited(lambda r: r.update(kind="bogus")), "kind", StoreError),
+    ("missing-key", 2, edited(lambda r: r.pop("effect_id")), "effect_id", StoreError),
+    ("unknown-key", 2, edited(lambda r: r.update(extra=1)), "extra", StoreError),
+    ("seq-gap", 2, edited(lambda r: r.update(seq=5)), "seq", StoreError),
+    ("bool-for-int", 2, edited(lambda r: r.update(seq=True)), "seq", StoreError),
+    ("str-for-float", 3, edited(lambda r: r.update(at="soon")), "at", StoreError),
+    ("huge-float", 3, edited(lambda r: r.update(at=10**400)), "at", StoreError),
+    ("nested", 1, edited(lambda r: r["goal"].update(status="?")), "goal.status", StoreError),
+    ("in-list", 4, edited(lambda r: r.update(findings=[FINDING])), "findings[0].severity", StoreError),
+    ("kernel-refusal", 3, edited(lambda r: r.update(effect_id="9.9")), "", KernelError),
+    ("complete-last-line", 4, garbage(b"{"), "", StoreError),
+)
+
+
 @pytest.mark.parametrize(
     ("number", "corrupt", "key", "cause"),
-    [
-        pytest.param(2, garbage(b"{"), "", StoreError, id="not-json"),
-        pytest.param(2, garbage(b"[" * 100_000), "", StoreError, id="nested-too-deep"),
-        pytest.param(2, garbage(b""), "", StoreError, id="blank"),
-        pytest.param(2, garbage(b"[]"), "", StoreError, id="not-an-object"),
-        pytest.param(2, edited(lambda r: r.update(kind="bogus")), "kind", StoreError, id="unknown-kind"),
-        pytest.param(2, edited(lambda r: r.pop("effect_id")), "effect_id", StoreError, id="missing-key"),
-        pytest.param(2, edited(lambda r: r.update(extra=1)), "extra", StoreError, id="unknown-key"),
-        pytest.param(2, edited(lambda r: r.update(seq=5)), "seq", StoreError, id="seq-gap"),
-        pytest.param(2, edited(lambda r: r.update(seq=True)), "seq", StoreError, id="bool-for-int"),
-        pytest.param(3, edited(lambda r: r.update(at="soon")), "at", StoreError, id="str-for-float"),
-        pytest.param(3, edited(lambda r: r.update(at=10**400)), "at", StoreError, id="huge-float"),
-        pytest.param(3, edited(lambda r: r.update(effect_id="9.9")), "", KernelError, id="kernel-refusal"),
-        pytest.param(
-            1, edited(lambda r: r["goal"].update(status="maybe")), "goal.status", StoreError, id="nested"
-        ),
-        pytest.param(
-            4, edited(lambda r: r.update(findings=[FINDING])), "findings[0].severity", StoreError, id="in-list"
-        ),
-        pytest.param(4, garbage(b"{"), "", StoreError, id="complete-last-line"),
-    ],
+    [pytest.param(*row, id=name) for name, *row in CORRUPT],
 )
 def test_a_corrupt_committed_line_is_fatal_and_named(
     repo: Path,
@@ -286,7 +286,7 @@ def test_a_corrupt_committed_line_is_fatal_and_named(
     with pytest.raises(StoreError) as refused:
         FactoryStore.open(repo)
     assert (refused.value.line, refused.value.key) == (number, key)
-    assert isinstance(refused.value.__cause__, cause)
+    assert type(refused.value.__cause__) is cause
     assert log.read_bytes() == bad
     log.write_bytes(good)
     FactoryStore.open(repo).close()  # the refused open left no lock behind

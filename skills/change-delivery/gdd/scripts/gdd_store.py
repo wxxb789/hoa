@@ -2,10 +2,10 @@
 
 Each repository has one directory (`factory_dir`):
 
-- `events.ndjson`: every accepted event, one JSON object per line, its `seq` the line number. A line
-  is committed once its newline is written. Bytes after the last newline are a write that a crash cut
-  short: they are ignored and reported, and the next append overwrites them. Any other line that does
-  not read back, or that the kernel cannot take, is refused by line number and key.
+- `events.ndjson`: every accepted event, one JSON object per line, its `seq` the line number. A
+  line is committed once its newline is written. Bytes after the last newline are a write that a
+  crash cut short: they are ignored and reported, and the next append overwrites them. Any other
+  line that does not read back, or that the kernel cannot take, is refused by line number and key.
 - `state.json`: the projection of the log. It is only a cache, which `open` rewrites from the log.
 - `writer.lock`: locked while a store is open. The OS releases the lock when its holder dies, so it
   never goes stale. Byte 0 is the locked byte and the holder's pid follows it.
@@ -95,7 +95,7 @@ def load_event(line: bytes) -> Event:
 
 
 def load_state(data: bytes) -> FactoryState:
-    """The bytes of `state.json`."""
+    """The bytes of `state.json`, for a reader that does not hold the writer lock."""
     return cast("FactoryState", _load(FactoryState, data))
 
 
