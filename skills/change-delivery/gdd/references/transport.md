@@ -183,7 +183,7 @@ Route documentation (configuration, input, and exit-0 success marker):
 
   | Route | Typed fields | Not covered |
   |---|---|---|
-  | `claude` | `result`: `api_error_status`, `api_error_type`, `api_error`; `assistant`: `error` | a broken stream Claude reports as `unexpected_response` |
+  | `claude` | `result`: `api_error_status`, `api_error_type`, `api_error`; `assistant`: `api_error_status`, `error` | a broken stream Claude reports as `unexpected_response` |
   | `codex` | none: `--json` errors are message text only (its session log types them in `codex_error_info`, which is not read) | every provider failure |
   | `copilot` | `session.error`: `statusCode`, `errorType`, `providerErrorType`; `model.call_final_result`: `result` | |
   | `dsh` | `final.reason.error`: `status`, `code` | |
