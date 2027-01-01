@@ -30,3 +30,17 @@ completion evidence in Git history, `evals/results/`, or `docs/evidence/`.
 | [0022 — Live run view in `state.json`](archive/0022-live-run-view-in-state.md) | archived 2026-12-31 | PR #343 (`d32641c`) |
 | [0023 — The Paseo `gdd-observer` reads the live view from `state.json`](archive/0023-observer-reads-state.md) | archived 2026-12-31 | PR #345 (`f2077cc`) |
 | [0024 — GDD stops saving Host stdout](archive/0024-stop-saving-host-stdout.md) | archived 2026-12-31 | PR #350 (`877760c`) |
+| [0025 — Mirror report and compare tests fit the 1,000-line cap](0025-mirror-tests-under-size-cap.md) | ready | — |
+| [0026 — Reflex and Learn/Evolve tests fit the 1,000-line cap](0026-reflex-and-learn-tests-under-size-cap.md) | ready | — |
+| [0027 — Decision cascade tests fit the 1,000-line cap](0027-decision-cascade-tests-under-size-cap.md) | ready | — |
+| [0028 — Decision backend tests fit the 1,000-line cap](0028-decisions-tests-under-size-cap.md) | ready | — |
+| [0029 — Review evidence tests fit the 1,000-line cap](0029-review-evidence-tests-under-size-cap.md) | ready | — |
+| [0030 — GDD dispatch and ledger tests fit the 1,000-line cap](0030-gdd-dispatch-tests-under-size-cap.md) | ready | — |
+| [0031 — GDD nonconvergence tests fit the 1,000-line cap](0031-nonconvergence-tests-under-size-cap.md) | ready | — |
+| [0032 — Test selection ignores the skill names in the config module's per-skill tables](0032-selection-skips-config-table-keys.md) | ready | — |
+| [0033 — Skills suggest a hidden sibling instead of telling the model to use it](0033-hidden-sibling-lines-say-the-user-runs-them.md) | provisional | — |
+| [0034 — The GDD nonconvergence tests run faster](0034-faster-nonconvergence-tests.md) | provisional | — |
+| [0035 — The native PEP 723 parser no longer carries the alerted `rsa` crate](0035-rsa-alert-on-the-native-parser.md) | provisional | — |
+| [0036 — `agent_run.py` fits the 1,000-line cap](0036-split-agent-run.md) | provisional | — |
+| [0037 — `gdd.py` fits the 1,000-line cap](0037-split-gdd-dispatcher.md) | provisional | — |
+| [0038 — `nonconvergence.py` fits the 1,000-line cap](0038-split-nonconvergence.md) | provisional | — |
