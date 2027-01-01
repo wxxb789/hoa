@@ -304,6 +304,7 @@ def test_run_record_appends_the_stderr_tail_to_the_error_text() -> None:
         ("provider_failure", {}),
         ("provider_failure", {"status": "429", "kind": None, "source": "result"}),
         ("provider_failure", {"status": True, "kind": None, "source": "result"}),
+        ("provider_failure", {"status": 200, "kind": None, "source": "result"}),
         ("provider_failure", {"status": None, "kind": None, "source": "result"}),
         ("provider_failure", {"status": 429, "kind": None}),
     ],
@@ -315,12 +316,15 @@ def test_run_record_names_the_key_of_a_bad_shape(key: str, value: object) -> Non
 
 
 class ProviderEvidenceRunnerTests(RunnerCase):
-    def test_detached_run_records_the_evidence_in_state_json(self) -> None:
+    def test_detached_run_records_the_evidence_of_an_exit_zero_failure(self) -> None:
+        # Pi exits 0 on a provider error; only its last stopReason says the run failed.
         stream = os.path.join(self.tmp, "outage.ndjson")
-        write(stream, json.dumps(reply(errorStatus=529, errorMessage=BAIT)) + "\n")
-        self.start("outage", "omp", env={"STUB_FIXTURE": stream, "STUB_EXIT": "1"})
+        throttled = pi_diagnostic("bedrock_response_failure", status=429)
+        write(stream, json.dumps(throttled) + "\n")
+        self.start("outage", "pi", env={"STUB_FIXTURE": stream})
         state = self.finished("outage")
         schema = json.loads(read(os.path.join(HERE, "state.schema.json")))
         self.assertEqual(stage_result.error(state, schema), "")
-        self.assertEqual(state["provider_failure"], evidence("message_end", 529, None))
+        self.assertEqual((state["state"], state["exit"]), ("failed", 0), state)
+        self.assertEqual(state["provider_failure"], evidence("message_end", 429, None))
         self.assertEqual(classify(run_record(state)), "provider")

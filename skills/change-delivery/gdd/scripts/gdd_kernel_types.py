@@ -163,7 +163,7 @@ def run_record(state: Mapping[str, object], stderr_tail: str = "") -> RunRecord:
         case None:
             failed_by_provider = False
         case {"status": int() | None as status, "kind": str() | None as kind, "source": str()} if (
-            not isinstance(status, bool) and (status is not None or kind)
+            not isinstance(status, bool) and (kind if status is None else status >= 400)
         ):
             failed_by_provider = True
         case other:
