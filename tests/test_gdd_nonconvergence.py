@@ -282,7 +282,7 @@ def test_freeze_rejects_state_inside_worktree(linked_worktrees, monkeypatch):
 
 def test_stage_hard_gate_cannot_be_forced_or_budgeted(workflow, launcher):
     repo, _, runs = workflow
-    refused = stage(repo, "implement", launcher, "--force", "--over-budget", "--failover-from", "prior")
+    refused = stage(repo, "implement", launcher, "--force", "--over-budget")
     assert refused.returncode == 3, refused.stderr
     signal, = outputs(refused.stderr)
     assert signal["status"] == "BLOCKED"

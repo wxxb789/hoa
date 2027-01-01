@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import tempfile
+from collections.abc import Collection
 from pathlib import Path
 
 import agent_run
@@ -20,23 +21,17 @@ SKILL = "gdd"
 AGENT_STAGES = {"implement", "simplify", "apply", "review", "fix"}
 STAGE_BUDGETS = {"implement": 2, "simplify": 2, "apply": 2, "review": 2, "fix": 2}
 RUN_PLAN_ROLE_FIELDS = ("agent", "model", "thinking", "max_time", "profile")
-RUN_PLAN_SUBROLE_FIELDS = ("agent", "model", "thinking", "max_time", "profile")
 RUN_PLAN_TOP_KEYS = (
     "stages",
     "roles",
     "budgets",
     "notes",
-    "tier",
-    "tiers",
     "worker_guidance_file",
-    "auto_stack",
 )
 RUN_PLAN_BUDGET_KEYS = (
     "rounds",
     "max_time",
     "token_cap",
-    "escalate_finding_threshold",
-    "escalate_after_rounds",
 )
 
 DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
@@ -223,11 +218,11 @@ def run_plan_path(repo_name, goal, *, tasks_dir=None):
 
 
 def _role_fields_problem(role, prefix):
-    """Validate scalar fields inside a role, fallback_role, or escalation_role object."""
+    """Validate scalar fields inside one `fallback_roles` entry."""
     if not isinstance(role, dict):
         return f"run plan: '{prefix}' must be an object"
     for field, value in role.items():
-        if field not in RUN_PLAN_SUBROLE_FIELDS:
+        if field not in RUN_PLAN_ROLE_FIELDS:
             return f"run plan: unknown field '{prefix}.{field}'"
         if not isinstance(value, str) or not value.strip():
             return f"run plan: '{prefix}.{field}' must be a non-empty string"
@@ -240,40 +235,17 @@ def _role_fields_problem(role, prefix):
     return None
 
 
-def plan_problem(plan, *, _allow_tiers=True):
+def plan_problem(plan):
     """The validation message for a run plan, or None when it is well-formed."""
     if not isinstance(plan, dict):
         return "run plan: top level must be a JSON object"
     for key in plan:
-        allowed = (
-            RUN_PLAN_TOP_KEYS
-            if _allow_tiers
-            else tuple(k for k in RUN_PLAN_TOP_KEYS if k != "tiers")
-        )
-        if key not in allowed:
+        if key not in RUN_PLAN_TOP_KEYS:
             return f"run plan: unknown key '{key}'"
-    if "tier" in plan:
-        tier_val = plan["tier"]
-        if not isinstance(tier_val, str) or not tier_val.strip() or re.search(r"\s", tier_val):
-            return "run plan: 'tier' must be a non-empty string without whitespace"
     if "worker_guidance_file" in plan:
         wgf = plan["worker_guidance_file"]
         if wgf is not None and (not isinstance(wgf, str) or not wgf.strip()):
             return "run plan: 'worker_guidance_file' must be a non-empty string or null"
-    if "auto_stack" in plan:
-        auto_stack = plan["auto_stack"]
-        if auto_stack is not None and not isinstance(auto_stack, bool):
-            return "run plan: 'auto_stack' must be a boolean or null"
-    if "tiers" in plan:
-        tiers = plan["tiers"]
-        if not isinstance(tiers, dict):
-            return "run plan: 'tiers' must be an object mapping tier names to plans"
-        for tier_name, tier_plan in tiers.items():
-            if not isinstance(tier_name, str) or not tier_name.strip() or re.search(r"\s", tier_name):
-                return f"run plan: invalid tier name {tier_name!r}"
-            sub_problem = plan_problem(tier_plan, _allow_tiers=False)
-            if sub_problem:
-                return f"run plan: tiers.{tier_name}: {sub_problem.removeprefix('run plan: ')}"
     roles = plan.get("roles", {})
     if not isinstance(roles, dict):
         return "run plan: 'roles' must be an object"
@@ -290,13 +262,6 @@ def plan_problem(plan, *, _allow_tiers=True):
                     sub = _role_fields_problem(item, f"roles.{stage}.fallback_roles[{idx}]")
                     if sub:
                         return sub
-                continue
-            if field == "escalation_role":
-                if value is None:
-                    continue
-                sub = _role_fields_problem(value, f"roles.{stage}.escalation_role")
-                if sub:
-                    return sub
                 continue
             if field not in RUN_PLAN_ROLE_FIELDS:
                 return f"run plan: unknown field 'roles.{stage}.{field}'"
@@ -344,14 +309,6 @@ def plan_problem(plan, *, _allow_tiers=True):
             )
         if duration_seconds(value) is None:
             return "run plan: 'budgets.max_time' must be a positive duration like 30m"
-    for key in ("escalate_finding_threshold", "escalate_after_rounds"):
-        if key not in budgets:
-            continue
-        value = budgets[key]
-        if value is None:
-            continue
-        if not (isinstance(value, int) and not isinstance(value, bool) and value > 0):
-            return f"run plan: 'budgets.{key}' must be a positive integer or null"
     notes = plan.get("notes", [])
     if not isinstance(notes, list):
         return "run plan: 'notes' must be a list of strings"
@@ -381,12 +338,7 @@ def merge_plans(defaults, override):
     }
     if rounds:
         budgets["rounds"] = rounds
-    for key in (
-        "max_time",
-        "token_cap",
-        "escalate_finding_threshold",
-        "escalate_after_rounds",
-    ):
+    for key in ("max_time", "token_cap"):
         if key in override_budgets:
             budgets[key] = override_budgets[key]
         elif key in default_budgets:
@@ -400,11 +352,10 @@ def merge_plans(defaults, override):
         merged["notes"] = override["notes"]
     elif "notes" in defaults:
         merged["notes"] = defaults["notes"]
-    for key in ("tier", "worker_guidance_file", "auto_stack"):
-        if key in override:
-            merged[key] = override[key]
-        elif key in defaults:
-            merged[key] = defaults[key]
+    if "worker_guidance_file" in override:
+        merged["worker_guidance_file"] = override["worker_guidance_file"]
+    elif "worker_guidance_file" in defaults:
+        merged["worker_guidance_file"] = defaults["worker_guidance_file"]
     return merged
 
 
@@ -569,14 +520,10 @@ def ledger_rounds(state_path, repo_name, goal, stage, *, exact=False, repos=None
     """How many runs of this stage the ledger already records for this repo+goal."""
     # `--wait` writes a dispatch row and then a completion row for the same stage (its note
     # starts with `exit=`). The cap counts dispatches, so a completion must not spend a round.
-    # A same-worktree failover (`failover_from=<run>`) replacing an incomplete provider-error run
-    # also does not charge an extra semantic round against `implement`/`fix`.
     return sum(
         1
         for row_stage, note in ledger_rows(state_path, repo_name, goal, exact=exact, repos=repos)
-        if row_stage == stage
-        and not note.startswith("exit=")
-        and not (stage in ("implement", "fix") and "failover_from=" in note)
+        if row_stage == stage and not note.startswith("exit=")
     )
 
 
@@ -634,6 +581,42 @@ def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True, runs
         else:
             known += value
     return known, unknown
+
+
+def print_status_plan(
+    plan: dict,
+    plan_path: str,
+    state_path: str,
+    repo_name: str,
+    goal: str,
+    stages: list[str],
+    *,
+    runs_dir: str,
+    repos: Collection[str] | None = None,
+) -> None:
+    """Render the RUN PLAN section of `gdd.py status`."""
+    print()
+    print("RUN PLAN")
+    print(f"plan: {plan_path}")
+    print(json.dumps(plan, ensure_ascii=False, sort_keys=True))
+    budgets = plan.get("budgets") or {}
+    token_cap = budgets.get("token_cap")
+    if token_cap is not None:
+        total, unknown = accounted_usage(state_path, repo_name, goal, runs_dir=runs_dir, repos=repos)
+        print(f"tokens: {total} used, {unknown} unknown (cap {token_cap})")
+    for stage in [name for name in stages if name in AGENT_STAGES]:
+        role = (plan.get("roles") or {}).get(stage)
+        cap = budgets.get("rounds", {}).get(stage)
+        if cap is None:
+            cap = STAGE_BUDGETS.get(stage)
+        used = ledger_rounds(state_path, repo_name, goal, stage, exact=True, repos=repos)
+        if role is None and cap is None and not used:
+            continue
+        total, unknown = accounted_usage(state_path, repo_name, goal, stage, runs_dir=runs_dir, repos=repos)
+        print(
+            f"{stage}: rounds={used}/{cap if cap is not None else '-'} "
+            f"tokens={total} unknown={unknown}"
+        )
 
 
 def ledger_append(

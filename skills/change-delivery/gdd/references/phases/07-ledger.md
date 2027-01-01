@@ -47,6 +47,34 @@ snapshot as the baseline. Do not auto-resume, force-dispatch, or advance
 to verify from such a row. Read-only reconciliation does not spend a round; a further attempt is a new
 `gdd.py stage` dispatch that spends a round (or `--over-budget` with the owner's approval).
 
+### Managed resume
+
+When the further attempt should continue the run instead of starting over, dispatch the same stage with
+`--resume-run <run>` (the `run=` name in the ledger) and the stage's usual arguments, such as
+`--findings`. It resumes the run's Host session in the same worktree, keeps its route, model, thinking
+and profile (`--model`, `--thinking` and `--profile` override them), puts
+[`resume.md`](../stage-templates/resume.md) and the uncommitted paths in front of the stage prompt,
+records `resume_run=<run>` in the ledger and `lineage.json`, and spends a round. An authoring stage
+accepts the dirty tree and a contract the run had already completed; a path that was dirty before the
+goal's baseline and changed since still stops it.
+
+It launches nothing, prints `{"code", "run", "detail"}` and exits 3 when:
+
+| `code` | Meaning |
+|---|---|
+| `unknown_run` | no run of that name records a state |
+| `not_owned` | the ledger or `lineage.json` gives the run to another goal or stage |
+| `unreadable_lineage` | `lineage.json` exists and is not a JSON object |
+| `already_resumed` | a later dispatch continued it; resume that one |
+| `other_worktree` | it ran in another worktree |
+| `external_owner` | an orchestrator adapter owns it |
+| `not_resumable_state` | it is not `failed`, `killed` or `stale` |
+| `agent_alive` | its agent process still runs; kill it first |
+| `no_session` | no session id was recorded |
+| `route_mismatch` | `--agent` names another route |
+| `route_without_resume` | its route is not installed or does not declare `resume=True` |
+| `custom_launcher` | `--launcher` or `GDD_LAUNCHER` is not the bundled runner |
+
 ## Phase 8 — reset before the next increment
 
 Fresh run (never resume a previous increment's session); verify the agent build is current;

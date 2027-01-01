@@ -78,4 +78,4 @@ def codex_argv(args: Namespace, extra: list[str]) -> list[str]:
             *([args.resume] if args.resume else []), "-"]
 
 ROUTE = Route("codex", "stdin", codex_argv, fold_codex, "the last turn event",
-              lambda marker: marker == "turn.completed")
+              lambda marker: marker == "turn.completed", resume=True)

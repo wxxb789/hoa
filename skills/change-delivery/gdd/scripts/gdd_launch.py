@@ -185,6 +185,7 @@ def launch(
     with_skills=False,
     skills=None,
     lineage_extra=None,
+    resume=None,
 ):
     resolved_run_root = run_root()
     name = f"{os.path.basename(repo)}-{goal}-{stage}"
@@ -211,6 +212,7 @@ def launch(
         ("--thinking", thinking),
         ("--max-time", max_time),
         ("--profile", profile),
+        ("--resume", resume),
     ):
         if value:
             cmd += [flag, str(value)]

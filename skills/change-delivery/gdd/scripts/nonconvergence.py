@@ -22,8 +22,8 @@ from gdd_commit import git_inventory
 from gdd_launch import active_runs, resolve_lineage_dir
 from gdd_plan import dispatch_run_name, ledger_rows, run_state_for, state_file
 from gdd_stage import AUTHORING_STAGES, _validate_repo_relative_pattern, goal_requires_oracle
-from gdd_wave2 import count_open_json_findings
 from repo_identity import normalize_repo, repo_common_root, repo_state_key, repo_worktree_paths
+from stage_result import count_open_json_findings
 
 ORACLE_SCHEMA = "gdd-oracle:v1"
 STOP_SCHEMA = "gdd-premise-reopen:v1"

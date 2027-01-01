@@ -54,9 +54,11 @@ Only if a script command fails (for example `uv` is not found), read
 
 ## Recover
 
-Use runner `list` or `status` to distinguish a live run from a stale one and recover its
-recorded `session_id`. Start a new named runner invocation with `--agent omp` and
-`--resume <id>`; the prompt should state what remains in the same interrupted stage.
+A gdd stage run continues with `gdd.py stage --resume-run <run>`
+([managed resume](../phases/07-ledger.md#managed-resume)). For a run gdd did not dispatch, use runner
+`list` or `status` to distinguish a live run from a stale one and recover its recorded `session_id`,
+then start a new named runner invocation with `--agent omp` and `--resume <id>`; the prompt should
+state what remains of the interrupted work.
 Do not use implicit last-session selection or TTY-only restoration for headless recovery.
 For interactive steering, use the installed CLI's interactive resume on that ID only after
 the headless process has stopped. Never attach two writers to one session.

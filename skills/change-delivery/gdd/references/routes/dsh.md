@@ -53,10 +53,12 @@ uv run <gdd-skill-dir>/scripts/agent_run.py answer example
 
 - **New increment → new session.** Reusing an unrelated session re-sends its accumulated context.
 - A session is anchored to its recording directory. Resuming elsewhere is refused (`was recorded in
-  "<A>", not "<B>"`). A permitted same-increment revision or verification can use the runner's
-  `start --resume <session-id>` in the same cwd (`--session-id` is a compatibility alias); it repeats
-  permission and approval flags. GDD's fresh-stage rule still applies. For a resumed run, say where
-  it was interrupted, that the tree is mid-flight, and that the prompt continues rather than restarts.
+  "<A>", not "<B>"`). A failed or interrupted gdd stage run continues with
+  `gdd.py stage --resume-run <run>` ([managed resume](../phases/07-ledger.md#managed-resume)); a
+  permitted revision or verification outside a stage can use the runner's `start --resume <session-id>`
+  in the same cwd (`--session-id` is a compatibility alias). Both repeat the permission and approval
+  flags. GDD's fresh-stage rule still applies. For a raw resume, say where it was interrupted, that the
+  tree is mid-flight, and that the prompt continues rather than restarts.
 - **Parallel goals use separate worktrees and sessions**, even in the same repository. Dsh refuses
   two writers to one session (`already owned by an active write handle`); the runner refuses a second
   `start` on a live slug. Neither prevents two sessions from writing one worktree. Keep one writer

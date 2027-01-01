@@ -62,4 +62,4 @@ def opencode_argv(args: Namespace, extra: list[str]) -> list[str]:
 
 
 ROUTE = Route("opencode", "argv", opencode_argv, fold_opencode, "the last step_finish reason",
-              lambda marker: marker == "stop")
+              lambda marker: marker == "stop", resume=True)

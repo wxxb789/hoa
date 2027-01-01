@@ -100,7 +100,7 @@ class AutoGCTests(RunnerCase):
         no_time = self.old_run("no-time")
         write(no_time / "state.json", json.dumps({"state": "done"}))
         protected.append(no_time)
-        write(self.ledger, "repo\tgoal\tstage\tnote\nrepo\tgoal\timplement\t run=ledger \n")
+        write(self.ledger, "repo\tgoal\tstage\tnote\nrepo\tgoal\timplement\t run=ledger resume_run=older \n")
         eligible = self.old_run("eligible")
         self.gc()
         self.assertFalse(eligible.exists())

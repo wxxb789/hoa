@@ -18,6 +18,10 @@ last generation of prompts drifted from the transport it was written for.
 | fix | `fix.md` | yes | needs `--findings FILE` |
 | verify, gates, pr, babysit, merge | — | no | mechanical; the operator runs them |
 
+`resume.md` is not a stage. With `--resume-run`, `gdd.py stage` renders it (`${REPO_PATH}`,
+`${RESUMED_RUN}`, `${RESUMED_STATE}`), lists the uncommitted paths under it, and puts both in front of
+the stage prompt.
+
 ## Variables
 
 | Variable | Source |

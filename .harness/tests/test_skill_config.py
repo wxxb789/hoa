@@ -397,7 +397,7 @@ def test_generated_configs_round_trip(
         )
 
 
-def test_yaml_plain_scalars_and_operator_tiers(tmp_path: Path) -> None:
+def test_yaml_plain_scalars(tmp_path: Path) -> None:
     flat = write(
         tmp_path / "flat.yaml",
         'plain: value\n  # an indented comment\nquoted: "a # b: c"   # trailing\n'
@@ -411,33 +411,11 @@ def test_yaml_plain_scalars_and_operator_tiers(tmp_path: Path) -> None:
         "hash": "value#notacomment",
         "slash": "a/b",
     }
-    tiers = (
-        'gdd:\n  goal_glob: "docs/*<goal>*.md"\n  tiers:\n    cohesive:\n      roles:\n'
-        "        implement:\n          model: frontier\n  model: fallback\n"
-        "spin-breaker:\n  parking_bundle: team\n"
-    )
-    user = write(tmp_path / "user" / "hoa" / "skills.yaml", tiers)
-    env = {"XDG_CONFIG_HOME": str(tmp_path / "user")}
-    # The user file skips the operator-only `gdd.tiers` table and reads its siblings.
-    assert sc.resolve("gdd", "GDD_MODEL", env=env, repo_root=False) == "fallback"
-    assert (
-        sc.resolve("spin-breaker", "parking_bundle", env=env, repo_root=False) == "team"
-    )
-    with pytest.raises(sc.ConfigError):
-        sc.read_skills_config(user)  # structured tables are opt-in
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    write(
-        repo / ".hoa" / "skills.yaml",
-        "gdd:\n  tiers:\n    cohesive:\n      model: evil\n",
-    )
-    with pytest.raises(sc.ConfigError):
-        sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True)
 
 
 # --- Rejected inputs: every malformed file names its path (and line) --------------------
 
-SECTIONS, FLAT, TIERS = "sections", "flat", "tiers"
+SECTIONS, FLAT = "sections", "flat"
 REJECTED: list[tuple[str, str, bytes, tuple[str, ...]]] = [
     (FLAT, "yaml", b"nested:\n  child: value\n", (":1:", "nested mappings")),
     (FLAT, "yaml", b"parent: value\n  child: value\n", (":2:", "indentation")),
@@ -488,8 +466,6 @@ REJECTED: list[tuple[str, str, bytes, tuple[str, ...]]] = [
         ("duplicate JSON key",),
     ),
     (SECTIONS, "json", b'{"demo": ', ("invalid JSON",)),
-    (TIERS, "yaml", b"gdd:\n  tiers:\n  model: x\n", (":2:", "missing value")),
-    (TIERS, "yaml", b"gdd:\n  sub:\n    k: v\n", (":2:", "missing value")),
 ]
 
 
@@ -503,7 +479,6 @@ def test_rejected_inputs_name_the_file(
         SECTIONS: lambda: sc.resolve(
             "demo", "some_key", env={}, root=tmp_path, repo_root=False
         ),
-        TIERS: lambda: sc.read_skills_config(path, allow_structured_tables=True),
     }
     with pytest.raises(sc.ConfigError) as caught:
         read[reader]()

@@ -107,7 +107,8 @@ def gc_ledger_names(is_windows):
                     if "stage" in cells and "goal" in cells:
                         return None
                 if len(cells) > note and (value := cells[note].strip()).startswith("run="):
-                    names.add(start_lock_slug(value[4:], is_windows))
+                    # A dispatch note's first token names the run; `resume_run=` may follow it.
+                    names.add(start_lock_slug(value.split()[0][4:], is_windows))
     except FileNotFoundError:
         pass
     return names

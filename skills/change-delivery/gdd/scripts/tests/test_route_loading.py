@@ -36,6 +36,9 @@ def test_checkout_has_all_eight_builtin_routes():
     ("from agent_run import Route\n"
      "ROUTE = Route('broken', 'stdin', lambda a, e: [], lambda a, e: None, 'marker', bool, sanitize_env='nope')",
      "ROUTE.sanitize_env"),
+    ("from agent_run import Route\n"
+     "ROUTE = Route('broken', 'stdin', lambda a, e: [], lambda a, e: None, 'marker', bool, resume='yes')",
+     "ROUTE.resume"),
 ])
 def test_malformed_route_names_module_and_field(tmp_path, source, field):
     module = tmp_path / "gdd-route-broken" / "scripts" / "route.py"

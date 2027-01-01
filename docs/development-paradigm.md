@@ -73,8 +73,8 @@ Key invariants:
   (those stay direct/Semi-Auto). Each `ready` Goal is the smallest meaningful, independently
   verifiable, safe-to-merge advance fitting inside a **1-day (24h) maximum full cycle** (normally
   2–4h; unusual 8–24h justified; predicted >24h refused as ready; active elapsed vs external wait
-  separated). Optional `Sizing:` / `--tier` presets bind operator-configured run plans with zero
-  hardcoded model IDs in tracked contracts.
+  separated). Tracked contracts carry no hardcoded model IDs; routes and models belong in the
+  operator's run plan.
 
 ## 2. Orchestrators Are Strictly Opt-In (Layer 3)
 

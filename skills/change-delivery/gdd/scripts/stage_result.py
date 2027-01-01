@@ -28,6 +28,8 @@ class Recorded(TypedDict):
 
 JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict,
               "array": list, "null": type(None)}
+# A finding with one of these statuses (or `resolved`/`closed` true) is no longer open.
+CLOSED_FINDING_STATUSES = frozenset({"fixed", "resolved", "dismissed", "closed", "wontfix", "skipped", "invalid"})
 
 
 def extract(answer: str, structured: object) -> dict | None:
@@ -84,3 +86,49 @@ def record(run_dir: str | os.PathLike[str], answer: str, structured: object,
         json.dump(result, handle, indent=2, ensure_ascii=False)
     os.replace(tmp, os.path.join(run_dir, "result.json"))
     return {"result": "valid"}
+
+
+def count_open_json_findings(findings_path: str | None) -> int | None:
+    """Parse structured JSON findings and count open items; returns None for non-JSON/markdown files."""
+    if not findings_path or not os.path.isfile(findings_path):
+        return None
+    try:
+        with open(findings_path, encoding="utf-8-sig") as handle:
+            raw = handle.read()
+    except OSError:
+        return None
+    stripped = raw.lstrip()
+    if not stripped or stripped[0] not in "{[":
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+
+    items = None
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        for key in ("findings", "items", "issues", "open_findings"):
+            if isinstance(data.get(key), list):
+                items = data[key]
+                break
+        if items is None:
+            for key in ("open_findings", "open_count"):
+                if type(data.get(key)) is int and data[key] >= 0:
+                    return data[key]
+    if items is None:
+        return None
+
+    open_count = 0
+    for item in items:
+        if not isinstance(item, dict):
+            open_count += 1
+            continue
+        status = str(item.get("status") or item.get("disposition") or item.get("state") or "").strip().lower()
+        if status and status in CLOSED_FINDING_STATUSES:
+            continue
+        if item.get("resolved") is True or item.get("closed") is True:
+            continue
+        open_count += 1
+    return open_count

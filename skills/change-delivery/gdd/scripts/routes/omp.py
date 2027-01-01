@@ -153,4 +153,4 @@ def omp_argv(args: Namespace, extra: list[str]) -> list[str]:
 
 
 ROUTE = Route("omp", "argv", omp_argv, fold_message_events, "the last assistant message_end stopReason",
-              message_succeeded, legacy=("backend", "profile"))
+              message_succeeded, legacy=("backend", "profile"), resume=True)

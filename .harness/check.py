@@ -137,7 +137,7 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "skills/change-delivery/gdd/scripts/tests/test_detach_supervisors.py",
     "skills/change-delivery/gdd/scripts/tests/test_gdd.py",
     "skills/change-delivery/gdd/scripts/tests/test_gdd_config_and_omp_skills.py",
-    "skills/change-delivery/gdd/scripts/tests/test_gdd_wave2.py",
+    "skills/change-delivery/gdd/scripts/tests/test_gdd_resume.py",
     "skills/change-delivery/gdd/scripts/tests/test_no_window.py",
     "skills/change-delivery/gdd/scripts/tests/test_paseo_run_python.py",
     "skills/change-delivery/gdd/scripts/tests/test_orca_run_python.py",
