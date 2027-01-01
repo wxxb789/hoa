@@ -29,8 +29,8 @@ would build locally.
 
 The versions it knows are `pyproject.toml`'s `project.version` (with `uv.lock`) and each
 skill's `metadata.revision`. What a repository does not have is skipped: without generators, shipped paths, a project version
-or skills, it only rebases. With `uv.lock` present, discovered generators run as
-`uv run --locked python <script>`; set `GDD_GENERATORS` to run them another way.
+or skills, it only rebases. With `uv.lock` present, discovered generators run in the locked project
+environment (`uv run --locked`); set `GDD_GENERATORS` to run them another way.
 
 | Exit | Meaning |
 |---|---|

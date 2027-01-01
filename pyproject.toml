@@ -68,6 +68,7 @@ extra-paths = [
     ".harness/shared",
     "evals",
     "skills/change-delivery/gdd/scripts/tests",
+    "skills/change-delivery/gdd-pr-land/scripts/tests",
     "skills/verification/accept-handoff/scripts",
     "skills/verification/inference-latency/scripts",
     "skills/verification/secret-leak-audit/scripts",

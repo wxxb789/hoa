@@ -161,7 +161,7 @@ class Merges:
     version: str | None = None
     revision: str | None = None
     expect: tuple[tuple[str, str], ...] = ()
-    files: Mapping[str, str | None] = None  # type: ignore[assignment]  # defaults to RELEASE
+    files: Mapping[str, str | None] | None = None  # defaults to RELEASE
 
 
 MERGES = {
@@ -229,7 +229,7 @@ class Refuses:
     main: Mapping[str, str | None]
     branch: Mapping[str, str | None]
     path: str
-    files: Mapping[str, str | None] = None  # type: ignore[assignment]  # defaults to RELEASE
+    files: Mapping[str, str | None] | None = None  # defaults to RELEASE
 
 
 REFUSES = {
