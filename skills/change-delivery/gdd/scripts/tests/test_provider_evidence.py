@@ -183,13 +183,13 @@ CASES: dict[str, tuple[str, Events, dict[str, object] | None]] = {
         [reply(errorCause={"type": "usage_limit", "scope": "account"}, errorMessage=BAIT)],
         evidence("message_end", None, "usage_limit"),
     ),
-    # Omo's cause comes from the message text here; its structured diagnostic wins.
-    "omo-invalid-request": (
+    "omo-balance-is-a-400": (
         "omo",
         [diagnosed("invalid_request", 400,
                    errorCause={"type": "usage_limit", "scope": "account"})],
-        None,
+        evidence("message_end", 400, "usage_limit"),
     ),
+    "omo-invalid-request": ("omo", [diagnosed("invalid_request", 400)], None),
     "omp-rate-limit": (
         "omp",
         [reply(errorStatus=429, errorId=136192, errorMessage=BAIT)],

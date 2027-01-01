@@ -17,6 +17,7 @@ _OMO_CATEGORIES = ("rate_limit", "provider_unavailable", "network")
 _PI_DIAGNOSTICS = ("bedrock_response_failure", "pi_messages_response_failure")
 _BEDROCK_CODES = ("ThrottlingException", "ServiceUnavailableException", "InternalServerException",
                   "ModelStreamErrorException")
+_MESSAGE_KINDS = (*_OMO_CATEGORIES, *_BEDROCK_CODES)
 # OMP's `errorId` is a bit field of error classes (its packages/ai/src/error/flags.ts) when bit 4096
 # is set, else a bare HTTP status. These two bits are the class marker and its usage-limit class.
 _OMP_USAGE_LIMIT = 4096 | 524288
@@ -49,25 +50,22 @@ def provider_failure(
 
 def message_failure(message: Mapping[str, Any]) -> ProviderFailure | None:
     """The evidence on a failed assistant message of the stream OMP, Pi and Omo share."""
-    diagnostic = message.get("providerDiagnostic")  # Omo; it wins over `errorCause`
+    status, kind = message.get("errorStatus"), None  # OMP
+    diagnostic = message.get("providerDiagnostic")  # Omo
     if isinstance(diagnostic, dict):
-        return provider_failure(
-            "message_end",
-            diagnostic.get("httpStatus"),
-            diagnostic.get("category"),
-            kinds=_OMO_CATEGORIES,
-            quota=("quota",),
-        )
-    status, error_id = message.get("errorStatus"), message.get("errorId")  # OMP
-    limited = isinstance(error_id, int) and error_id & _OMP_USAGE_LIMIT == _OMP_USAGE_LIMIT
-    kind = "usage_limit" if limited else None
-    cause = message.get("errorCause")  # Omo
-    if isinstance(cause, dict):
-        kind = cause.get("type")
+        status, kind = diagnostic.get("httpStatus"), diagnostic.get("category")
     entries = message.get("diagnostics")  # Pi
     for entry in entries if isinstance(entries, list) else ():
         if isinstance(entry, dict) and entry.get("type") in _PI_DIAGNOSTICS:
             details = entry.get("details")
             if isinstance(details, dict):
                 status, kind = details.get("status", status), details.get("errorCode", kind)
-    return provider_failure("message_end", status, kind, kinds=_BEDROCK_CODES, quota=("usage_limit",))
+    # A quota class outranks the Host's other typing: an exhausted balance can be a plain 400.
+    cause, error_id = message.get("errorCause"), message.get("errorId")  # Omo, OMP
+    if (isinstance(cause, dict) and cause.get("type") == "usage_limit") or (
+        isinstance(error_id, int) and error_id & _OMP_USAGE_LIMIT == _OMP_USAGE_LIMIT
+    ):
+        kind = "usage_limit"
+    return provider_failure(
+        "message_end", status, kind, kinds=_MESSAGE_KINDS, quota=("quota", "usage_limit")
+    )
