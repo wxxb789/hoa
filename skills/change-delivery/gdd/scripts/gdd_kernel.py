@@ -6,7 +6,7 @@ outcome as a new event carrying that effect's `effect_id` (`stop`, `notice` and 
 notifications without one), and each effect gets one outcome, so a merge that must be polled again
 is a new effect. After a `failed` event the rest of the batch is void: run only what the
 reducer returns next. The reducer does no I/O, reads no clock and uses no randomness; every fact,
-timestamps included, arrives in an event. Nothing calls the kernel yet.
+timestamps included, arrives in an event. Only `gdd_store` calls it, and nothing calls that yet.
 """
 
 from __future__ import annotations

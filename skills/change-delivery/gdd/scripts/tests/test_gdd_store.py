@@ -1,0 +1,427 @@
+"""`gdd_store`: the event log, its writer lock and the `state.json` cache."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from pathlib import Path
+from typing import TypeAliasType, get_args
+
+import gdd_process
+import pytest
+from gdd_kernel import replay
+from gdd_kernel_support import F1, F2, GOAL
+from gdd_kernel_types import (
+    DEFAULT_POLICY,
+    Approved,
+    ContractOk,
+    Effect,
+    Event,
+    FactoryState,
+    Failed,
+    GatesPassed,
+    GoalStarted,
+    GoalState,
+    Increment,
+    KernelError,
+    MergeVerdict,
+    Mode,
+    NoReadyGoal,
+    OperatorResolved,
+    RecoveryChosen,
+    ResetDone,
+    RunDone,
+    StepDone,
+)
+from gdd_store import FactoryStore, StoreError, dump_event, factory_dir, load_event, load_state
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+LOG, STATE = "events.ndjson", "state.json"
+
+# Builds the next event from the store's state.
+type Make = Callable[[FactoryState], Event]
+
+
+def tell(event: Callable[..., Event], **fields: object) -> Make:
+    return lambda state: event(seq=0, at=float(state.last_seq + 1), **fields)
+
+
+def goal_of(state: FactoryState) -> GoalState:
+    goal_state = state.goal(GOAL.id)
+    assert goal_state is not None
+    return goal_state
+
+
+def reply(outcome: Callable[..., Event], **fields: object) -> Make:
+    """The outcome of the goal's next effect."""
+
+    def make(state: FactoryState) -> Event:
+        effect = goal_of(state).pending[0]
+        return tell(outcome, effect_id=effect.effect_id, **fields)(state)
+
+    return make
+
+
+START = tell(GoalStarted, goal=GOAL)
+DONE = reply(StepDone)
+LANDED: tuple[Make, ...] = (
+    START,
+    reply(ContractOk),
+    DONE,  # snapshot_scope
+    reply(RunDone, verdict="DONE", net_loc=80, summary="built", tokens=10),  # implement
+    reply(GatesPassed, increment=Increment(80, 80)),
+    DONE,  # commit
+    reply(RunDone, verdict="DONE", net_loc=80),  # simplify
+    reply(RunDone, verdict="MUST_FIX", net_loc=80, findings=(F1, F2)),  # review
+    reply(RunDone, verdict="DONE", net_loc=81),  # fix
+    DONE,  # commit
+    reply(RunDone, verdict="APPROVE", net_loc=81),
+    DONE,  # commit_seal
+    reply(GatesPassed, increment=Increment(81, 81)),
+    DONE,  # push
+    DONE,  # open_pr
+    reply(MergeVerdict, verdict="BLOCKED", blockers=("thread",), detail="a thread"),
+    reply(RunDone, verdict="DONE", net_loc=82),  # fix in the PR loop
+    DONE,  # commit_seal
+    reply(GatesPassed, increment=Increment(82, 82)),
+    DONE,  # push
+    DONE,  # open_pr
+    reply(MergeVerdict, verdict="MERGE-QUEUED"),
+    reply(MergeVerdict, verdict="MERGE-OK"),
+    DONE,  # close
+    reply(ResetDone),
+    tell(NoReadyGoal),
+)
+RECOVERED: tuple[Make, ...] = (
+    START,
+    reply(ContractOk, simplify=5, oracle_frozen=True),
+    DONE,  # snapshot_scope
+    reply(Failed, failure="timeout", session_id="session-1"),
+    reply(Failed, failure="provider", detail="quota"),
+    reply(Failed, failure="agent_error", detail="crash"),  # out of rounds: ask the model
+    reply(RecoveryChosen, choice="clarify", detail="narrow it"),
+    tell(OperatorResolved, goal_id="0001", over_budget=True),
+    START,
+    reply(ContractOk),  # resumes the interrupted implement run
+    reply(RunDone, verdict="DONE", net_loc=10),
+    reply(Failed, failure="red_line", detail="production"),
+)
+
+
+def drive(
+    store: FactoryStore, script: tuple[Make, ...]
+) -> Iterator[tuple[FactoryState, tuple[Effect, ...]]]:
+    """Append the script, approving whatever the mode parks."""
+    for make in script:
+        if store.state.current and goal_of(store.state).parked:
+            yield store.append(tell(Approved, goal_id=GOAL.id)(store.state))
+        yield store.append(make(store.state))
+
+
+def git(repo: Path, *argv: str | Path) -> None:
+    gdd_process.run(["git", "-C", repo, *argv], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.delenv("GDD_STATE_FILE", raising=False)
+    path = tmp_path / "repo"
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    return path
+
+
+EVENTS: tuple[Event, ...] = (
+    GoalStarted(
+        seq=1, at=1.5, goal=replace(GOAL, prerequisites=("0000",), cycle_budget_hours=None)
+    ),
+    NoReadyGoal(seq=2, at=2),
+    ContractOk(seq=3, at=3.0, effect_id="1.0", simplify="required", oracle_frozen=True),
+    ContractOk(seq=3, at=3.0, effect_id="1.0", simplify=30),
+    RunDone(
+        seq=4, at=4.0, effect_id="3.1", verdict="MUST_FIX", net_loc=-3, summary="a\nb \u2028 \xe9",
+        findings=(F1, replace(F2, fix="do")), overlap=("a b.py",), tokens=7,
+    ),
+    GatesPassed(
+        seq=5, at=5.0, effect_id="4.0", overlap=("x",),
+        increment=Increment(1, -1, human_code=False, mechanical=True),
+    ),
+    Failed(
+        seq=6, at=6.0, effect_id="5.0", failure="provider", detail="d", session_id="s", tokens=0
+    ),
+    MergeVerdict(
+        seq=7, at=7.0, effect_id="6.0", verdict="BLOCKED", blockers=("base", "thread"), detail="t"
+    ),
+    StepDone(seq=8, at=8.0, effect_id="7.0"),
+    ResetDone(seq=9, at=9.0, effect_id="8.0"),
+    RecoveryChosen(seq=10, at=10.0, effect_id="9.0", choice="justified_retry", detail="why"),
+    Approved(seq=11, at=11.0, goal_id="0001"),
+    OperatorResolved(seq=12, at=12.0, goal_id="0001", over_budget=True),
+)
+
+
+def kinds_of(hint: object) -> set[str]:
+    """The `kind` of every event class in a union."""
+    if isinstance(hint, TypeAliasType):
+        return kinds_of(hint.__value__)
+    parts = get_args(hint)
+    return set().union(*map(kinds_of, parts)) if parts else {getattr(hint, "kind")}
+
+
+def test_every_event_kind_reads_back_from_its_line() -> None:
+    assert {event.kind for event in EVENTS} == kinds_of(Event)
+    for event in EVENTS:
+        line = dump_event(event)
+        assert line.index(b"\n") == len(line) - 1, event
+        assert load_event(line) == event
+
+
+@pytest.mark.parametrize("mode", get_args(Mode.__value__))
+@pytest.mark.parametrize(
+    ("script", "ends"),
+    [
+        pytest.param(LANDED, ("drained", "completed"), id="landed"),
+        pytest.param(RECOVERED, ("stopped", "stopped"), id="recovered"),
+    ],
+)
+def test_replaying_the_log_gives_each_appended_state(
+    repo: Path, mode: Mode, script: tuple[Make, ...], ends: tuple[str, str]
+) -> None:
+    directory = factory_dir(repo)
+    states = []
+    with FactoryStore.open(repo, mode=mode) as store:
+        for state, _ in drive(store, script):
+            assert load_state((directory / STATE).read_bytes()) == state
+            states.append(state)
+    assert (states[-1].status, goal_of(states[-1]).stage) == ends
+    events = [load_event(line) for line in (directory / LOG).read_bytes().splitlines()]
+    assert [event.seq for event in events] == list(range(1, len(states) + 1))
+    for count, state in enumerate(states, 1):
+        assert replay(events[:count], DEFAULT_POLICY, mode) == state, count
+    with FactoryStore.open(repo, mode=mode) as store:
+        assert (store.state, store.torn_line) == (states[-1], None)
+
+
+def test_a_crash_at_any_byte_of_the_last_line_keeps_the_state_before_it(repo: Path) -> None:
+    log = factory_dir(repo) / LOG
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:2]))
+        before, head = store.state, log.read_bytes()
+        after, _ = store.append(LANDED[2](store.state))
+    full = log.read_bytes()
+    event = load_event(full[len(head) :])
+    for cut in range(len(head), len(full)):
+        log.write_bytes(full[:cut])
+        with FactoryStore.open(repo) as store:
+            assert (store.state, store.torn_line) == (before, 3 if cut > len(head) else None), cut
+            assert store.append(event)[0] == after, cut
+        assert log.read_bytes() == full, cut  # the torn bytes are overwritten, not appended to
+
+
+def edited(change: Callable[[dict], object]) -> Callable[[bytes], bytes]:
+    def apply(line: bytes) -> bytes:
+        record = json.loads(line)
+        change(record)
+        return json.dumps(record).encode("ascii")
+
+    return apply
+
+
+def garbage(data: bytes) -> Callable[[bytes], bytes]:
+    return lambda _: data
+
+
+FINDING = {"id": "F1", "severity": "P9", "location": "a", "claim": "b", "fix": None, "key": "k"}
+
+
+@pytest.mark.parametrize(
+    ("number", "corrupt", "key", "cause"),
+    [
+        pytest.param(2, garbage(b"{"), "", StoreError, id="not-json"),
+        pytest.param(2, garbage(b"[" * 100_000), "", StoreError, id="nested-too-deep"),
+        pytest.param(2, garbage(b""), "", StoreError, id="blank"),
+        pytest.param(2, garbage(b"[]"), "", StoreError, id="not-an-object"),
+        pytest.param(2, edited(lambda r: r.update(kind="bogus")), "kind", StoreError, id="unknown-kind"),
+        pytest.param(2, edited(lambda r: r.pop("effect_id")), "effect_id", StoreError, id="missing-key"),
+        pytest.param(2, edited(lambda r: r.update(extra=1)), "extra", StoreError, id="unknown-key"),
+        pytest.param(2, edited(lambda r: r.update(seq=5)), "seq", StoreError, id="seq-gap"),
+        pytest.param(2, edited(lambda r: r.update(seq=True)), "seq", StoreError, id="bool-for-int"),
+        pytest.param(3, edited(lambda r: r.update(at="soon")), "at", StoreError, id="str-for-float"),
+        pytest.param(3, edited(lambda r: r.update(at=10**400)), "at", StoreError, id="huge-float"),
+        pytest.param(3, edited(lambda r: r.update(effect_id="9.9")), "", KernelError, id="kernel-refusal"),
+        pytest.param(
+            1, edited(lambda r: r["goal"].update(status="maybe")), "goal.status", StoreError, id="nested"
+        ),
+        pytest.param(
+            4, edited(lambda r: r.update(findings=[FINDING])), "findings[0].severity", StoreError, id="in-list"
+        ),
+        pytest.param(4, garbage(b"{"), "", StoreError, id="complete-last-line"),
+    ],
+)
+def test_a_corrupt_committed_line_is_fatal_and_named(
+    repo: Path,
+    number: int,
+    corrupt: Callable[[bytes], bytes],
+    key: str,
+    cause: type[Exception],
+) -> None:
+    log = factory_dir(repo) / LOG
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:4]))
+    good = log.read_bytes()
+    lines = good.splitlines()
+    lines[number - 1] = corrupt(lines[number - 1])
+    bad = b"".join(line + b"\n" for line in lines)
+    log.write_bytes(bad)
+    with pytest.raises(StoreError) as refused:
+        FactoryStore.open(repo)
+    assert (refused.value.line, refused.value.key) == (number, key)
+    assert isinstance(refused.value.__cause__, cause)
+    assert log.read_bytes() == bad
+    log.write_bytes(good)
+    FactoryStore.open(repo).close()  # the refused open left no lock behind
+
+
+HOLDER = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from gdd_store import FactoryStore
+store = FactoryStore.open(sys.argv[2])
+print(os.getpid(), flush=True)
+sys.stdin.readline()
+os._exit(0)  # die without releasing anything
+"""
+
+
+def test_one_writer_at_a_time_and_a_dead_writers_lock_is_recovered(repo: Path) -> None:
+    holder = gdd_process.popen(
+        [sys.executable, "-c", HOLDER, str(SCRIPTS), str(repo)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        pid = int(holder.stdout.readline())
+        with pytest.raises(StoreError) as refused:
+            FactoryStore.open(repo)
+        assert refused.value.holder == pid
+        holder.communicate("\n", timeout=30)
+    finally:
+        holder.kill()
+        holder.wait()
+    deadline = time.monotonic() + 10  # Windows may release a dead process's lock late
+    while True:
+        try:
+            store = FactoryStore.open(repo)
+            break
+        except StoreError:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+    with store, pytest.raises(StoreError) as refused:
+        FactoryStore.open(repo)
+    assert refused.value.holder == os.getpid()
+
+
+def test_a_missing_or_stale_state_file_is_rebuilt_identically(repo: Path) -> None:
+    cache = factory_dir(repo) / STATE
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:3]))
+        older = cache.read_bytes()
+        list(drive(store, LANDED[3:4]))
+    current = cache.read_bytes()
+    damaged = {"deleted": None, "stale": older, "cut short": current[: len(current) // 2]}
+    for name, data in damaged.items():
+        cache.unlink() if data is None else cache.write_bytes(data)
+        FactoryStore.open(repo).close()
+        assert cache.read_bytes() == current, name
+
+
+def test_a_state_file_that_cannot_be_written_does_not_lose_the_event(repo: Path) -> None:
+    cache = factory_dir(repo) / STATE
+    with FactoryStore.open(repo) as store:
+        cache.unlink()
+        cache.mkdir()
+        state, effects = store.append(START(store.state))
+        assert effects and store.state == state
+    cache.rmdir()
+    with FactoryStore.open(repo) as store:
+        assert store.state == state == load_state(cache.read_bytes())
+
+
+@pytest.mark.parametrize(
+    ("event", "error"),
+    [
+        pytest.param(StepDone(seq=0, at=9.0, effect_id="9.9"), KernelError, id="kernel-refuses"),
+        pytest.param(NoReadyGoal(seq=0, at=math.nan), StoreError, id="would-not-read-back"),
+    ],
+)
+def test_a_refused_event_never_reaches_the_log(
+    repo: Path, event: Event, error: type[Exception]
+) -> None:
+    log = factory_dir(repo) / LOG
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:2]))
+        state, data = store.state, log.read_bytes()
+        with pytest.raises(error):
+            store.append(event)
+        assert (store.state, log.read_bytes()) == (state, data)
+    with pytest.raises(StoreError):  # closed: no lock, no writes
+        store.append(LANDED[2](state))
+    assert log.read_bytes() == data
+
+
+LANDING = ("push", "open_pr", "pr_land")
+
+
+def names(effects: tuple[Effect, ...]) -> tuple[str, ...]:
+    return tuple(effect.kind for effect in effects)
+
+
+@pytest.mark.parametrize(
+    ("mode", "appended", "pending", "released", "approved"),
+    [
+        # 13 events: the final gates passed and the landing batch is unanswered. 14: `push` ran.
+        ("auto", 13, LANDING, LANDING, None),
+        ("supervised", 13, LANDING, (), LANDING),
+        ("manual", 13, LANDING, (), LANDING[:1]),
+        ("auto", 14, LANDING[1:], LANDING[1:], None),
+        ("supervised", 14, LANDING[1:], LANDING[1:], None),
+        ("manual", 14, LANDING[1:], (), LANDING[1:2]),
+    ],
+)
+def test_reopening_returns_the_unanswered_effects_and_releases_them_by_mode(
+    repo: Path,
+    mode: Mode,
+    appended: int,
+    pending: tuple[str, ...],
+    released: tuple[str, ...],
+    approved: tuple[str, ...] | None,
+) -> None:
+    with FactoryStore.open(repo) as store:
+        list(drive(store, LANDED[:appended]))
+    with FactoryStore.open(repo, mode=mode) as store:
+        assert (names(store.pending), names(store.released)) == (pending, released)
+        if approved is not None:
+            store.append(tell(Approved, goal_id=GOAL.id)(store.state))
+            assert (names(store.pending), names(store.released)) == (pending, approved)
+
+
+def test_every_worktree_shares_one_directory_beside_the_ledger(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    author = ("-c", "user.name=fixture", "-c", "user.email=fixture@example.com")
+    git(repo, *author, "commit", "-q", "--allow-empty", "-m", "base")
+    git(repo, "worktree", "add", "-q", tmp_path / "linked")
+    assert factory_dir(tmp_path / "linked") == factory_dir(repo)
+    assert factory_dir(repo).parent == (tmp_path / "state" / "hoa" / "gdd").resolve()
+    monkeypatch.setenv("GDD_STATE_FILE", str(tmp_path / "moved" / "ledger.tsv"))
+    assert factory_dir(repo).parent == (tmp_path / "moved").resolve()
