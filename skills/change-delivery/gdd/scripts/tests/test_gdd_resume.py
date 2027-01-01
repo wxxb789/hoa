@@ -107,6 +107,7 @@ class RefusalTests(ResumeCase):
             ("route_mismatch", "wrong-agent", {}, ("--agent", "claude")),
             ("route_without_resume", "no-resume", {"agent": "noresume"}, ()),
             ("route_without_resume", "uninstalled", {"agent": "gone"}, ()),
+            ("route_without_resume", "routeless", {"agent": ""}, ()),
             ("custom_launcher", "adapter-launcher", {}, ("--launcher", launcher)),
         ]
         for _, name, state, _ in cases:

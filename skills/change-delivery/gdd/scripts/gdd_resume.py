@@ -146,9 +146,7 @@ def check_resume(
     if not session_id:
         return refuse("no_session", "its state records no session_id")
 
-    route = _text(state.get("agent"))
-    if not route:
-        return refuse("route_without_resume", "its state records no route")
+    route = _text(state.get("agent")) or ""  # no recorded route is a route that is not installed
     if agent is not None and agent != route:
         return refuse("route_mismatch", f"the session belongs to route {route!r}, not {agent!r}")
     try:
