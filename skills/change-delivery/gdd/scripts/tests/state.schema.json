@@ -55,6 +55,16 @@
     "usage": {"type": "object"},
     "cost_usd": {"type": ["number", "null"]},
     "answer_chars": {"type": "integer"},
+    "provider_failure": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["status", "kind", "source"],
+      "properties": {
+        "status": {"type": ["integer", "null"]},
+        "kind": {"type": ["string", "null"]},
+        "source": {"type": "string"}
+      }
+    },
     "error": {"type": "string"},
     "errors": {"type": "array"},
     "note": {"type": "string"},

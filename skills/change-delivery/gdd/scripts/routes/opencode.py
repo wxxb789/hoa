@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from agent_run import Route, add_usage, die, flags, obj, sanitize, tokens
+from provider_evidence import provider_failure
 
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,13 @@ if TYPE_CHECKING:
     from argparse import Namespace
     from agent_run import Acc, Event
 
+
+# OpenCode's `error.type` values for an exhausted quota or budget, and the others that count without an
+# HTTP error status. Without one, its rate-limit and internal kinds are read off the message.
+_QUOTA_KINDS = ("provider.quota", "provider.budget-limit", "provider.model-budget-limit", "provider.free-limit",
+                "provider.go-limit", "provider.go-active", "provider.chatgpt-limit",
+                "provider.chatgpt-workspace-limit")
+_KINDS = ("provider.transport", "provider.timeout")
 
 
 def fold_opencode(acc: Acc, event: Event) -> None:
@@ -42,6 +50,8 @@ def fold_opencode(acc: Acc, event: Event) -> None:
     elif kind == "error":
         error = obj(event, "error")
         acc["success_marker"], acc["error"] = "error", str(error.get("message") or error.get("type") or "error event")
+        acc["provider_failure"] = provider_failure(
+            kind, error.get("status"), error.get("type"), kinds=_KINDS, quota=_QUOTA_KINDS)
 
 
 def opencode_argv(args: Namespace, extra: list[str]) -> list[str]:

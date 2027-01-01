@@ -37,6 +37,10 @@
   not empty` on `gdd-test-*/state`. The suite plugin [hoa_suite.py](.harness/pytest/hoa_suite.py) now
   turns off gh telemetry, whose detached child was the likely writer (inference, 2026-12-31). Drop this
   entry after a month of CI runs without the failure; if it recurs, the writer is something else.
+- **Subtraction candidate (GDD v2):** `FAILOVER_ERROR_RE` in
+  [gdd_wave2.py](skills/change-delivery/gdd/scripts/gdd_wave2.py) still matches error and stderr text to
+  admit `gdd.py stage --failover-from`. The launcher now records typed `provider_failure` in `state.json`
+  (not on the Codex route); remove the pattern when the v2 executors replace that flag.
 - **Managed resume deferred:** `gdd.py stage --resume-run` is not implemented; the design is in the
   2026-11-21 GDD resume-cap pre-review.
 

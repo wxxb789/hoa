@@ -96,6 +96,16 @@ live run. Real agent CLI smoke is opt-in via `GDD_SMOKE_AGENTS`.
 - Accept `--schema`. If checked, report `result: valid|invalid|missing` and
   write `result.json` only when valid. Mark counters that may not cover the
   whole run as partial (`tool_calls_partial`, `turns_partial`, `cost_partial`).
+- A launcher that has typed evidence records `provider_failure` on a finished
+  run: `{status, kind, source}` when the run did not end `done` and the model
+  provider failed its last request (quota, rate limit, overload or outage), else
+  null. `status` is the HTTP error status or null, `kind` the Host's own error
+  kind or null (not both null), `source` the type of the parsed event that
+  carried them. A status counts when it is 402, 429 or 5xx, or when the kind is
+  an exhausted quota; without a status the kind decides. Only typed event fields
+  are read, never message or stderr text. With null or no key (an external
+  adapter) there is no evidence, and a failed run that did not time out or die
+  is an agent error.
 
 ## Headless runner (`agent_run.py`)
 
@@ -165,6 +175,23 @@ Route documentation (configuration, input, and exit-0 success marker):
     carries).
 - **`tail SLUG [N]`** prints the last N (default 20) `activity` entries from
   `state.json` as `kind: summary`.
+- **Provider failures:** each built-in route reads these fields for
+  `provider_failure`. A Host may read its own status or kind off the message;
+  the route takes a status or a quota class as reported, and drops the kinds
+  that are only a guess at the wording (OMP's transient class, OpenCode's
+  rate-limit and internal kinds without a status).
+
+  | Route | Typed fields | Not covered |
+  |---|---|---|
+  | `claude` | `result`: `api_error_status`, `api_error_type`, `api_error`; `assistant`: `error` | a broken stream Claude reports as `unexpected_response` |
+  | `codex` | none: `--json` errors are message text only (its session log types them in `codex_error_info`, which is not read) | every provider failure |
+  | `copilot` | `session.error`: `statusCode`, `errorType`, `providerErrorType`; `model.call_final_result`: `result` | |
+  | `dsh` | `final.reason.error`: `status`, `code` | |
+  | `omo` | assistant message: `providerDiagnostic`, `errorCause` | errors Omo leaves untyped, such as its OpenAI Responses API |
+  | `omp` | assistant message: `errorStatus`, `errorId` (usage-limit class) | failures without a status, such as a refused connection |
+  | `opencode` | `error.error`: `status`, `type` | retries that reach `--max-time` (the run times out); stream errors under HTTP 200 |
+  | `pi` | assistant message: `diagnostics[].details` (Bedrock and Pi Messages APIs) | its other APIs |
+
 - **Results:** when a route does not use a native schema flag, the stage
   prompts for JSON. Prefer structured output, then the whole answer as
   JSON, then its last JSON fence. Validation does not change run state;

@@ -41,6 +41,7 @@ sys.modules.setdefault("agent_run", sys.modules[__name__])
 import gdd_process
 import skill_config
 import stage_result
+from provider_evidence import ProviderFailure, message_failure
 from run_gc import RunGC, gc_claiming as gc_claiming
 from run_process import (
     DATE_RE,
@@ -190,6 +191,7 @@ class Acc(TypedDict):
     observed_provider: str | None
     observed_model: str | None
     observed_api: str | None
+    provider_failure: ProviderFailure | None  # of the last model request, when it failed
     telemetry: NotRequired[dict[str, Any]]  # present only when the run plan asks for it
 
 
@@ -197,7 +199,7 @@ def new_acc(*, telemetry: bool = False) -> Acc:
     acc: Acc = {"session_id": "", "answer": "", "turns": 0, "tool_calls": 0, "cost_usd": None,
            "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
            "error": "", "success_marker": None, "structured": None, "report": "",
-           "observed_provider": None, "observed_model": None, "observed_api": None}
+           "observed_provider": None, "observed_model": None, "observed_api": None, "provider_failure": None}
     if telemetry:
         acc["telemetry"] = {}
     return acc
@@ -244,7 +246,7 @@ def fold_message_events(acc, event):
         cost = cost.get("total") if isinstance(cost, dict) else cost
         if isinstance(cost, (int, float)):
             acc["cost_usd"] = round((acc["cost_usd"] or 0) + cost, 6)
-
+        acc["provider_failure"] = message_failure(message) if message.get("stopReason") == "error" else None
 
 
 def tokens(usage: object, input_key: str, output_key: str, cache_key: str, *also_total: str) -> Usage:
@@ -529,6 +531,7 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
     if failure or (verdict != "done" and acc["error"]):
         state["error"] = ": ".join(filter(None, (failure, acc["error"])))
         state["errors"] = [state["error"]]  # the observer reads `errors`
+    state["provider_failure"] = None if verdict == "done" else acc["provider_failure"]
     if recorded and state.get("last_event_at"):  # the Host ran: the counters are the last tick's, not the whole run's
         state.update(turns_partial=True, tool_calls_partial=True, cost_partial=True)
     if recovered:

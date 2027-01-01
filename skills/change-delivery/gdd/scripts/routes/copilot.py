@@ -5,6 +5,7 @@ import uuid
 
 import skill_config
 from agent_run import Route, die, flags
+from provider_evidence import provider_failure
 
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,12 @@ if TYPE_CHECKING:
     from argparse import Namespace
     from agent_run import Acc, Event
 
+
+# Provider-side values of `session.error`: Copilot's `errorType`, then the endpoint's `providerErrorType`.
+_ERROR_TYPES = ("rate_limit", "quota", "capacity")
+_QUOTA_KINDS = ("quota", "insufficient_quota", "billing_error")
+_ERROR_KINDS = ("rate_limit", "capacity", "rate_limit_error", "rate_limit_exceeded", "overloaded_error",
+                "server_error", "api_error")
 
 
 def usage_summary(usage: Event) -> Event:
@@ -47,8 +54,18 @@ def fold_copilot(acc: Acc, event: Event) -> None:
         acc["turns"] += 1
     elif kind == "tool.execution_start":
         acc["tool_calls"] += 1
+    elif kind == "model.call_final_result" and not event.get("agentId"):  # ends every request, successful too
+        acc["provider_failure"] = provider_failure(
+            kind, None, data.get("result"), kinds=("transport_error", "http_429", "http_5xx"))
     elif kind == "session.error":
         acc["error"] = str(data.get("message") or kind)
+        if not event.get("agentId"):  # a sub-agent's failure is not the run's
+            error_type = data.get("errorType")
+            found = provider_failure(
+                kind, data.get("statusCode"),
+                error_type if error_type in _ERROR_TYPES else data.get("providerErrorType"),
+                kinds=_ERROR_KINDS, quota=_QUOTA_KINDS)
+            acc["provider_failure"] = found or acc["provider_failure"]  # a transport outage has neither
     elif kind == "session.mcp_server_status_changed" and (telemetry := acc.get("telemetry")) is not None:
         server, status = data.get("serverName"), data.get("status")
         if isinstance(server, str) and server and isinstance(status, str) and status:
