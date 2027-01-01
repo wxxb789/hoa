@@ -101,8 +101,8 @@ live run. Real agent CLI smoke is opt-in via `GDD_SMOKE_AGENTS`.
   provider failed its last request (quota, rate limit, overload or outage), else
   null. `status` is the HTTP error status or null, `kind` the Host's own error
   kind or null (not both null), `source` the type of the parsed event that
-  carried them. A status counts when it is 402, 429 or 5xx, or when the kind is
-  an exhausted quota; without a status the kind decides. Only typed event fields
+  carried them. A status counts when it is 402, 429 or 5xx, or when the provider
+  typed an exhausted quota; without a status the kind decides. Only typed event fields
   are read, never message or stderr text, nor a value the Host took from that
   text. With null or no key (an external adapter) there is no evidence, and a
   failed run that did not time out or die is an agent error.
