@@ -24,6 +24,7 @@ from gdd_kernel_types import (
     Mode,
     Notice,
     PipelineStage,
+    Reason,
     RunDone,
     RunGates,
     Step,
@@ -40,6 +41,10 @@ SEQ = 10
 MODES: tuple[Mode, ...] = ("auto", "supervised", "manual")
 
 
+class Carries(str):
+    """An expected dispatch text that the kernel words: only this datum must be in it."""
+
+
 def step(kind: StepName, wait_s: float = 0.0) -> Step:
     return Step(kind=kind, wait_s=wait_s)
 
@@ -48,16 +53,16 @@ def run(stage: AgentStage, **fields: object) -> Dispatch:
     return replace(Dispatch(stage=stage), **fields)
 
 
-def ask(failure: FailureClass, detail: str) -> AskModel:
-    return AskModel(failure=failure, detail=detail)
+def ask(failure: FailureClass, reason: Reason, detail: str = "") -> AskModel:
+    return AskModel(failure=failure, reason=reason, detail=detail)
 
 
-def stop(failure: FailureClass, detail: str) -> Stop:
-    return Stop(failure=failure, detail=detail)
+def stop(failure: FailureClass, reason: Reason) -> Stop:
+    return Stop(failure=failure, reason=reason, detail="")
 
 
-def notice(detail: str) -> Notice:
-    return Notice(detail=detail)
+def notice(reason: Reason) -> Notice:
+    return Notice(reason=reason, detail="")
 
 
 def finding(name: str) -> Finding:
@@ -68,7 +73,7 @@ FINAL = RunGates(final=True)
 SEAL = (step("commit_seal"), FINAL)
 LANDING = (step("push"), step("open_pr"), step("pr_land"))
 CLEANUP = (step("close"), step("reset_branch"))
-ASK = ask("cap_reached", "d")
+ASK = ask("cap_reached", "round_cap", "d")
 F1, F2, F3 = finding("a.py"), finding("b.py"), finding("c.py")
 
 
@@ -82,15 +87,21 @@ def bare(effects: tuple[Effect, ...]) -> tuple[Effect, ...]:
 
 
 def assert_effects(actual: tuple[Effect, ...], expected: tuple[Effect, ...]) -> None:
-    """A `stop`, `notice` or `ask_model` text must carry the expected one; all else must be equal."""
+    """Every field must be equal, except the text of a `stop`, `notice` or `ask_model`.
+
+    That text is free; their `reason` says which path issued them.
+    """
     assert len(actual) == len(expected), actual
     for got, want in zip(bare(actual), expected, strict=True):
-        texts = (Stop, Notice, AskModel)
-        if isinstance(want, texts) and isinstance(got, texts):
-            assert want.detail in got.detail
+        told = (Stop, Notice, AskModel)
+        if isinstance(want, told) and isinstance(got, told):
             got = replace(got, detail=want.detail)
         if isinstance(want, AskModel) and isinstance(got, AskModel) and want.retry is None:
             got = replace(got, retry=None)
+        if isinstance(want, Dispatch) and isinstance(got, Dispatch):
+            if isinstance(want.detail, Carries):
+                assert want.detail in got.detail, got
+                got = replace(got, detail=want.detail)
         assert got == want
 
 

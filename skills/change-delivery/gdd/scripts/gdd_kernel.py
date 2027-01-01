@@ -49,6 +49,7 @@ from gdd_kernel_types import (
     OperatorResolved,
     Outcome,
     Policy,
+    Reason,
     RecoveryChosen,
     ResetDone,
     ResultValidity,
@@ -337,7 +338,7 @@ def _start(state: FactoryState, event: GoalStarted) -> _Next:
     goal_state = replace(goal_state, stage="contract", tried=(), route=0)
     if goal.status != "ready" or is_archived(goal.path):
         why = "is archived" if is_archived(goal.path) else f"status is {goal.status!r}"
-        return _stop(goal_state, "contract_invalid", f"goal {why}", event.at)
+        return _stop(goal_state, "contract_invalid", "not_ready", f"goal {why}", event.at)
     return goal_state, (Step(kind="check_contract"),)
 
 
@@ -416,7 +417,7 @@ def _chosen(goal_state: GoalState, event: RecoveryChosen, ask: AskModel, policy:
                 return _dispatch(_forward(goal_state), policy, event.at, again)
             retry = (stage, (again,))  # the owner's resume carries the change
     if choice == "abandon":
-        return _drop(goal_state, ask.failure, ask.detail)
+        return _drop(goal_state, ask.failure, "abandoned", ask.detail)
     # The owner takes it from here. A rewritten contract is implemented afresh; otherwise the goal
     # resumes `retry`, or an earlier point when only the contract check, which runs anyway, failed.
     if choice in ("reslice", "redesign"):
@@ -426,17 +427,17 @@ def _chosen(goal_state: GoalState, event: RecoveryChosen, ask: AskModel, policy:
         retry = goal_state.resume_at
     detail = _joined(f"the model chose {choice} after {ask.failure}: {ask.detail}", event.detail)
     goal_state = replace(goal_state, choice=choice, pending=())
-    stopped, effects = _stop(goal_state, "contract_invalid", detail, event.at)
+    stopped, effects = _stop(goal_state, "contract_invalid", "model_choice", detail, event.at)
     return replace(stopped, resume_at=retry), effects
 
 
-def _drop(goal_state: GoalState, failure: FailureClass, detail: str) -> _Next:
+def _drop(goal_state: GoalState, failure: FailureClass, reason: Reason, detail: str) -> _Next:
     dropped = replace(
         goal_state, stage="dropped", choice="abandon", failure=failure, detail=detail,
         resume_at=None,
     )
     told = f"goal dropped after {failure}, so goals that require it cannot start: {detail}"
-    return dropped, (Notice(detail=told),)
+    return dropped, (Notice(reason=reason, detail=told),)
 
 
 def _forward(goal_state: GoalState) -> GoalState:
@@ -448,10 +449,10 @@ def _contract_ok(goal_state: GoalState, event: ContractOk, policy: Policy) -> _N
     hours = goal_state.goal.cycle_budget_hours
     if hours is not None and hours > MAX_FULL_CYCLE_HOURS:
         detail = f"Cycle Budget {hours:g}h exceeds {MAX_FULL_CYCLE_HOURS:g}h; reslice the goal"
-        return _stop(goal_state, "contract_invalid", detail, event.at)
+        return _stop(goal_state, "contract_invalid", "budget_over_cap", detail, event.at)
     if goal_state.goal.requires_oracle and not event.oracle_frozen:
         detail = "Oracle: required, but the goal has no frozen oracle"
-        return _stop(goal_state, "contract_invalid", detail, event.at)
+        return _stop(goal_state, "contract_invalid", "oracle_not_frozen", detail, event.at)
     interrupted = goal_state.resume_at
     goal_state = replace(_forward(goal_state), simplify=event.simplify, resume_at=None)
     if interrupted:
@@ -482,9 +483,9 @@ def _run_done(goal_state: GoalState, event: RunDone, effect: Effect, policy: Pol
     stage, verdict = goal_state.stage, event.verdict
     said = f"{stage} returned {verdict}" + (f": {event.summary}" if event.summary else "")
     if verdict == "DECISION_NEEDED":  # an ambiguous or contradictory contract
-        return _stop(goal_state, "contract_invalid", said, event.at)
+        return _stop(goal_state, "contract_invalid", "decision_needed", said, event.at)
     if verdict == "BLOCKED":
-        return _escalate(goal_state, "nonconvergent", said)
+        return _escalate(goal_state, "nonconvergent", "blocked", said)
     accepted = ("APPROVE", "MUST_FIX") if stage == "review" else ("DONE",)
     if verdict not in accepted or (verdict == "MUST_FIX" and not event.findings):
         detail = f"{stage} returned {verdict} with {len(event.findings)} findings"
@@ -527,15 +528,19 @@ def _must_fix(goal_state: GoalState, event: RunDone, policy: Policy) -> _Next:
     counts = (*goal_state.open_counts, len(event.findings))
     goal_state = replace(goal_state, findings=keys, open_counts=counts, fix_returns="review")
     dispatch = Dispatch(stage="fix", findings=event.findings)
-    stalled = ""
+    stalled: Reason | None = None
+    why = ""
     if repeated:
-        stalled = f"repeated findings: {'; '.join(repeated)}"
+        stalled, why = "repeated_findings", f"repeated findings: {'; '.join(repeated)}"
     elif len(counts) >= 3 and counts[-3] <= counts[-2] <= counts[-1]:
-        stalled = f"open findings did not drop over two fix rounds: {counts[-3:]}"
+        stalled = "findings_not_dropping"
+        why = f"open findings did not drop over two fix rounds: {counts[-3:]}"
     goal_state, grown = _grown(goal_state, event.net_loc)
-    if detail := _joined(stalled, grown):
-        retry = ("fix", (dispatch,))
-        return _escalate(goal_state, "nonconvergent", detail, retry=retry, growth=bool(grown))
+    if stalled or grown:  # a stall names the reason; `growth` still says that the diff grew
+        return _escalate(
+            goal_state, "nonconvergent", stalled or "diff_growth", _joined(why, grown),
+            retry=("fix", (dispatch,)), growth=bool(grown),
+        )
     return _dispatch(goal_state, policy, event.at, dispatch)
 
 
@@ -561,7 +566,9 @@ def _gates_passed(goal_state: GoalState, event: GatesPassed, policy: Policy) -> 
         if grown:
             _, again = _seal(goal_state)  # what an owner who accepts the growth runs
             retry = ("seal", again)
-            return _escalate(goal_state, "nonconvergent", grown, retry=retry, growth=True)
+            return _escalate(
+                goal_state, "nonconvergent", "diff_growth", grown, retry=retry, growth=True
+            )
         landing = (Step(kind="push"), Step(kind="open_pr"), Step(kind="pr_land"))
         return replace(goal_state, stage="land"), landing
     # `required` from the contract or the profile outranks every skip condition.
@@ -585,19 +592,19 @@ def _merge_verdict(goal_state: GoalState, event: MergeVerdict, policy: Policy) -
         news: tuple[Effect, ...] = ()
         if red and not told:  # someone has to fix the base, so the owner hears of it once
             why = f"the base is red; the merge waits (blockers: {', '.join(event.blockers)})"
-            news = (Notice(detail=why),)
+            news = (Notice(reason="base_red", detail=why),)
         if not red:  # time in a queue or on checks is not active time
             goal_state = replace(goal_state, waiting_since=event.at)
         elif over := _over_cycle(goal_state, event.at):  # polling a red base is active time
             detail = f"{over} while the base is red"
-            return _escalate(goal_state, "cap_reached", detail, before=news)
+            return _escalate(goal_state, "cap_reached", "cycle_cap", detail, before=news)
         return goal_state, (*news, Step(kind="pr_land", wait_s=policy.merge_wait_s))
     blockers = frozenset(event.blockers) - {"pending"}
     detail = f"merge blocked: {', '.join(event.blockers) or 'no reason'}"
     detail = f"{detail}\n{event.detail}" if event.detail else detail
     actions = policy.actions("merge_blocked")
     if actions[0] != "reland" or not blockers or "other" in blockers:
-        return _escalate(goal_state, "merge_blocked", detail)
+        return _escalate(goal_state, "merge_blocked", "merge_refused", detail)
     goal_state = replace(_forward(goal_state), landing=True)
     if "base" not in blockers and blockers & {"thread", "review", "checks"}:
         fixing = replace(goal_state, fix_returns="seal")  # then `pr_land` again
@@ -608,7 +615,7 @@ def _merge_verdict(goal_state: GoalState, event: MergeVerdict, policy: Policy) -
     cap = _cap(goal_state, policy, "land")
     if goal_state.rounds.land >= cap:
         detail = f"land round cap {cap}: {detail}"
-        return _escalate(goal_state, "cap_reached", detail, retry=("seal", batch))
+        return _escalate(goal_state, "cap_reached", "round_cap", detail, retry=("seal", batch))
     return replace(sealing, rounds=sealing.rounds.bump("land")), batch
 
 
@@ -618,7 +625,7 @@ def _recover(goal_state: GoalState, event: Failed, effect: Effect, policy: Polic
     if goal_state.merged and any(isinstance(item, AskModel) for item in effects or ()):
         # The goal is merged, so there is nothing to reslice or abandon: the owner cleans up.
         detail = f"cleanup after merge failed ({event.failure}): {event.detail}"
-        return _stop(goal_state, "red_line", detail, event.at)
+        return _stop(goal_state, "red_line", "cleanup_failed", detail, event.at)
     return next_state, effects
 
 
@@ -630,14 +637,14 @@ def _recovery(goal_state: GoalState, event: Failed, effect: Effect, policy: Poli
             f"no transition for ({goal_state.stage}, failed): gate_failed cannot answer {effect.kind}"
         )
     if failure in ("red_line", "contract_invalid"):
-        return _stop(goal_state, failure, detail, event.at)
+        return _stop(goal_state, failure, "effect_failed", detail, event.at)
     if isinstance(effect, AskModel):
         return _ask_failed(goal_state, failure, effect, policy, event.at)
     if failure in ("cap_reached", "nonconvergent", "merge_blocked"):
-        return _escalate(goal_state, failure, detail)
+        return _escalate(goal_state, failure, "effect_failed", detail)
     for action in policy.actions(failure):
         if action == "ask_model":
-            return _escalate(goal_state, failure, detail)
+            return _escalate(goal_state, failure, "effect_failed", detail)
         if action == "fix":
             # Verify-stage gates re-run directly; a refused PR re-lands; otherwise review again.
             returns = "seal" if goal_state.landing else "review"
@@ -664,7 +671,8 @@ def _recovery(goal_state: GoalState, event: Failed, effect: Effect, policy: Poli
             again = replace(effect, resume="", wait_s=0.0, route=goal_state.route)
             used = replace(used, route=goal_state.route + 1)
             return _dispatch(used, policy, event.at, again, counted=False)
-    return _escalate(goal_state, "cap_reached", f"recovery used up for {failure}: {detail}")
+    why = f"recovery used up for {failure}: {detail}"
+    return _escalate(goal_state, "cap_reached", "recovery_used_up", why)
 
 
 def _ask_failed(
@@ -676,7 +684,8 @@ def _ask_failed(
         return goal_state, (again,)
     if "retry" not in goal_state.tried:
         return replace(goal_state, tried=("retry",)), (again,)
-    return _drop(goal_state, ask.failure, f"ask_model failed ({failure}): {ask.detail}")
+    why = f"ask_model failed ({failure}): {ask.detail}"
+    return _drop(goal_state, ask.failure, "ask_failed", why)
 
 
 def _joined(*parts: str) -> str:
@@ -708,24 +717,24 @@ def _short_of(
 
 def _refusal(
     goal_state: GoalState, policy: Policy, at: float, stage: AgentStage, counted: bool = True
-) -> str:
-    """Why the cycle cap, the token cap or a round cap refuses a run of `stage`, or ""."""
+) -> tuple[Reason, str] | None:
+    """Why the cycle cap, the token cap or a round cap refuses a run of `stage`, or None."""
     if over := _over_cycle(goal_state, at):
-        return over
+        return "cycle_cap", over
     # Fail closed, since a run of unknown usage cannot be summed, unless the owner lifted the cap.
     if policy.token_cap is not None and not goal_state.over_budget:
         if goal_state.unmetered_runs:
             unknown = f"{goal_state.unmetered_runs} run(s) reported no usage"
-            return f"token cap {policy.token_cap} cannot be checked: {unknown}"
+            return "usage_unknown", f"token cap {policy.token_cap} cannot be checked: {unknown}"
         if goal_state.tokens >= policy.token_cap:
-            return f"token cap {policy.token_cap} reached ({goal_state.tokens} used)"
+            return "token_cap", f"token cap {policy.token_cap} reached ({goal_state.tokens} used)"
     short = _short_of(goal_state, policy, stage, counted)
     if short is None:
-        return ""
+        return None
     reached = f"{short} round cap {_cap(goal_state, policy, short)} reached"
     if short == _spends(goal_state, stage):
-        return reached
-    return f"{reached}, so a fix could not be reviewed"
+        return "round_cap", reached
+    return "unreviewable_fix", f"{reached}, so a fix could not be reviewed"
 
 
 def _grant(goal_state: GoalState, policy: Policy, stage: AgentStage) -> GoalState:
@@ -747,8 +756,9 @@ def _dispatch(
     """Issue one agent run behind the cycle and round caps. Provider reroutes spend no round."""
     stage = dispatch.stage
     if refusal := _refusal(goal_state, policy, at, stage, counted):
+        reason, why = refusal
         retry = (stage, (dispatch,))
-        return _escalate(goal_state, "cap_reached", refusal, before=before, retry=retry)
+        return _escalate(goal_state, "cap_reached", reason, why, before=before, retry=retry)
     if counted:
         goal_state = replace(goal_state, rounds=goal_state.rounds.bump(_spends(goal_state, stage)))
     return replace(goal_state, stage=stage), (*before, dispatch)
@@ -757,6 +767,7 @@ def _dispatch(
 def _escalate(
     goal_state: GoalState,
     failure: FailureClass,
+    reason: Reason,
     detail: str,
     *,
     before: tuple[Effect, ...] = (),
@@ -771,20 +782,24 @@ def _escalate(
     retry = retry or (goal_state.stage, goal_state.pending)
     justifiable = not (growth and goal_state.growth_retried)
     ask = AskModel(
-        failure=failure, detail=detail, retry=retry, growth=growth, justifiable=justifiable
+        failure=failure, reason=reason, detail=detail, retry=retry, growth=growth,
+        justifiable=justifiable,
     )
     return _forward(goal_state), (*before, ask)
 
 
-def _stop(goal_state: GoalState, failure: FailureClass, detail: str, at: float) -> _Next:
+def _stop(
+    goal_state: GoalState, failure: FailureClass, reason: Reason, detail: str, at: float
+) -> _Next:
     if goal_state.pending and goal_state.stage != "contract":  # else an earlier point stays
         goal_state = replace(goal_state, resume_at=(goal_state.stage, goal_state.pending))
     stopped = replace(
         _forward(goal_state), stage="stopped", failure=failure, detail=detail, waiting_since=at
     )
-    return stopped, (Stop(failure=failure, detail=detail),)
+    return stopped, (Stop(failure=failure, reason=reason, detail=detail),)
 
 
 def _scope_stop(goal_state: GoalState, paths: tuple[str, ...], at: float) -> _Next:
     """Overlap or drift is another writer's work: the owner decides who owns the paths."""
-    return _stop(goal_state, "red_line", f"paths outside the goal's scope: {', '.join(paths)}", at)
+    why = f"paths outside the goal's scope: {', '.join(paths)}"
+    return _stop(goal_state, "red_line", "out_of_scope", why, at)

@@ -41,6 +41,20 @@ type Blocker = Literal[
     "base", "base_red", "thread", "review", "checks", "gates", "pending", "other"
 ]
 type MergeOutcome = Literal["MERGE-OK", "MERGE-QUEUED", "BLOCKED"]
+# Which path issued a `stop`, `notice` or `ask_model`. Programs and tests read this; `detail` is
+# free text for whoever reads the effect.
+type Reason = Literal[
+    "not_ready", "budget_over_cap", "oracle_not_frozen",  # the goal's contract
+    "decision_needed", "blocked", "out_of_scope",  # a run's answer and its scope
+    "effect_failed",  # a `failed` event: its class stops or asks, or the run plan says to ask
+    "recovery_used_up", "cleanup_failed",
+    "repeated_findings", "findings_not_dropping", "diff_growth",  # the review loop
+    "cycle_cap", "token_cap", "usage_unknown",  # `usage_unknown`: a run reported no tokens
+    "round_cap", "unreviewable_fix",  # `unreviewable_fix`: no review round left for a fix
+    "merge_refused", "base_red",  # landing
+    "model_choice",  # `GoalState.choice` says which
+    "abandoned", "ask_failed",  # why a goal was dropped
+]
 type RunState = Literal["running", "done", "failed", "killed", "stale", "unknown"]
 type ResultValidity = Literal["valid", "invalid", "missing"]
 type SimplifyRule = int | Literal["required"]  # substantive-line threshold, or always run
@@ -268,6 +282,7 @@ class AskModel(_Effect):
 
     kind: ClassVar[Literal["ask_model"]] = "ask_model"
     failure: FailureClass
+    reason: Reason
     detail: str
     retry: Interrupted | None = None
     growth: bool = False  # the diff-growth stop fired
@@ -280,6 +295,7 @@ class Stop(_Effect):
 
     kind: ClassVar[Literal["stop"]] = "stop"
     failure: FailureClass
+    reason: Reason
     detail: str
 
 
@@ -288,6 +304,7 @@ class Notice(_Effect):
     """Tell the owner what needs no answer (a red base, a dropped goal); it has no outcome."""
 
     kind: ClassVar[Literal["notice"]] = "notice"
+    reason: Reason
     detail: str
 
 

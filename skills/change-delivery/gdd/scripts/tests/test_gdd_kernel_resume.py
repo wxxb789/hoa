@@ -210,7 +210,9 @@ def test_a_rewritten_contract_is_implemented_again_with_a_fresh_allowance(choice
         (question("fix", run("fix", findings=(F1,)), Counts(review=2, fix=2)),
          answer(RecoveryChosen, choice="justified_retry", detail="one rule"),
          run("fix", findings=(F1,), detail="one rule"), Counts(fix=1)),
-        (at_stage("seal", replace(ASK, failure="nonconvergent", retry=("seal", SEAL), growth=True),
+        (at_stage("seal",
+                  replace(ASK, failure="nonconvergent", reason="diff_growth", retry=("seal", SEAL),
+                          growth=True),
                   rounds=Counts(fix=2)),
          answer(RecoveryChosen, choice="justified_retry", detail="one rule"),
          run("fix", detail="d\none rule"), Counts(fix=1)),
@@ -233,7 +235,7 @@ def test_the_owner_never_extends_the_cycle_cap(over_budget: bool) -> None:
     # Waiting for the owner is not active time.
     state, effects = resume(state, at=late + HOUR, over_budget=over_budget)
     (asked,) = effects
-    assert isinstance(asked, AskModel) and "24h cycle cap" in asked.detail
+    assert isinstance(asked, AskModel) and asked.reason == "cycle_cap"
 
 
 def escalate(state: FactoryState, event: Event) -> FactoryState:
