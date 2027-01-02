@@ -102,4 +102,4 @@ def copilot_argv(args: Namespace, extra: list[str]) -> list[str]:
 
 ROUTE = Route("copilot", "argv", copilot_argv, fold_copilot, "result.exitCode",
               lambda marker: type(marker) is int and marker == 0, windows_native=True,
-              telemetry_key="GDD_COPILOT_TELEMETRY")
+              telemetry_key="GDD_COPILOT_TELEMETRY", resume=True)

@@ -827,6 +827,43 @@ class ProbeMandatePilotTests(unittest.TestCase):
                     probe_mandate.verify_c1_proof_file(p)
                 self.assertEqual(probe_mandate.main(["--verify-c1", str(p)]), 2)
 
+    def test_verify_c1_needs_distinct_red_evidence_per_mutant(self) -> None:
+        def row(test: str, **extra: str) -> dict[str, object]:
+            return {
+                "guarantee": "rejects empty token",
+                "valid_input_verified": True,
+                "base_normal_rc": 0,
+                "base_mutant_rc": 1,
+                "head_normal_rc": 0,
+                "head_mutant_rc": 1,
+                "named_test_row": test,
+                "failure_phase": "assertion",
+                **extra,
+            }
+
+        red_a = row("test_a", red_output="FAILED test_a - AssertionError", mutant_id="m1")
+        red_b = row("test_b", red_output="FAILED test_b - AssertionError", mutant_id="m2")
+        copied = {"red_log_sha256": "c" * 64}
+        # Each refused case changes one thing in an accepted one; the result is each row's verdict.
+        cases = [
+            ("single row", [row("test_a")], [True]),
+            ("distinct logs and mutants", [red_a, red_b], [True, True]),
+            ("red log without the named row", [row("test_a", red_output="FAILED other")], [False]),
+            ("one red log for two mutants",
+             [row("test_a", mutant_id="m1", **copied), row("test_b", mutant_id="m2", **copied)],
+             [True, False]),
+            ("one mutant id twice", [red_a, {**red_b, "mutant_id": "m1"}], [True, False]),
+            ("no red evidence", [row("test_a", mutant_id="m1"), row("test_b", mutant_id="m2")], [False, False]),
+            ("no mutant id", [row("test_a", **copied), row("test_b", red_log_sha256="d" * 64)], [False, False]),
+        ]
+        with tempfile.TemporaryDirectory(prefix="hoa-c1-batch-") as td:
+            proof = Path(td) / "proof.json"
+            for name, rows, passed in cases:
+                with self.subTest(name):
+                    proof.write_text(json.dumps(rows), encoding="utf-8")
+                    accepted, results = probe_mandate.verify_c1_proof_file(proof)
+                    self.assertEqual((accepted, [result["passed"] for result in results]), (all(passed), passed))
+
     def test_load_git_diff_uses_three_dot_merge_base_range(self) -> None:
         with mock.patch.object(
             probe_mandate.gdd_process,

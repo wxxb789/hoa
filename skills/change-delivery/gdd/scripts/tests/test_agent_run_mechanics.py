@@ -38,6 +38,33 @@ class RunnerMechanicsTests(unittest.TestCase):
             with mock.patch.dict(os.environ, own, clear=True), mock.patch.object(sys, "prefix", venv):
                 self.assertEqual(agent_run.child_env(set()), own)
 
+    def test_each_host_reports_the_model_and_provider_that_answered(self) -> None:
+        events = {
+            "claude": {"type": "system", "subtype": "init", "session_id": "s1"},
+            "codex": {"type": "thread.started", "thread_id": "t1"},
+            "copilot": {"type": "session.start", "data": {"sessionId": "c1", "model": "m1", "provider": "p1"}},
+            "dsh": {"type": "session", "sessionId": "d1"},
+            "opencode": {"type": "step_finish", "part": {"reason": "stop", "modelID": "m1", "providerID": "p1"}},
+        }
+        for route, event in events.items():
+            with self.subTest(route=route):
+                if route in ("claude", "codex", "dsh"):
+                    event = {**event, "model": "m1", "provider": "p1"}
+                acc = agent_run.new_acc()
+                agent_run.load_route(route).fold(acc, event)
+                self.assertEqual((acc["observed_model"], acc["observed_provider"]), ("m1", "p1"))
+        # The run keeps the requested model beside the observed one and marks what the Host reported.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            agent_run.write_json(run / "state.json", {"state": "running", "model": "requested"})
+            acc = agent_run.new_acc()
+            acc["observed_model"], acc["observed_provider"] = "m1", "p1"
+            final = agent_run.finalize(run, 0, acc)
+            self.assertEqual(
+                {key: final[key] for key in ("model", "observed_model", "model_observed", "provider_observed")},
+                {"model": "requested", "observed_model": "m1", "model_observed": True, "provider_observed": True},
+            )
+
     def test_finalize_keeps_first_terminal_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)

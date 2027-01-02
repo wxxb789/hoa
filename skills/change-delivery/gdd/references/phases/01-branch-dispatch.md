@@ -41,13 +41,9 @@ in [SKILL.md](../../SKILL.md#configuration). Record the measured numbers in the 
 
 ## Run plan
 
-Before the first dispatch, run `uv run scripts/gdd.py setup --repo <path> --goal <id> [--tier <name>] [--plan-file <json>]`.
-`GDD_RUN_PLAN_DEFAULTS` (or operator-only `[gdd]` `tiers` in `~/.config/hoa/skills.*`) may declare named
-tier presets (for example `cohesive` and `sliced`) bundling `roles`, `budgets`, optional
-`worker_guidance_file`, and optional `auto_stack` (`GDD_AUTO_STACK=1` attaches `hoa`'s portable stack
-overlays for `--repo` on authoring stages; default off = zero overhead). When `--tier` is omitted and
-the goal file declares `Sizing: <tier>` matching an operator-defined tier, `setup` selects that tier;
-when `tiers` is unconfigured, setup stays 100% backward-compatible with flat plans.
+Before the first dispatch, run `uv run scripts/gdd.py setup --repo <path> --goal <id> [--plan-file <json>]`.
+A plan holds `roles`, `budgets`, `notes` and an optional `worker_guidance_file`; `--plan-file` is merged
+over the JSON plan that `GDD_RUN_PLAN_DEFAULTS` names.
 Ask the owner once, in one round, only for what `GDD_RUN_PLAN_DEFAULTS` does not give:
 - the role map per agent stage: route (`agent`), `model`, `thinking`, `max_time` — ask only for fields the chosen
   route carries (list below);
@@ -95,23 +91,14 @@ Roles fields per route: `agent` (the route selector) and `max_time` are accepted
 `roles.<stage>.profile` fails clearly on non-omp routes); dsh rejects `model`, `thinking`, and `profile`. Setup
 does not resolve the route, so a field the route cannot carry is refused by the launcher at dispatch.
 
-Opt-in failover and escalation policies (default unset = zero overhead):
-- **Same-worktree failover (`roles.<stage>.fallback_roles` + `gdd.py stage --failover-from <run_name>`):**
-  When an incomplete run terminates in a provider quota / rate-limit / transient 402/429/5xx failure,
-  `--failover-from <run_name>` verifies the prior run's failed/quota state, reports uncommitted worktree
-  changes, selects the next entry in `fallback_roles` (or explicit `--agent`/`--model`), records
-  `failover_from=<run_name>` in ledger & `lineage.json`, and does not spend an extra semantic round cap
-  on `implement`/`fix`.
-- **Finding-density / non-convergence escalation (`budgets.escalate_finding_threshold`,
-  `budgets.escalate_after_rounds`, `roles.<stage>.escalation_role`):** When `gdd.py stage --stage fix`
-  sees open structured JSON findings `>= escalate_finding_threshold` or prior `fix`/`review` rounds
-  `>= escalate_after_rounds`, it switches automatically to `escalation_role` (recording `escalated=true`
-  in ledger & `lineage.json`) or emits a clear stderr advisory when `escalation_role` is unconfigured.
+`roles.<stage>.fallback_roles` (a list of role objects, default none) is read by the recovery policy in
+`scripts/gdd_kernel_types.py` (`Policy.from_run_plan`), which falls back to them after a provider
+failure; `gdd.py stage` does not use it.
 
 ## Dispatch tooling
 
 ```text
-uv run scripts/gdd.py stage --repo <path> --goal <id> --stage <stage> [--findings FILE] [--base SHA] [--launcher CMD] [--dry-run] [--wait]
+uv run scripts/gdd.py stage --repo <path> --goal <id> --stage <stage> [--findings FILE] [--base SHA] [--launcher CMD] [--resume-run RUN] [--dry-run] [--wait]
 ```
 
 Renders the stage prompt from `references/stage-templates/<stage>.md`, refuses to ship an unresolved
@@ -137,7 +124,7 @@ batched rounds rather than hand-patching the tool mid-run, and never let the ope
 become the documented interface.
 
 Delivery-specific transport rules: one headless run per stage = fresh context; never resume a previous
-increment; parallel increments need `git worktree add` per branch; a fresh worktree has no build
+increment (a failed or interrupted run of this stage may continue, [phase 7](07-ledger.md#managed-resume)); parallel increments need `git worktree add` per branch; a fresh worktree has no build
 outputs, so run the repo's build before any gate that reads compiled assemblies; never run two heavy
 builds at once on a host sized for one. Launcher contract, artifacts, recovery and liveness:
 [`references/transport.md`](../transport.md).
@@ -145,8 +132,8 @@ builds at once on a host sized for one. Launcher contract, artifacts, recovery a
 ## Pitfalls this phase answers
 
 - **A process killed by a signal has no established cause.** Record the launcher's termination
-  result; require an OS resource event to attribute it to OOM. Check whether the partial tree can
-  be resumed before dispatching a new increment.
+  result; require an OS resource event to attribute it to OOM. Check whether the run can continue
+  ([managed resume](07-ledger.md#managed-resume)) before dispatching a new increment.
 
 ## Support files
 

@@ -16,4 +16,4 @@ def omo_argv(args: Namespace, extra: list[str]) -> list[str]:
 
 
 ROUTE = Route("omo", "stdin", omo_argv, fold_message_events, "the last assistant message_end stopReason",
-              message_succeeded, windows_native=True)
+              message_succeeded, windows_native=True, resume=True)

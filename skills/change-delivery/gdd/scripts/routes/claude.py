@@ -57,4 +57,4 @@ def claude_argv(args: Namespace, extra: list[str]) -> list[str]:
 
 
 ROUTE = Route("claude", "stdin", claude_argv, fold_claude, "the result event outcome",
-              lambda marker: marker == "success")
+              lambda marker: marker == "success", resume=True)

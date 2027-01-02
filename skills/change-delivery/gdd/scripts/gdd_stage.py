@@ -178,30 +178,18 @@ def resolve_guidance_file(flag=None, *, repo=None, plan_value=None):
     return resolved_path
 
 
-def inject_worker_guidance(stage, rendered, guidance_file, *, stack_guidance_file=None):
-    """Inject Read-first worker guidance / portable stack overlay pointers for authoring stages.
+def inject_worker_guidance(stage, rendered, guidance_file):
+    """Inject the Read-first worker guidance pointer for authoring stages.
 
-    When both guidance_file and stack_guidance_file are None, or stage is not an authoring stage,
-    returns rendered byte-for-byte unchanged. When both are provided, emits a single Read-first
-    section listing operator guidance first and the portable stack overlay second.
+    Without guidance_file, or outside an authoring stage, returns rendered byte-for-byte unchanged.
     """
-    if (not guidance_file and not stack_guidance_file) or stage not in AUTHORING_STAGES:
+    if not guidance_file or stage not in AUTHORING_STAGES:
         return rendered
     nl = "\r\n" if "\r\n" in rendered else "\n"
-    pointers = []
-    if guidance_file:
-        code_path = _markdown_code_span(guidance_file)
-        pointers.append(
-            f"Read first: operator worker guidance at {code_path} "
-            "(apply it alongside the goal contract and repo rules)."
-        )
-    if stack_guidance_file:
-        stack_code_path = _markdown_code_span(stack_guidance_file)
-        pointers.append(
-            f"Read first: portable stack overlay at {stack_code_path} "
-            "(apply it alongside the goal contract and repo rules)."
-        )
-    pointer_block = f"{nl}{nl}".join(pointers)
+    pointer_block = (
+        f"Read first: operator worker guidance at {_markdown_code_span(guidance_file)} "
+        "(apply it alongside the goal contract and repo rules)."
+    )
     lines = rendered.splitlines(keepends=True)
     for index, line in _iter_top_level_lines(lines):
         if _is_atx_h2(line, READ_FIRST_HEADING) or _is_atx_h2(line, "## Read first"):
@@ -333,19 +321,6 @@ def goal_state_header(goal_file):
     return state_header(head_text)
 
 
-def goal_sizing_header(goal_file):
-    """Optional `Sizing:` tier token from the first 15 lines of a goal file, or ''."""
-    if not goal_file or goal_file == "-":
-        return ""
-    try:
-        with open(goal_file, encoding="utf-8", errors="replace") as handle:
-            head_text = "".join(handle.readline() for _ in range(15))
-    except OSError:
-        return ""
-    found = re.search(r"(?im)^[\s*#]*sizing[\s*]*:[*\s]*([a-z0-9_-]+)", head_text)
-    return found.group(1).lower() if found else ""
-
-
 def goal_cycle_budget_spec(goal_file) -> tuple[str | None, CycleBudget | None]:
     """Return the first cycle-budget header and its parse, distinguishing empty from absent."""
     if not goal_file or goal_file == "-":
@@ -395,8 +370,13 @@ def dispatch_problems(
     cycle_budget_raw=None,
     cycle_budget=None,
     active_cycle_seconds=None,
+    resuming=False,
 ):
-    """Why this dispatch must not start. Pure: the caller supplies the facts."""
+    """Why this dispatch must not start. Pure: the caller supplies the facts.
+
+    `resuming` continues a started increment, whose own interrupted run may already have completed or
+    archived the contract, so neither of those refuses it.
+    """
     problems = []
     hours = cycle_budget.hours if cycle_budget is not None else cycle_budget_hours
     if stage == "implement":
@@ -421,11 +401,11 @@ def dispatch_problems(
                 "no goal contract found — pass --goal that matches GDD_GOAL_GLOB, "
                 "or write the contract first (phase 0)"
             )
-        elif is_archived(goal_file):
+        elif is_archived(goal_file) and not resuming:
             problems.append(
                 f"contract {goal_file} is archived — an increment starts from an active goal"
             )
-        elif goal_state in NOT_READY_STATES:
+        elif goal_state in NOT_READY_STATES and not (resuming and goal_state == "completed"):
             problems.append(
                 f"contract {goal_file} declares state {goal_state!r}; refine and activate it "
                 "in its own commit before implementing"
@@ -447,6 +427,9 @@ def dispatch_problems(
                 if stage == "implement"
                 else "resolve the dirt before dispatching without a baseline"
             )
+            if resuming and stage in AUTHORING_STAGES:
+                # A snapshot taken now would record the run's own partial work as pre-existing.
+                hint = "no baseline tells the run's work from other changes; check it, then pass --force"
         problems.append(
             f"worktree is dirty before {stage}: {', '.join(dirty_paths)} — {hint}"
         )

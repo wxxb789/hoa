@@ -301,6 +301,7 @@ class Route:
     legacy: tuple[Literal["backend", "profile", "session_id"], ...] = ()
     windows_native: bool = False  # never cross cmd.exe's batch shim boundary
     telemetry_key: str | None = None  # operator opt-in, snapshotted into run.json
+    resume: bool = False  # argv continues the Host session `args.resume`; `gdd.py stage --resume-run` needs it
 
 
 class RouteError(ValueError):
@@ -397,6 +398,7 @@ def parse_route(name: str, path: Path, source: bytes) -> Route:
                                                          for key in route.legacy),
          "expected a tuple of legacy start option names"),
         ("windows_native", isinstance(route.windows_native, bool), "expected a bool"),
+        ("resume", isinstance(route.resume, bool), "expected a bool"),
         ("telemetry_key", route.telemetry_key is None or isinstance(route.telemetry_key, str) and route.telemetry_key,
          "expected a non-empty configuration key or None"),
     )

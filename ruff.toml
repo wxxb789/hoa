@@ -85,7 +85,6 @@ mypy-init-return = true
 "skills/change-delivery/gdd/scripts/tests/test_gdd.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/test_gdd_commit.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/test_gdd_config_and_omp_skills.py" = ["ANN"]
-"skills/change-delivery/gdd/scripts/tests/test_gdd_wave2.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/test_live_view.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/test_no_window.py" = ["ANN"]
 "skills/change-delivery/gdd/scripts/tests/test_omo_route.py" = ["ANN"]

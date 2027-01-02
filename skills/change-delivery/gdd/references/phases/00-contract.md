@@ -15,8 +15,8 @@ review/fix, CI, and merge; typically 2–4h, unusual 8–24h justified, predicte
 ready) ≈ one PR. If a goal needs two PRs, it was two goals. Full-Auto gate: GDD requires written
 `Goals` (`define-goal`) + `Core Design` (`docs/core-design.md` or repo convention) and
 machine-checkable positive + must-fail Done-when criteria. Simple fixes, interactive tweaks, and
-subjective polish stay direct/interactive, never a GDD goal queue. Optional `Sizing:` tier labels
-select operator-configured run-plan presets (`--tier`), never vendor model IDs in tracked contracts.
+subjective polish stay direct/interactive, never a GDD goal queue. Tracked contracts carry no vendor
+model IDs; routes and models belong in the run plan.
 If the contract fails any clause, fix the contract — do not dispatch and hope.
 
 ## Protocol boundary

@@ -231,14 +231,14 @@ class HoaCliTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "conflicting config files"):
             resolve_endpoint("custom", env={}, root=dup_root, repo_root=False)
 
-    def test_endpoint_resolves_cli_alias_in_a_user_file_with_gdd_tiers(self):
+    def test_endpoint_resolves_cli_alias_and_refuses_a_repo_table(self):
         xdg = self.root / "xdg"
         directory = xdg / "hoa"
         directory.mkdir(parents=True)
         config = directory / "skills.toml"
         config.write_text(
             '[rubric-judge]\nHOA_RUBRIC_JUDGE_MODEL = "user-alias"\n'
-            'base_url = "http://127.0.0.1:9/v1"\n[gdd.tiers]\nfast = "fixture"\n',
+            'base_url = "http://127.0.0.1:9/v1"\n',
             encoding="utf-8",
         )
         env = {"XDG_CONFIG_HOME": str(xdg)}
@@ -248,11 +248,11 @@ class HoaCliTests(unittest.TestCase):
         repo = self.root / "repo"
         untrusted = repo / ".hoa" / "skills.toml"
         untrusted.parent.mkdir(parents=True)
-        untrusted.write_text('[gdd.tiers]\nfast = "fixture"\n', encoding="utf-8")
+        untrusted.write_text('[gdd.nested]\nfast = "fixture"\n', encoding="utf-8")
         with self.assertRaises(ConfigError) as error:
             resolve_endpoint("rubric-judge", env=env, repo_root=repo)
         self.assertIn(str(untrusted.resolve()), str(error.exception))
-        self.assertIn("gdd.tiers", str(error.exception))
+        self.assertIn("gdd.nested", str(error.exception))
 
     def test_mirror_rates_lookup_reads_past_another_skills_nested_tables(self) -> None:
         xdg = self.root / "xdg"

@@ -33,4 +33,4 @@ def sanitize_pi_env(env: dict[str, str]) -> None:
 
 
 ROUTE = Route("pi", "stdin", pi_argv, fold_message_events, "the last assistant message_end stopReason",
-              message_succeeded, sanitize_env=sanitize_pi_env)
+              message_succeeded, sanitize_env=sanitize_pi_env, resume=True)

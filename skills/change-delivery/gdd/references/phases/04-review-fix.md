@@ -46,9 +46,6 @@
    reslice, clarify, justified retry (changing the mechanism — collapse to one uniform rule, cover
    sibling fields/shapes, and audit via `oracle-reopen` when oracle-bound), or abandon within
    authority.
-   If operator plan budgets configure `escalate_finding_threshold` or `escalate_after_rounds` alongside
-   `roles.fix.escalation_role`, `gdd.py stage --stage fix --findings <file>` switches to the escalation
-   role automatically on dense findings or non-converging rounds and records `escalated=true`.
 8. **A residual limit already recorded does not discharge a finding.** When the reviewer names exactly
    the case the goal record lists as a known limit, that limit is unpaid debt: implement the resolution
    or make the omission explicit in code, then rewrite the limit. "Documented, therefore out of scope"

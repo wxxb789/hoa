@@ -6,7 +6,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "99"
+  revision: "100"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -109,7 +109,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_CI_BUDGET`, `GDD_CI_WASTE` | delivery-pipeline budget checked at the start of a chain ([phase 1](references/phases/01-branch-dispatch.md)): wall-clock ceiling for the median green push run on the base, and the failed + cancelled share of recent runs above which CI is fixed before feature goals | `30m` / `30%` |
 | `GDD_WORKER_GUIDANCE_FILE` | optional operator-maintained worker guidance file (`--guidance-file` on `gdd.py stage` overrides). When set, validated to exist and be readable (fails closed otherwise) and injected as a `Read first` pointer into authoring prompts (`implement`, `apply`, `fix`); ignored by read-only stages (`review`, `simplify`) | unset (prompts unchanged) |
 | `GDD_GATES` | JSON array of gate commands for `gdd.py commit`, overridden by repeated `--gate`. Use POSIX quoting and forward slashes on every OS. Commands run in the repo root without a shell except for Windows batch shims. Quote the array as a scalar in the config file; stage prompts still accept a legacy plain-text environment value. | none (push refused without gates) |
-| `GDD_RUN_PLAN_DEFAULTS`, `GDD_AUTO_STACK` | JSON run-plan defaults (named `tiers`, `fallback_roles`, `escalation_role`) merged by `gdd.py setup [--tier NAME]` ([phase 1](references/phases/01-branch-dispatch.md#run-plan)); `GDD_AUTO_STACK=1` attaches `hoa` stack overlays on authoring stages | none / off |
+| `GDD_RUN_PLAN_DEFAULTS` | JSON run-plan defaults that `gdd.py setup --plan-file` is merged over ([phase 1](references/phases/01-branch-dispatch.md#run-plan)) | none |
 | `GDD_WORKTREE_SCOPE` | `worktree-scope.py` path; the merge, review-bot, queue and restack keys are `gdd-pr-land`'s | bundled `scripts/worktree-scope.py` |
 
 `gdd.py` resolves these keys through `scripts/skill_config.py` ([references/configuration.md](references/configuration.md)); the chain-start thresholds are read with the same resolver ([phase 1](references/phases/01-branch-dispatch.md)). Run bundled scripts with `uv run <path>` (on failure, read [references/troubleshooting.md](references/troubleshooting.md)).

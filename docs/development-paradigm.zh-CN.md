@@ -46,7 +46,7 @@ contract → implement → verify → [simplify → apply] → review → fix �
 - **精确对象合并门禁**：`pr-merge-check.py` 要求 `--verified-head` 与通过 CI 和机器评审的提交 SHA 完全一致。
 - **工作区卫生守卫**：`gdd.py commit` 拒绝工作树中引入的禁用仓内临时/草稿/worktree 目录，并输出解析后的合法替代路径。
 - **证据驱动模式（`Explore` / `Design` / `Deliver` / `Learn`）**：以不确定性与实证信号替代固定日历节奏——`north-star` 负责项目起点、主动质疑问题、低成本原型/探针与活 Core Design（`Explore`/`Design`），`define-goal` 负责验证优先滚动波拆解（`Design`），`gdd` 保持严格精确头交付流水线（`Deliver`），仅当共享抖动、重复缺陷族、文件超限或假设证伪等信号累积时才按证据触发 `gdd-consolidate` / `reverse-align` / `Reflect`（`Learn`）。信号本身不是授权（普通想法静默记录，实质证据在自然检查点呈现，前提破裂仅立即暂停受影响分支）。
-- **全自动准入门禁与验证优先 1 天上限周期**：Full-Auto GDD 要求具备书面 `Goals`（`define-goal`）+ `Core Design` 及机器可验证正反门禁；简单修复与主观微调留在 Semi-Auto / 直接修复。每个 `ready` Goal 是最小有意义、可独立验证且可安全合并的增量，**全周期上限 1 天（24h）**（常规 2–4h，特殊 8–24h 需说明理由，预计超 24h 拒绝标为 ready，活跃耗时与外部等待分开记录）；可选 `--tier` 预设绑定操作者本地 run-plan（零硬编码模型 ID）。
+- **全自动准入门禁与验证优先 1 天上限周期**：Full-Auto GDD 要求具备书面 `Goals`（`define-goal`）+ `Core Design` 及机器可验证正反门禁；简单修复与主观微调留在 Semi-Auto / 直接修复。每个 `ready` Goal 是最小有意义、可独立验证且可安全合并的增量，**全周期上限 1 天（24h）**（常规 2–4h，特殊 8–24h 需说明理由，预计超 24h 拒绝标为 ready，活跃耗时与外部等待分开记录）；受版本控制的 contract 不硬编码模型 ID，路由与模型写在操作者本地的 run plan 中。
 
 ## 2. 编排器严格可选（第 3 层）
 

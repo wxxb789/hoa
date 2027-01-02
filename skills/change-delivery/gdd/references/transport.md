@@ -125,7 +125,9 @@ All eight standard CLI routes ship built into `gdd` under
 route installs. Optional custom or override routes may still live in a sibling
 `gdd-route-<agent>/scripts/route.py` (or legacy `gdd-route-cc` for `claude`)
 beside the lexical path of `gdd` (or under `GDD_SKILLS_ROOT`, where env
-overrides the `[gdd]` config file).
+overrides the `[gdd]` config file). A route sets `resume=True` when its argv
+continues the session in `args.resume`, as all eight built-ins do;
+`gdd.py stage --resume-run` refuses a route that does not.
 
 Route documentation (configuration, input, and exit-0 success marker):
 
@@ -219,9 +221,10 @@ scans with `.gc.lock` and skips busy `.start.lock` or an adapter's `refresh` cla
 
 ## Rules that come from delivery, not transport
 
-One fresh run per stage; an interrupted turn is not resumed through the launcher. Reconcile the
-run's partial work first (phase 7), and a further attempt is a new `gdd.py stage` dispatch that
-spends a round. Poll at turn boundaries. Never attach a
+One fresh run per stage. An interrupted turn is not resumed with a raw launcher call: reconcile the
+run's partial work first (phase 7); a further attempt is a new `gdd.py stage` dispatch that spends a
+round, with `--resume-run <run>` when it should continue that run's session
+([managed resume](phases/07-ledger.md#managed-resume)). Poll at turn boundaries. Never attach a
 second writer to a live turn. Use a separate worktree for concurrent increments; serialize heavy
 gates on constrained hosts and build artifacts before checking them.
 

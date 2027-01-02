@@ -68,4 +68,4 @@ def prepare(args: Namespace) -> None:
 
 ROUTE = Route("dsh", "stdin", dsh_argv, fold_dsh, "the last final.reason.kind", lambda marker: marker == "completed",
               scrub_env=("DSH_PROFILE", "DSH_PROFILE_DIR", "DSH_SESSION_ID"),
-              prepare=prepare, legacy=("session_id",))
+              prepare=prepare, legacy=("session_id",), resume=True)
