@@ -17,8 +17,7 @@ uv run <gdd-skill>/../gdd-pr-land/scripts/pr-merge-check.py <pr> --repo <path> -
    merge it records gdd's ledger close itself (`gdd.py close`). A configured post-land hook
    (`--post-land` at `enqueue`, or `GDD_POST_LAND`) replaces that close, so a hook that must keep
    the ledger runs `gdd.py close` itself.
-4. **Base moved:** `gdd-pr-land`'s `restack.py` rebases the PR worktree and redoes its bumps; the
-   new head needs new review and gates.
+4. **Base moved:** rebase the PR worktree onto the base; the new head needs new review and gates.
 
 ## Ledger and reset
 

@@ -1,0 +1,56 @@
+name: Release
+
+# Run by hand. Consumes changes/*.md on a new release/v<version> branch and stops there: a person's
+# pull request, squash merge and tag finish the release (.harness/README.md, "Releasing").
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Push the release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          conclusion="$(gh run list --workflow ci.yml --branch main --commit "$sha" \
+            --json conclusion --jq '.[0].conclusion // empty')"
+          if [ "$conclusion" != success ]; then
+            echo "::error::The latest CI run on main's tip $sha is not successful (${conclusion:-none or running})."
+            exit 1
+          fi
+          version="$(uv run --locked python .harness/changesets.py release)"
+          if [ -z "$version" ]; then
+            echo "::error::No changeset fragments in changes/; nothing to release."
+            exit 1
+          fi
+          uv run --locked python .harness/generate_manifests.py
+          uv run --locked python .harness/generate_index.py
+          branch="release/v$version"
+          git checkout -b "$branch"
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="github-actions@example.com" \
+            commit -m "chore(release): v$version"
+          git push origin "$branch"
+          echo "Pushed v$version to \`$branch\`." >> "$GITHUB_STEP_SUMMARY"

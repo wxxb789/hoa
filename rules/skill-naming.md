@@ -67,7 +67,7 @@ A standing constraint for naming a new skill and for renaming one. Visibility an
 
 A category move (same name, different `skills/<category>/` parent) is not a rename: it keeps the
 name, creates no retired entry, and does not reset the revision unless the package is also edited.
-It changes the skill's pack, so bump `project.version` ([skill-categories.md](skill-categories.md)).
+It changes the skill's pack, so add a changeset ([skill-categories.md](skill-categories.md)).
 
 Rename only for: a banned or misleading word, a single-word name, a break in a chained family's
 pattern, or an exact clash with an installed skill. A clash with an upstream skill the owner has
@@ -82,8 +82,8 @@ not installed is not a reason. In one change:
    was never released gets no entry. Omit a name that the owner's selection still installs from an
    upstream source (as with mattpocock's `improve-codebase-architecture`): the remove command matches
    by name, not source.
-3. The renamed directory restarts at `metadata.revision: "1"` (`.harness/version.py check-revisions`
-   treats it as a new skill); bump the revision of every other skill whose directory the rename
+3. The renamed directory restarts at `metadata.revision: "1"` (`.harness/changesets.py check`
+   treats it as a new skill); the changeset lists every other skill whose directory the rename
    touched.
 4. On each device, users run the generated remove line and then re-run the install-all command or
    the skill's current generated row (a saved command still names the old skill): `npx skills update`

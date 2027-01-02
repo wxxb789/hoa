@@ -132,7 +132,7 @@ reuses passes for byte-identical inputs and runs only the test files whose input
 
 | Job | Command / Scope | Protects |
 |---|---|---|
-| `test` | `uv run --locked python .harness/check.py` (`core` and `evals`) | All static gates (privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, GDD standalone checks, and trigger evals |
+| `test` | `uv run --locked python .harness/check.py` (`core` and `evals`) | All static gates (privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR changesets), Ruff, LF EOL check, pytest suites, GDD standalone checks, and trigger evals |
 | `windows-cli` | `uv run --locked python .harness/check.py --group cli-harness` on Windows | Fast Windows coverage for `hoa_cli` and `.harness/tests` on every PR/push |
 | `gdd-runner` | `uv run --locked python .harness/check.py --group gdd-runner` on Linux + Windows | Native cross-platform GDD runner/route contracts (Linux adds private tmux integration test) |
 | `gdd-observer` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` on Linux + Windows | Plugin typecheck and Vitest on Linux + Windows |

@@ -1,10 +1,9 @@
 # Changelog
 
-Entries are dated and optional; no CI gate requires one. Each skill counts its own iterations in
-`metadata.revision`; `project.version` in `pyproject.toml` versions the `hoa-cli` package and the
-generated plugin manifests, not the skills, but any PR that changes a shipped skill or the packs
-must bump it. Earlier entries retain the retired project `VERSION` numbers and historical per-skill
-versions.
+The release workflow writes each version's section from the `changes/` fragments. Each skill counts
+its own iterations in `metadata.revision`; `project.version` in `pyproject.toml` versions the
+`hoa-cli` package and the generated plugin manifests, not the skills. Earlier entries retain the
+retired project `VERSION` numbers and historical per-skill versions.
 
 ## 2027-01-02
 

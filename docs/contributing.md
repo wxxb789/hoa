@@ -81,25 +81,35 @@ distinguishes the implementations and their evidence limits.
 
 ## Revisions and bilingual policy
 
-There is no release bundle: `npx skills` installs directly from the GitHub
-default branch. `project.version` in `pyproject.toml` versions the `hoa-cli`
-package and the generated plugin manifests, not the skills. Bump it in any PR that
-changes a shipped skill or the packs, because Claude Code refreshes an installed
-plugin only when that version changes. On a pull request, `check-revisions` fails
-when anything changed under `skills/`, `.claude-plugin/`, `.cursor-plugin/`,
-`.codex-plugin/` or `.agents/plugins/`, or in `package.json`, and
-`project.version` is not above origin/main's: run `uv version --bump patch`, then
-`uv run --locked python .harness/generate_manifests.py`. Each skill tracks its
-own integer-string `metadata.revision`. Raise it by one for each skill directory
-the PR changes; that alone does not deliver the change to Claude Code users. New
-skill names, including renames, start at `"1"`; register a rename in the
+`npx skills` installs directly from the GitHub default branch. `project.version`
+in `pyproject.toml` versions the `hoa-cli` package and the generated plugin
+manifests, not the skills; Claude Code refreshes an installed plugin only when it
+changes. Each skill counts its own iterations in `metadata.revision`.
+
+Pull requests edit neither number, and no version heading in the
+[changelog](../CHANGELOG.md). A PR that changes anything under `skills/`,
+`.claude-plugin/`, `.cursor-plugin/`, `.codex-plugin/` or `.agents/plugins/`, or
+`package.json`, adds one changeset fragment, `changes/<slug>.md`:
+
+```markdown
+patch: gdd, gdd-pr-land
+One line of changelog text.
+```
+
+The first line is the level (`patch`, `minor` or `major`) and every changed skill.
+New skill names, including renames, start at `metadata.revision: "1"` and are not
+listed; register a rename in the
 [retired skill registry](../.harness/retired_skills.toml). A pure category move
-is not a change to the skill: it keeps the old revision and needs no retired
-entry (the `project.version` bump still applies), while a move plus any package
-edit must bump that skill.
-Run `uv run --locked python .harness/version.py check-revisions`. The
-[changelog](../CHANGELOG.md) is dated and optional; earlier entries preserve
-historical project and per-skill versions.
+needs a fragment but lists no skill. Fragments sit directly in `changes/`; do not
+edit or delete a pending one, or reuse the name of a released one. Check with
+`uv run --locked python .harness/changesets.py check`.
+
+A release is started by hand. The [release workflow](../.github/workflows/release.yml)
+raises `project.version` and the listed revisions, regenerates the manifests and
+indexes, writes the changelog, deletes the fragments and pushes the result to
+`release/v<version>`; the operator opens, merges and tags it as described in
+[Releasing](../.harness/README.md#releasing). `check` accepts a diff that only
+releases: every pending fragment deleted, the changelog, and version numbers.
 
 For bilingual docs, English is the source of truth; update the Simplified
 Chinese mirror in the same commit, in the same section order, with the same

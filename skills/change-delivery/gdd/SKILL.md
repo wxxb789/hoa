@@ -110,7 +110,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_WORKER_GUIDANCE_FILE` | optional operator-maintained worker guidance file (`--guidance-file` on `gdd.py stage` overrides). When set, validated to exist and be readable (fails closed otherwise) and injected as a `Read first` pointer into authoring prompts (`implement`, `apply`, `fix`); ignored by read-only stages (`review`, `simplify`) | unset (prompts unchanged) |
 | `GDD_GATES` | JSON array of gate commands for `gdd.py commit`, overridden by repeated `--gate`. Use POSIX quoting and forward slashes on every OS. Commands run in the repo root without a shell except for Windows batch shims. Quote the array as a scalar in the config file; stage prompts still accept a legacy plain-text environment value. | none (push refused without gates) |
 | `GDD_RUN_PLAN_DEFAULTS` | JSON run-plan defaults that `gdd.py setup --plan-file` is merged over ([phase 1](references/phases/01-branch-dispatch.md#run-plan)) | none |
-| `GDD_WORKTREE_SCOPE` | `worktree-scope.py` path; the merge, review-bot, queue and restack keys are `gdd-pr-land`'s | bundled `scripts/worktree-scope.py` |
+| `GDD_WORKTREE_SCOPE` | `worktree-scope.py` path; the merge, review-bot and queue keys are `gdd-pr-land`'s | bundled `scripts/worktree-scope.py` |
 
 `gdd.py` resolves these keys through `scripts/skill_config.py` ([references/configuration.md](references/configuration.md)); the chain-start thresholds are read with the same resolver ([phase 1](references/phases/01-branch-dispatch.md)). Run bundled scripts with `uv run <path>` (on failure, read [references/troubleshooting.md](references/troubleshooting.md)).
 

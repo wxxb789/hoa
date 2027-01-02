@@ -249,10 +249,8 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIn("GATE: PASS (partial: opt-skip)", human)
         self.assertIn("Timing (slowest first):", human)
 
-    def test_skill_revisions_list_and_verdict_share_event_requiredness(self) -> None:
-        rev_spec = next(
-            c for c in check_runner.DEFAULT_CHECKS if c.id == "skill-revisions"
-        )
+    def test_changesets_list_and_verdict_share_event_requiredness(self) -> None:
+        pr_spec = next(c for c in check_runner.DEFAULT_CHECKS if c.id == "changesets")
         ok_spec = check_runner.CheckSpec(
             "ok",
             "OK",
@@ -261,38 +259,38 @@ class CheckRunnerTests(unittest.TestCase):
         )
         clean_env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
         with mock.patch.dict(os.environ, clean_env, clear=True):
-            rc_l, out_l, _ = _capture_main(["--list"], checks=(ok_spec, rev_spec))
+            rc_l, out_l, _ = _capture_main(["--list"], checks=(ok_spec, pr_spec))
             self.assertEqual(rc_l, 0)
-            self.assertIn("skill-revisions\tcore\toptional\t", out_l)
+            self.assertIn("changesets\tcore\toptional\t", out_l)
 
             rc_lj, out_lj, _ = _capture_main(
-                ["--list", "--json"], checks=(ok_spec, rev_spec)
+                ["--list", "--json"], checks=(ok_spec, pr_spec)
             )
             self.assertEqual(rc_lj, 0)
             self.assertFalse(json.loads(out_lj)["checks"][1]["required"])
 
-            rc, out, _ = _capture_main(["--json"], checks=(ok_spec, rev_spec))
+            rc, out, _ = _capture_main(["--json"], checks=(ok_spec, pr_spec))
         self.assertEqual(rc, 0)
         data = json.loads(out)
         self.assertTrue(data["ok"])
-        self.assertEqual(data["partial"], ["skill-revisions"])
+        self.assertEqual(data["partial"], ["changesets"])
         self.assertEqual(data["checks"][1]["status"], "SKIP")
 
         # On a pull_request event, --list reports required and a SKIP rewrites to FAIL.
         forced_skip = check_runner.CheckSpec(
-            "skill-revisions",
-            rev_spec.title,
+            "changesets",
+            pr_spec.title,
             "core",
             lambda _r: check_runner.CheckResult("SKIP", "unexpected skip"),
-            required_when=rev_spec.required_when,
+            required_when=pr_spec.required_when,
         )
         with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}):
-            rc_pl, out_pl, _ = _capture_main(["--list"], checks=(ok_spec, rev_spec))
+            rc_pl, out_pl, _ = _capture_main(["--list"], checks=(ok_spec, pr_spec))
             self.assertEqual(rc_pl, 0)
-            self.assertIn("skill-revisions\tcore\trequired\t", out_pl)
+            self.assertIn("changesets\tcore\trequired\t", out_pl)
 
             rc_plj, out_plj, _ = _capture_main(
-                ["--list", "--json"], checks=(ok_spec, rev_spec)
+                ["--list", "--json"], checks=(ok_spec, pr_spec)
             )
             self.assertEqual(rc_plj, 0)
             self.assertTrue(json.loads(out_plj)["checks"][1]["required"])

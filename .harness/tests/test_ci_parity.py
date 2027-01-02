@@ -25,7 +25,7 @@ import check as check_runner  # noqa: E402  # pyright: ignore[reportImplicitRela
 GATE_PREFIX = ["uv", "run", "--locked", "python", ".harness/check.py"]
 # Jobs that must run on every push and pull request.
 REQUIRED_JOBS = ("test", "windows-cli", "gdd-observer", "gdd-runner")
-EXPECTED_WORKFLOW_FILES = ["ci.yml", "external-skills-drift.yml"]
+EXPECTED_WORKFLOW_FILES = ["ci.yml", "external-skills-drift.yml", "release.yml"]
 SHA_PIN_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 
 

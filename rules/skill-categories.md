@@ -139,7 +139,7 @@ contradicts its first sentence, stops for an owner ruling or a wording fix.
   `engineering` only after a concrete object, and is a method brand only if every member uses it.
 - A category move is not a rename: no `.harness/retired_skills.toml` entry, and `metadata.revision`
   changes only when the package is edited. It does change the skill's pack and Claude Code
-  namespace, so bump `project.version` and note the move in the CHANGELOG. Update runtime path
+  namespace, so add a changeset that notes the move. Update runtime path
   references to the moved package.
 - The category set lives in three places that must agree: `CATEGORIES` in
   `.harness/lib/skill_metadata.py`, `CATALOG_CATEGORIES` in `src/hoa_cli/personal/graph.py`, and

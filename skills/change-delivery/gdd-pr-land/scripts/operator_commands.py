@@ -1,4 +1,4 @@
-"""Operator-configured commands (gates, generators, hooks) for the landing tools.
+"""Operator-configured commands (gates, hooks) for the landing tools.
 
 Commands come from flags, the environment or the user `hoa/skills.*`, never from a repository.
 They use POSIX quoting and forward slashes on every OS and run without a shell.
