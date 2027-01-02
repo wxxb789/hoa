@@ -79,10 +79,11 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards(
                 ]
             )
         assert rc_init == 0
-        # define-goal arrives only through north-star's declared dependency.
+        # define-goal and gdd-pr-land arrive only through declared dependencies.
         assert sorted(p.name for p in skills_root.iterdir() if p.is_dir()) == [
             "define-goal",
             "gdd",
+            "gdd-pr-land",
             "north-star",
             "smoke-workflow",
         ]
@@ -107,7 +108,7 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards(
         )
         assert visible_skills == ["smoke-workflow"]  # capabilities stay hidden
         refs = check_payload["references"]
-        assert {ref["target"] for ref in refs} == {"north-star", "gdd"}
+        assert {ref["target"] for ref in refs} == {"north-star", "gdd", "gdd-pr-land"}
         assert all(ref["status"] == "ok" for ref in refs)
 
         sample_repo = td_path / "sample-repo"

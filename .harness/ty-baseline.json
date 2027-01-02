@@ -617,6 +617,48 @@
         "lineCount": 1
       }
     ],
+    "skills/change-delivery/gdd-pr-land/scripts/pr-merge-check.py": [
+      {
+        "rule": "not-callable",
+        "startColumn": 12,
+        "endColumn": 61,
+        "lineCount": 1
+      }
+    ],
+    "skills/change-delivery/gdd-pr-land/scripts/tests/test_verdict_matrix.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 45,
+        "endColumn": 49,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 4,
+        "endColumn": 15,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 4,
+        "endColumn": 27,
+        "lineCount": 1
+      },
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 30,
+        "endColumn": 45,
+        "lineCount": 1
+      }
+    ],
+    "skills/change-delivery/gdd-pr-land/scripts/watch-pr-checks.py": [
+      {
+        "rule": "not-callable",
+        "startColumn": 8,
+        "endColumn": 57,
+        "lineCount": 1
+      }
+    ],
     "skills/change-delivery/gdd/scripts/_challenge_runner.py": [
       {
         "rule": "invalid-argument-type",
@@ -869,14 +911,6 @@
         "lineCount": 1
       }
     ],
-    "skills/change-delivery/gdd/scripts/pr-merge-check.py": [
-      {
-        "rule": "not-callable",
-        "startColumn": 12,
-        "endColumn": 61,
-        "lineCount": 1
-      }
-    ],
     "skills/change-delivery/gdd/scripts/tests/test_agent_run.py": [
       {
         "rule": "invalid-argument-type",
@@ -1086,40 +1120,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 15,
         "endColumn": 30,
-        "lineCount": 1
-      }
-    ],
-    "skills/change-delivery/gdd/scripts/tests/test_verdict_matrix.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 45,
-        "endColumn": 49,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 4,
-        "endColumn": 15,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 4,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 30,
-        "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
-    "skills/change-delivery/gdd/scripts/watch-pr-checks.py": [
-      {
-        "rule": "not-callable",
-        "startColumn": 8,
-        "endColumn": 57,
         "lineCount": 1
       }
     ],

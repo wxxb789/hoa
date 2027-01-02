@@ -6,13 +6,13 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "97"
+  revision: "98"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
   summary_zh: "用分阶段产出、门禁和授权合并交付目标，或单次委派给隔离的 CLI 并独立验收，不发布"
   kind: "controller"
-  consumes: "goal-contract"
+  consumes: "goal-contract, merge-verdict"
   produces: "chain-plan"
 ---
 
@@ -66,7 +66,7 @@ Linked worktrees share caps and cycle timing. If there is no canonical run plan,
 | 3 simplify → apply | accepted fixes, or a recorded skip | conditional: skip a documentation-only, mechanical, or sub-threshold diff and record the reason in the ledger; report only, never silent apply; name rejected numbers in the apply prompt; a dead-code finding needs mechanical evidence; re-derive changed counts from the tree | [`references/phases/03-simplify-apply.md`](references/phases/03-simplify-apply.md) |
 | 4 review → fix | per-finding fixes | run `gdd.py commit --no-push` before the next stage; reproduce every finding; classify regression vs pre-existing; a third same-class dispatch changes the mechanism | [`references/phases/04-review-fix.md`](references/phases/04-review-fix.md) |
 | 5 commit → gates → PR | a sealed increment and its PR | run `gdd.py commit` to check the base and overlap, seal the index, verify the exact shipping SHA, run gates and push; re-derive every number on the final tree | [`references/phases/05-gates-pr.md`](references/phases/05-gates-pr.md) |
-| 6 merge | a merge verdict, then the next branch | `--verified-head` is the SHA the gates ran on; bot marker `status: completed` with `commit_sha` matching the SAME head; no merge without the script's verdict; red main stops the line; `land-queue.py` is the default once more than one lane is active | [`references/phases/06-merge.md`](references/phases/06-merge.md) |
+| 6 merge | a merge verdict, then the next branch | `--verified-head` is the SHA the gates ran on; bot marker `status: completed` with `commit_sha` matching the SAME head; no merge without the script's verdict; red main stops the line; the landing queue is the default once more than one lane is active. Open `SKILL.md` in the `gdd-pr-land` folder beside this skill's folder and follow it. Do not call the Skill tool for it | [`references/phases/06-merge.md`](references/phases/06-merge.md) |
 | 7 ledger | one ledger row per stage | the operator writes it, never the agent; resume with `show` + `git status` + `git log origin/main..HEAD`; mid-flight status comes from live state | [`references/phases/07-ledger.md`](references/phases/07-ledger.md) |
 | 8 reset | a fresh base for the next goal | fresh run, never a resumed session; delete merged branches; fork from freshly fetched `origin/main`; report the base SHA | [`references/phases/07-ledger.md`](references/phases/07-ledger.md) |
 
@@ -110,7 +110,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_WORKER_GUIDANCE_FILE` | optional operator-maintained worker guidance file (`--guidance-file` on `gdd.py stage` overrides). When set, validated to exist and be readable (fails closed otherwise) and injected as a `Read first` pointer into authoring prompts (`implement`, `apply`, `fix`); ignored by read-only stages (`review`, `simplify`) | unset (prompts unchanged) |
 | `GDD_GATES` | JSON array of gate commands for `gdd.py commit`, overridden by repeated `--gate`. Use POSIX quoting and forward slashes on every OS. Commands run in the repo root without a shell except for Windows batch shims. Quote the array as a scalar in the config file; stage prompts still accept a legacy plain-text environment value. | none (push refused without gates) |
 | `GDD_RUN_PLAN_DEFAULTS`, `GDD_AUTO_STACK` | JSON run-plan defaults (named `tiers`, `fallback_roles`, `escalation_role`) merged by `gdd.py setup [--tier NAME]` ([phase 1](references/phases/01-branch-dispatch.md#run-plan)); `GDD_AUTO_STACK=1` attaches `hoa` stack overlays on authoring stages | none / off |
-| `GDD_WORKTREE_SCOPE`, `GDD_BOT_REVIEW_AUTHORS` | `worktree-scope.py` path; review-bot logins whose exact-head review `pr-merge-check.py --bot-review-author` accepts as machine review ([bot-review-loop](references/bot-review-loop.md#review-bot-evidence), operator-only) | bundled `scripts/worktree-scope.py`; none (bot source off) |
+| `GDD_WORKTREE_SCOPE` | `worktree-scope.py` path; the merge, review-bot, queue and restack keys are `gdd-pr-land`'s | bundled `scripts/worktree-scope.py` |
 
 `gdd.py` resolves these keys through `scripts/skill_config.py` ([references/configuration.md](references/configuration.md)); the chain-start thresholds are read with the same resolver ([phase 1](references/phases/01-branch-dispatch.md)). Run bundled scripts with `uv run <path>` (on failure, read [references/troubleshooting.md](references/troubleshooting.md)).
 

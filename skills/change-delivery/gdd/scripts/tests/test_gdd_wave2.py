@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import sys
@@ -24,17 +23,7 @@ import probe_mandate
 from test_gdd import read, write
 from test_run_plan import GDD, RunPlanCase
 
-PR_MERGE_CHECK_PATH = os.path.join(SCRIPTS, "pr-merge-check.py")
 ROUTES_ROOT = Path(SCRIPTS).parents[1]
-
-
-def _load_module(name: str, path: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 class TierAndAutoStackTests(RunPlanCase):
@@ -603,61 +592,6 @@ class L52ObservedModelAndCrossModelTests(unittest.TestCase):
             self.assertEqual(final["observed_model"], "resolved-model")
             self.assertEqual(final["observed_provider"], "resolved-provider")
             self.assertEqual(gdd_plan.reported_field(final, "model", "req-model", observed=True), "resolved-model")
-
-    def test_pr_merge_check_cross_model_gate_rejects_self_review_and_passes_distinct_models(self):
-        pmc = _load_module("pr_merge_check_wave2", PR_MERGE_CHECK_PATH)
-
-        # Off by default -> zero overhead (returns None, []).
-        facts_off, reasons_off = pmc.evaluate_cross_model({"model": "alpha-model"}, None, require_cross_model=False)
-        self.assertIsNone(facts_off)
-        self.assertEqual(reasons_off, [])
-
-        # Same model (even with provider prefix or effort suffix) -> blocked as self-review.
-        facts_same, reasons_same = pmc.evaluate_cross_model(
-            {"model": "prov-x/alpha-model:high"}, "alpha-model", require_cross_model=True,
-        )
-        self.assertFalse(facts_same["pass"])
-        self.assertEqual(reasons_same, ["self-review"])
-
-        # Distinct models -> passes cleanly.
-        facts_diff, reasons_diff = pmc.evaluate_cross_model(
-            {"model": "reviewer-model-v2"}, "author-model-v1", require_cross_model=True,
-        )
-        self.assertTrue(facts_diff["pass"])
-        self.assertEqual(reasons_diff, [])
-
-        # P2-3: @upstream suffix (either order with :effort) and req: prefix still detect self-review.
-        for review_m, author_m in (
-            ("prov/model-a@upstream:high", "model-a"),
-            ("prov/model-a:high@upstream", "model-a"),
-            ("req:model-a", "model-a"),
-            ("req:prov/model-a@route1:medium", "prov2/model-a@route2:low"),
-        ):
-            facts_m, reasons_m = pmc.evaluate_cross_model(
-                {"model": review_m}, author_m, require_cross_model=True,
-            )
-            self.assertFalse(facts_m["pass"], (review_m, author_m))
-            self.assertEqual(reasons_m, ["self-review"], (review_m, author_m))
-
-        # Empty / punctuation-only model strings must fail closed instead of matching each other.
-        facts_empty_a, reasons_empty_a = pmc.evaluate_cross_model(
-            {"model": "reviewer-v1"}, "req::high", require_cross_model=True,
-        )
-        self.assertFalse(facts_empty_a["pass"])
-        self.assertEqual(reasons_empty_a, ["cross-model author missing"])
-
-        facts_empty_r, reasons_empty_r = pmc.evaluate_cross_model(
-            {"model": "@upstream"}, "author-v1", require_cross_model=True,
-        )
-        self.assertFalse(facts_empty_r["pass"])
-        self.assertEqual(reasons_empty_r, ["cross-model review missing"])
-
-        # --require-cross-model without --author-model fails closed.
-        facts_no_author, reasons_no_author = pmc.evaluate_cross_model(
-            {"model": "reviewer-v1"}, None, require_cross_model=True,
-        )
-        self.assertFalse(facts_no_author["pass"])
-        self.assertEqual(reasons_no_author, ["cross-model author missing"])
 
 
 if __name__ == "__main__":

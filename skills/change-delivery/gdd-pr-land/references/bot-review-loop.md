@@ -14,7 +14,7 @@ For GPT-family endpoints, the configured provider **must use the Responses API r
 Chat Completions route. Validate that transport in the operator-selected configuration before the
 run; do not infer compatibility from a model name or hard-code an endpoint/port here.
 
-Set `PR`, `GDD_SKILL`, `REVIEW_PROVIDER`, `REVIEW_MODEL`, `REVIEW_PROMPT`, `REVIEW_DIFF`,
+Set `PR`, `PR_LAND_SKILL` (this package's directory), `REVIEW_PROVIDER`, `REVIEW_MODEL`, `REVIEW_PROMPT`, `REVIEW_DIFF`,
 `REVIEW_REPORT`, `REVIEW_LOG`, `REVIEW_COMMENT`, `REVIEW_RECEIPT`, `REVIEW_SESSION_DIR`,
 `REVIEW_REGISTRY`, `REVIEW_TRANSPORT`, `REVIEW_API`, and a freshly fetched `BASE_REF`
 from the project profile or operator input. Identifiers have **no fallback**. Paths belong to the
@@ -43,7 +43,7 @@ POSIX shell) for evidence files.
 
    ```text
    pi -p --provider "$REVIEW_PROVIDER" --model "$REVIEW_MODEL" --session-dir "$REVIEW_SESSION_DIR" "@$REVIEW_PROMPT" "@$REVIEW_DIFF" > "$REVIEW_REPORT" 2> "$REVIEW_LOG"
-   uv run "$GDD_SKILL/scripts/review-receipt.py" --session-dir "$REVIEW_SESSION_DIR" --provider "$REVIEW_PROVIDER" --model "$REVIEW_MODEL" --transport "$REVIEW_TRANSPORT" --api-id "$REVIEW_API"
+   uv run "$PR_LAND_SKILL/scripts/review-receipt.py" --session-dir "$REVIEW_SESSION_DIR" --provider "$REVIEW_PROVIDER" --model "$REVIEW_MODEL" --transport "$REVIEW_TRANSPORT" --api-id "$REVIEW_API"
    ```
 
 4. Require a nonempty report and successful receipt validation. Recheck that the local head and PR
@@ -66,7 +66,7 @@ resolve the thread with that disposition. A failed/incomplete run is not a compl
 generator does not infer either flag, invoke a model, or post anything.
 
 ```text
-uv run "$GDD_SKILL/scripts/review-evidence.py" --report "$REVIEW_REPORT" --head "$REVIEW_HEAD" --model "$REVIEW_MODEL" --provider "$REVIEW_PROVIDER" --findings "$REVIEW_FINDINGS" --blocking-findings "$REVIEW_BLOCKING_FINDINGS" --session-dir "$REVIEW_SESSION_DIR" --route pi --transport "$REVIEW_TRANSPORT" --api-id "$REVIEW_API" --output "$REVIEW_COMMENT"
+uv run "$PR_LAND_SKILL/scripts/review-evidence.py" --report "$REVIEW_REPORT" --head "$REVIEW_HEAD" --model "$REVIEW_MODEL" --provider "$REVIEW_PROVIDER" --findings "$REVIEW_FINDINGS" --blocking-findings "$REVIEW_BLOCKING_FINDINGS" --session-dir "$REVIEW_SESSION_DIR" --route pi --transport "$REVIEW_TRANSPORT" --api-id "$REVIEW_API" --output "$REVIEW_COMMENT"
 ```
 
 Passing `--session-dir` wires runtime-receipt validation directly into `review-evidence.py` so an
@@ -136,7 +136,7 @@ Run the gate and the merge as two commands. Merge only after the gate exits 0, p
 the gate verified:
 
 ```bash
-uv run <gdd-skill>/scripts/pr-merge-check.py "$PR" --repo . --verified-head "$HEAD" --gates-rc 0 --bot-review-author "$BOT"
+uv run <skill>/scripts/pr-merge-check.py "$PR" --repo . --verified-head "$HEAD" --gates-rc 0 --bot-review-author "$BOT"
 ```
 
 ```bash
@@ -158,7 +158,7 @@ uv run --no-project python -c "import json, sys; from pathlib import Path; expec
 
 Require exit 0 from both commands, then check the PR head against `REVIEW_HEAD` again.
 
-Then run the project gates and follow [Phase 6](phases/06-merge.md), passing the full reviewed head
+Then run the project gates and follow the [merge gate](merge-gate.md), passing the full reviewed head
 and the same `--marker` if customized. A successful post alone is not merge permission. Both paths
 require valid completed evidence with `has_blocking_findings: false` (0 unresolved P0/P1), zero
 unresolved threads, and verified local gates; only the manual path reads all checks from gh's
@@ -178,7 +178,7 @@ disposition. Do not flip `has_any_findings` or `has_blocking_findings` on a dirt
 Cap the re-review loop at **5 re-reviews after the initial review** (6 review runs total). If
 unresolved P0/P1 findings remain after the fifth re-review, stop and ask the owner rather than
 starting another round or relaxing the gate. This is the PR merge-review loop, separate from
-GDD's Phase-4 authoring `review→fix` stage cap.
+any authoring `review→fix` cap the caller applies.
 
 Inline findings, if the selected adapter creates them, are a separate surface. Read all pages:
 
@@ -210,7 +210,7 @@ not success. Finally let the merge gate recount **all** threads before accepting
 
 ## Failed checks and retry authority
 
-- Use [`Phase 6`](phases/06-merge.md) for disposition. A job conclusion proves the observed result;
+- Use the [merge gate](merge-gate.md) for disposition. A job conclusion proves the observed result;
   duration, step count, and message text do not authorize a cause-specific action.
 - Read the actual job log for human diagnosis:
   `gh api repos/$GH_REPO/actions/jobs/<job-id>/logs --allow-escape-sequences` (job IDs via

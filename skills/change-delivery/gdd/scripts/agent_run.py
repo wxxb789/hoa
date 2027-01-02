@@ -79,7 +79,7 @@ IS_WINDOWS = gdd_process.IS_WINDOWS
 KILLED_EXITS = (130, -2, 137, -9, 143, -15)
 KILL_EXIT, TIMEOUT_EXIT = 143, 124
 POLL, PROGRESS_SECONDS = 0.25, 2.0
-CMD_UNSAFE = re.compile(r'[\r\n"&|<>^()%!]')
+CMD_UNSAFE = gdd_process.CMD_UNSAFE
 ABS_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])(?:[A-Za-z]:[/\\][^\s`\"'<>()\[\],;]+|/[A-Za-z0-9_.-]+/[^\s`\"'<>()\[\],;]+)"
 )
@@ -444,23 +444,11 @@ def resolve_binary(spec):
 
 
 def command_prefix(path):
-    """argv that runs `path`: a `.py` through this interpreter, a Windows `.cmd`/`.bat` shim through %COMSPEC%."""
-    path, ext = os.path.abspath(path), os.path.splitext(path)[1].lower()
-    if ext == ".py":
-        return [interpreter(), path]
-    if IS_WINDOWS and ext in (".cmd", ".bat"):
-        return [os.environ.get("COMSPEC") or "cmd.exe", "/c", path]
-    return [path]
+    """argv that runs `path`; a `.py` goes through this runner's console interpreter."""
+    return gdd_process.command_prefix(path, interpreter())
 
 
-def shim_hazard(binary, argv):
-    """Why argv cannot pass through cmd.exe to a Windows `.cmd`/`.bat` shim, or ""."""
-    if not IS_WINDOWS or os.path.splitext(binary)[1].lower() not in (".cmd", ".bat"):
-        return ""
-    for number, arg in enumerate(argv, 1):
-        if found := "".join(sorted(set(CMD_UNSAFE.findall(arg)))):
-            return f"{binary} is a .cmd shim and argument {number} contains {found!r}"
-    return ""
+shim_hazard = gdd_process.shim_hazard
 
 
 def max_time_seconds(value):
@@ -474,17 +462,7 @@ def child_env(scrub, sanitize_env=None):
     env = {key: value for key, value in os.environ.items() if key not in scrub}
     if sanitize_env is not None:
         sanitize_env(env)
-    # `uv run --script` activates its cached script venv; the agent and its gates need the caller's
-    # python, not a stdlib-only interpreter shadowing the target repo's.
-    venv = env.get("VIRTUAL_ENV")
-    if ("UV_RUN_RECURSION_DEPTH" in env and venv and os.path.isdir(venv)
-            and os.path.samefile(venv, sys.prefix)):
-        bindir = os.path.normcase(os.path.join(venv, "Scripts" if IS_WINDOWS else "bin"))
-        env["PATH"] = os.pathsep.join(entry for entry in env.get("PATH", "").split(os.pathsep)
-                                      if os.path.normcase(entry.rstrip("\\/")) != bindir)
-        for key in ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "UV_RUN_RECURSION_DEPTH"):
-            env.pop(key, None)
-    return env
+    return gdd_process.caller_env(env)
 
 
 def progress(acc):

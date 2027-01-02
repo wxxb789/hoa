@@ -37,7 +37,7 @@
    | 4 | `GATE_FAILED` | Phase 2 checked a working tree; the gates here must succeed on the shipping candidate before it is pushed. |
    | 5 | `PUSH_FAILED`, `LEDGER_FAILED` | The push names the exact verified OID, never a moving ref or a force update. Check `oid` and `pushed` before retrying, especially when a push succeeded but the ledger append failed. |
 
-   Keep local scope and leftover checks here, not in `pr-merge-check.py`, which only judges the
+   Keep local scope and leftover checks here, not in `gdd-pr-land`'s `pr-merge-check.py`, which only judges the
    remote PR. A push does not freeze the version claim: if a sibling PR merges, fetch again and
    re-run the profile's merge-time version gate before asking for a merge (in `hoa`:
    `uv run --project . --locked python .harness/version.py check-revisions`).

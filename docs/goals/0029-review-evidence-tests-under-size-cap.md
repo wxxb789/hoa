@@ -16,19 +16,19 @@ Observed at `8234ed9e`: the file is 1,007 lines but 1,692 after `ruff format`, w
 ## Material Scope & Non-Goals
 
 - In scope: de-duplicate and table-drive
-  `skills/change-delivery/gdd/scripts/tests/test_review_evidence.py`, split by behaviour where that
+  `skills/change-delivery/gdd-pr-land/scripts/tests/test_review_evidence.py`, split by behaviour where that
   reads better, drop the entry from `.harness/file_size_allow.toml`, and take the name out of the
   `TODO.md` item; whichever of Goals 0025-0031 lands last removes the item.
 - A file made by a split is fully annotated: it gets no `ruff.toml` waiver and no
   `.harness/ty-baseline.json` entry.
-- The file ships with the `gdd` skill, so the change raises that skill's `metadata.revision` and
+- The file ships with the `gdd-pr-land` skill, so the change raises that skill's `metadata.revision` and
   `project.version` (the `skill-revisions` gate checks both).
 - Non-goals: production code, the other oversized files, and new test coverage.
 
 ## Done when
 
 1. **Observable pass condition:**
-   - `skills/change-delivery/gdd/scripts/tests/test_review_evidence.py` and every file split from it
+   - `skills/change-delivery/gdd-pr-land/scripts/tests/test_review_evidence.py` and every file split from it
      are at most 1,000 lines by the `file-size` check's count, and `.harness/file_size_allow.toml`
      has no entry for it.
    - The suite proves what it proved before: no covered line or branch is lost, and every removed
@@ -38,10 +38,10 @@ Observed at `8234ed9e`: the file is 1,007 lines but 1,692 after `ruff format`, w
      committed count does. Blank lines are not removed to make room.
 2. **Judging artifacts:**
    - `uv run --locked python .harness/check.py` passes.
-   - `uv run --locked python -m pytest -n 4 skills/change-delivery/gdd/scripts/tests/test_review_evidence.py`
+   - `uv run --locked python -m pytest -n 4 skills/change-delivery/gdd-pr-land/scripts/tests/test_review_evidence.py`
      (plus any split files) passes.
    - coverage.py with `branch = true` and `patch = subprocess`,
-     `--source=skills/change-delivery/gdd/scripts --omit='*/tests/*'`, over the same pytest run:
+     `--source=skills/change-delivery/gdd-pr-land/scripts --omit='*/tests/*'`, over the same pytest run:
      every line and branch arc covered in both of two base runs is covered at head. coverage.py is
      not a locked dependency; provide it for the measurement only.
    - Committed and `ruff format` line counts of each such file, base and head: `wc -l <path>` and
@@ -56,8 +56,8 @@ Observed at `8234ed9e`: the file is 1,007 lines but 1,692 after `ruff format`, w
 
 | File | Anchor | Replacement |
 |---|---|---|
-| `skills/change-delivery/gdd/scripts/machine_review.py` | `and head_sha == commit_sha` | `""` (delete it) |
-| `skills/change-delivery/gdd/scripts/machine_review.py` | `if key in obj:` | `if False:` |
+| `skills/change-delivery/gdd-pr-land/scripts/machine_review.py` | `and head_sha == commit_sha` | `""` (delete it) |
+| `skills/change-delivery/gdd-pr-land/scripts/machine_review.py` | `if key in obj:` | `if False:` |
 
    Deleting an allowlist entry while its file is still over the cap fails the `file-size` check with
    `over-cap`.

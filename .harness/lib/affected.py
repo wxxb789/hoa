@@ -394,6 +394,7 @@ SCANS: dict[str, tuple[str, ...]] = {
         "skills/change-delivery/north-star/**",
         "skills/change-delivery/define-goal/**",
         "skills/change-delivery/gdd/**",
+        "skills/change-delivery/gdd-pr-land/**",
         "skills/change-delivery/spec-convergence/**",
         "skills/agent-equipment/hoa-skill-create/**",
     ),

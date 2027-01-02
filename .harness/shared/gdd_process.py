@@ -2,8 +2,10 @@
 
 import errno
 import os
+import re
 import signal
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -12,6 +14,8 @@ NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
 NEW_GROUP = 0x00000200  # CREATE_NEW_PROCESS_GROUP
 BREAKAWAY = 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
 IS_WINDOWS = os.name == "nt"
+# What cmd.exe interprets inside a `.cmd`/`.bat` shim's command line.
+CMD_UNSAFE = re.compile(r'[\r\n"&|<>^()%!]')
 if IS_WINDOWS:
     import msvcrt
 else:
@@ -67,6 +71,43 @@ def _command(argv: Argv) -> Argv:
         # /s strips the outer quotes, leaving the quoted shim path and arguments intact.
         return subprocess.list2cmdline([argv[0], "/d", "/s", "/c"]) + ' "' + subprocess.list2cmdline(argv[2:]) + '"'
     return argv
+
+
+def command_prefix(path: str, interpreter: str = sys.executable) -> list[str]:
+    """argv that runs `path`: a `.py` through `interpreter`, a Windows `.cmd`/`.bat` shim through %COMSPEC%."""
+    path, ext = os.path.abspath(path), os.path.splitext(path)[1].lower()
+    if ext == ".py":
+        return [interpreter, path]
+    if IS_WINDOWS and ext in (".cmd", ".bat"):
+        return [os.environ.get("COMSPEC") or "cmd.exe", "/c", path]
+    return [path]
+
+
+def shim_hazard(binary: str, argv: Sequence[str]) -> str:
+    """Why argv cannot pass through cmd.exe to a Windows `.cmd`/`.bat` shim, or ""."""
+    if not IS_WINDOWS or os.path.splitext(binary)[1].lower() not in (".cmd", ".bat"):
+        return ""
+    for number, arg in enumerate(argv, 1):
+        if found := "".join(sorted(set(CMD_UNSAFE.findall(arg)))):
+            return f"{binary} is a .cmd shim and argument {number} contains {found!r}"
+    return ""
+
+
+def caller_env(env: Mapping[str, str]) -> dict[str, str]:
+    """`env` without the venv `uv run --script` activated for this process.
+
+    Commands run for a repo need the caller's python, not a stdlib-only interpreter shadowing it.
+    """
+    env = dict(env)
+    venv = env.get("VIRTUAL_ENV")
+    if ("UV_RUN_RECURSION_DEPTH" in env and venv and os.path.isdir(venv)
+            and os.path.samefile(venv, sys.prefix)):
+        bindir = os.path.normcase(os.path.join(venv, "Scripts" if IS_WINDOWS else "bin"))
+        env["PATH"] = os.pathsep.join(entry for entry in env.get("PATH", "").split(os.pathsep)
+                                      if os.path.normcase(entry.rstrip("\\/")) != bindir)
+        for key in ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "UV_RUN_RECURSION_DEPTH"):
+            env.pop(key, None)
+    return env
 
 
 def run(

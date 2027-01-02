@@ -141,7 +141,7 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "skills/change-delivery/gdd/scripts/tests/test_no_window.py",
     "skills/change-delivery/gdd/scripts/tests/test_paseo_run_python.py",
     "skills/change-delivery/gdd/scripts/tests/test_orca_run_python.py",
-    "skills/change-delivery/gdd/scripts/tests/test_watch_pr_checks.py",
+    "skills/change-delivery/gdd-pr-land/scripts/tests/test_watch_pr_checks.py",
     "skills/change-delivery/gdd/scripts/tests/test_route_loading.py",
     "skills/change-delivery/gdd/scripts/tests/test_claude_route.py",
     "skills/change-delivery/gdd/scripts/tests/test_codex_route.py",
@@ -155,8 +155,12 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "tests/test_gdd_gate_evidence.py",
 )
 GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
-VERDICT_MATRIX = "skills/change-delivery/gdd/scripts/tests/test_verdict_matrix.py"
-MUTATION_HARNESS = "skills/change-delivery/gdd/scripts/tests/mutate_verdict_matrix.py"
+VERDICT_MATRIX = (
+    "skills/change-delivery/gdd-pr-land/scripts/tests/test_verdict_matrix.py"
+)
+MUTATION_HARNESS = (
+    "skills/change-delivery/gdd-pr-land/scripts/tests/mutate_verdict_matrix.py"
+)
 DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals"})
 
 # Re-export proc/result symbols used by tests and callers.

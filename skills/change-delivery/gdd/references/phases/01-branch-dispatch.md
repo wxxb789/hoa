@@ -151,16 +151,13 @@ builds at once on a host sized for one. Launcher contract, artifacts, recovery a
 - `references/stage-templates/` — stage prompts rendered by `gdd.py`; the only copy of prompt text.
 - `references/phase-prompts.md` — the variable table for those templates (no prompt bodies).
 - `references/transport.md` — launcher contract, artifacts, recovery, liveness.
-- `references/bot-review-loop.md` — model-pinned machine-review invocation, full report/hash
-  evidence, comment readback, finding dispositions, thread IDs, retry authority.
+- the `gdd-pr-land` package — merge verdict, model-pinned machine-review loop, check watching,
+  landing queue, restack.
 - `references/pr-body.md` — the PR body shape for a goal increment (evidence table, non-adoptions,
   clause→evidence mapping).
 - `references/evidence-fairness.md` — making a "cheaper/faster" claim survive review.
 - `references/profiles/_template.md` — per-repo profile template.
-- `scripts/` — `gdd.py` (dispatch), `delivery-state.py` (ledger/resume), `pr-merge-check.py`
-  (merge gate), `review-evidence.py` (full report evidence generator), `watch-pr-checks.py`
-  (bounded, read-only CI poller),
+- `scripts/` — `gdd.py` (dispatch), `delivery-state.py` (ledger/resume),
   `agent_run.py` (bundled cross-platform headless runner, one for every agent CLI),
   `adapters/{orca,paseo}-run.py` (opt-in orchestrator launchers), `tests/test_gdd.py` (dispatch and ledger),
-  `tests/test_agent_run.py` (the runner suite that runs on any platform),
-  `tests/test_watch_pr_checks.py` (the CI watcher's state machine, against a scripted `gh`).
+  `tests/test_agent_run.py` (the runner suite that runs on any platform).

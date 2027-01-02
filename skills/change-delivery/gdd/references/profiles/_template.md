@@ -57,7 +57,7 @@ or mutate runtime settings as part of review.
 
 Specify the prompt/base-ref selection, actual full-report artifact path, invocation/exit log, finding
 disposition table, and re-review procedure after a head change. Generate the comment with
-`review-evidence.py --report <file> --head <full-40-hex-sha> --model <selected-model> --provider
+`gdd-pr-land`'s `review-evidence.py --report <file> --head <full-40-hex-sha> --model <selected-model> --provider
 <configured-provider> --findings <true|false> --blocking-findings <true|false> --output
 <comment-file>`. Post from the file and verify the exact comment body by id readback. The default
 token is `machine-review-state:v1`; customized `--marker` values must be identical on generator and

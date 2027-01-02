@@ -29,7 +29,6 @@ SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 sys.dont_write_bytecode = True
-import agent_run
 import gdd_process
 
 PR_FIELDS = "headRefOid,mergeable,mergeStateStatus,statusCheckRollup,url"
@@ -112,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     if not gh:
         print("watch-pr-checks: gh not found on PATH (set GH_BIN)", file=sys.stderr)
         return 3
-    if problem := agent_run.shim_hazard(gh, [args.pr]):
+    if problem := gdd_process.shim_hazard(gh, [args.pr]):
         print(f"watch-pr-checks: {problem}; point GH_BIN at the real executable", file=sys.stderr)
         return 3
 
@@ -139,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
 
     log(f"watching PR {args.pr} at head {head} (log: {log_path})")
     child_env = dict(os.environ, GH_NO_SPINNER="1")
-    command = [*agent_run.command_prefix(gh), "pr", "view", "--json", PR_FIELDS, "--", args.pr]
+    command = [*gdd_process.command_prefix(gh), "pr", "view", "--json", PR_FIELDS, "--", args.pr]
     for poll in range(1, args.max_polls + 1):
         snapshot = gdd_process.run(
             command, cwd=repo_root, stdin=subprocess.DEVNULL,

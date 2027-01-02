@@ -12,7 +12,7 @@
 1. **半自动模式（Semi-Auto，日常交互式工程）。** 面向真实软件工程难点的可组合、跨 harness skill：隔离验证探针（`verification-probes`）、fail-closed 机械门禁设计（`mechanical-gate-design`）、LLM 与浏览器延迟归因（`inference-latency`、`web-perf-audit`）、提交前/事故后密钥泄露审计（`secret-leak-audit`）、需求收敛（`spec-convergence`）与反向对齐检查点（`reverse-align`）——并与精选外部 skill 包（`ce-*`、`mattpocock/skills`、`backnotprop/pstack`）配合，通过 `hoa deps install` 一键安装。
 2. **全自动 GDD 模式（证据驱动模式交付：`Explore` / `Design` / `Deliver` / `Learn`）。** 将项目起点（[`north-star`](skills/change-delivery/north-star/SKILL.md)：为任何项目写出设计文档和首批目标）与验证优先滚动波目标（[`define-goal`](skills/change-delivery/define-goal/SKILL.md)，全周期上限 1 天）同 [`gdd`](docs/gdd.zh-CN.md) 的分阶段自治运行、操作者门禁和锁定 head SHA 合并相结合，仅在共享抖动或重复证据累积时触发 [`gdd-consolidate`](skills/repo-engineering/gdd-consolidate/SKILL.md)，而非按固定日历执行。
 3. **C++ 零开销保证（Zero-Overhead Guarantee）。** 任何未启用的能力均产生 **0 prompt token、0 运行时延迟、0 schema 噪声**：
-   - **所有 skill 默认隐藏：** 全部 44 个都带有 `disable-model-invocation: true` 与 Codex 旁路文件，遵循该标记的宿主不会向模型列出任何一个。你[按名称调用](#按名称调用-skill)时，或同级 skill 通过 `Read ../<skill>/SKILL.md` 读取时，skill 才会加载。
+   - **所有 skill 默认隐藏：** 全部 45 个都带有 `disable-model-invocation: true` 与 Codex 旁路文件，遵循该标记的宿主不会向模型列出任何一个。你[按名称调用](#按名称调用-skill)时，或同级 skill 通过 `Read ../<skill>/SKILL.md` 读取时，skill 才会加载。
    - 因此直接全部安装：完整目录 `hoa` 不增加任何 skill listing。分类包（`hoa-change-delivery`、`hoa-repo-engineering`、`hoa-verification`、`hoa-research-writing`、`hoa-practice-reflection`、`hoa-agent-equipment`）仅用于让 `/` 菜单更短。
    - 零无条件上下文注入（绝不附带根目录 `GEMINI.md` 或 `contextFileName`）。
    - 外部编排器（[Orca](skills/change-delivery/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/change-delivery/gdd/scripts/adapters/paseo-run.py)）和决策 rubric（`hoa decide`）均严格按需启用。
@@ -235,7 +235,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 |---|---|---|
 | **留出集路由准确率** | 200 条冻结留出集上 **98.0% LLM top-1 / 100.0% top-3 / 100% `none` 精确率与召回率**（原 95.75% / 98.75%）；英文 BM25 top-1 63.51%（原 52.03%）；测量时 listing 中有 37 个模型可见 skill，早于全部默认隐藏 | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
 | **触发评估离线门禁** | 离线校验 **11** 条精选路由用例（5 个外部 skill、6 条 `none`；HOA skill 默认隐藏，只作 distractor 出现）；在线 judge 基线按需通过 `--record` 记录 | [`evals/trigger-cases.json`](evals/trigger-cases.json) · [`evals/README.md`](evals/README.md) |
-| **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/change-delivery/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/change-delivery/gdd/scripts/tests/mutate_verdict_matrix.py) |
+| **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/change-delivery/gdd-pr-land/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/change-delivery/gdd-pr-land/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD 真实目标编排对照** | 同一冻结基线上，workflow 内发现并修复 **3 个缺陷（含 2 个真实 bug）**（单次原生运行为 0），代价约为 10 倍耗时与 token（单目标案例研究，`n=1`） | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill 必要性对照评估** | 三臂（`none` / `terse` / `skill`）对照 runner，显式汇报 `no-difference` 结论 | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
 | **单入口仓库门禁** | `uv run --locked python .harness/check.py` 统一校验契约图、frontmatter 与首轮字节预算、文档/skill 卫生、隐私扫描、wheel 隔离，以及插件清单/索引漂移 | [`.harness/README.md`](.harness/README.md) · [CI gate 一览](docs/architecture.zh-CN.md#ci-跑什么) |
@@ -245,7 +245,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 完整目录与同级闭包安装命令见 [`index.zh-CN.md`](index.zh-CN.md)。
 [`llms.txt`](llms.txt) 列出核心指南并链接目录；由于没有模型可见的 skill，它本身不列任何 skill 名称。
 
-- **`hoa-change-delivery`（`skills/change-delivery/`）** — 决定、交接、把控并交付一项变更：设计文档、规格、目标文件、分阶段 CLI 运行、tmux agent 面板、由操作者执行的主机操作、对齐检查、打破空转、候选修订与发布（`north-star`、`define-goal`、`spec-convergence`、`gdd`、`reverse-align`、`spin-breaker`、`revise-candidate`、`tmux-agent-control`、`privileged-host-handoff`、`release-verify`）。
+- **`hoa-change-delivery`（`skills/change-delivery/`）** — 决定、交接、把控并交付一项变更：设计文档、规格、目标文件、分阶段 CLI 运行、tmux agent 面板、由操作者执行的主机操作、对齐检查、打破空转、候选修订与发布（`north-star`、`define-goal`、`spec-convergence`、`gdd`、`gdd-pr-land`、`reverse-align`、`spin-breaker`、`revise-candidate`、`tmux-agent-control`、`privileged-host-handoff`、`release-verify`）。
 - **`hoa-repo-engineering`（`skills/repo-engineering/`）** — 正确地构建或重构代码与仓库机制：.NET 构建与 NuGet 锁、静态站点图片流水线、vendored 上游代码树、检查 harness、定时 Git 同步与整合清理（`dotnet-repo-workflow`、`site-media`、`upstream-tree-carry`、`harness-engineering`、`git-auto-sync`、`gdd-consolidate`）。
 - **`hoa-verification`（`skills/verification/`）** — 对已存在的事物做判定与诊断：隔离探针、fail-closed 门禁、交接与报告审计、基准测试、LLM 与 Web 延迟、密钥泄露、SSH 取证、rubric 评分与校准（`verification-probes`、`accept-handoff`、`mechanical-gate-design`、`bench-evidence`、`inference-latency`、`web-perf-audit`、`report-claim-audit`、`secret-leak-audit`、`ssh-access-forensics`、`rubric-judge`、`rubric-tune`）。
 - **`hoa-research-writing`（`skills/research-writing/`）** — 查找来源并据此写作：网页与 X 搜索、OCR 语料提取、研究结果合并、有据分析、主张边界、精确计数草稿与可发布的文字（`ghc-search`、`llm-corpus-structuring`、`merge-research`、`sourced-analysis`、`claim-boundary`、`writing`、`exact-deliverable`）。

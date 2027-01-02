@@ -1,1 +1,3 @@
-dependencies = []
+[[dependencies]]
+skill = "gdd-pr-land"
+path = "SKILL.md"
