@@ -332,7 +332,8 @@ def rebase(tree: Worktree, onto: str, tip: str, union: frozenset[str]) -> list[s
     pinned = (f"--attr-source={onto}",)
     for line in tree.text("rev-list", "--merges", "--parents", f"{onto}..{tip}").splitlines():
         commit, *parents = line.split()
-        own = ("diff-tree", "--remerge-diff", "-r", "-z", "--name-only", "--no-commit-id", commit)
+        # `git show` owns --remerge-diff; `diff-tree` does not document it and aborts on some versions.
+        own = ("show", "--remerge-diff", "--format=", "-z", "--name-only", commit)
         if len(parents) != 2 or tree.git(*own, options=pinned):
             raise Refusal(
                 "merge-commit", f"{commit[:12]}: a merge commit with its own changes, which a rebase drops"
