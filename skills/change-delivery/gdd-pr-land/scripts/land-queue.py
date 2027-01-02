@@ -523,6 +523,13 @@ def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str, *, cleanu
             note = " (no post-land hook; gdd not found)"
         if command:
             facts = ["--repo", entry.worktree, "--goal", entry.goal, "--pr", str(entry.pr), "--head", head_sha]
+            if step == "gdd close":
+                # `close` resolves its own base against `origin`; this entry may target another remote.
+                ref = f"refs/remotes/{entry.remote}/{entry.base_branch}"
+                rc_b, b_out, b_err = _run(["git", "-C", entry.worktree, "merge-base", ref, head_sha])
+                if rc_b != 0:
+                    raise QueueError(f"git merge-base {ref} failed: {(b_err or b_out).strip() or rc_b}")
+                facts += ["--base", b_out.strip()]
             rc_c, c_out, c_err = _run([*command, *facts], cwd=entry.worktree)
             if rc_c != 0:
                 raise QueueError((c_err or c_out).strip() or f"exit {rc_c}")

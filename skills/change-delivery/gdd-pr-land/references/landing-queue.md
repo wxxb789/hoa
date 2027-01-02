@@ -43,7 +43,8 @@ and only then removes the merged branch and linked worktree. The command is the 
    `enqueue` is stored with the entry; an entry without one looks it up again when it lands. Give it
    absolute paths. The hook is operator-only: a repository cannot set it.
 2. `gdd.py close` of the `gdd` package installed beside this one, which records the landing in gdd's
-   ledger. A hook replaces it.
+   ledger. This default alone also gets `--base <sha>`: the merge base of the head and the entry's
+   `refs/remotes/<remote>/<base_branch>`. A hook replaces it.
 3. Neither: nothing runs, the entry lands and its line says `(no post-land hook; gdd not found)`.
 
 A command that fails, cannot start or cannot be parsed leaves the entry `close_pending`: later

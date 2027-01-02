@@ -375,6 +375,8 @@ class LandQueueLogicTests(unittest.TestCase):
         def fake_run(argv, cwd=None):
             if argv[:3] == ["gh", "pr", "view"]:
                 return 0, view, ""
+            if argv[0] == "git":
+                return 0, HEAD_B + "\n", ""
             seen.append(argv)
             if argv[0] == "broken-hook":
                 return 3, "", "ledger busy"
@@ -396,7 +398,7 @@ class LandQueueLogicTests(unittest.TestCase):
             ("entry", "close-goal --strict", {}, beside, "landed", [["close-goal", "--strict", *facts]]),
             ("configured", None, {"GDD_POST_LAND": "close-goal"}, beside, "landed",
              [["close-goal", *facts]]),
-            ("default", None, {}, beside, "landed", [[*close, *facts]]),
+            ("default", None, {}, beside, "landed", [[*close, *facts, "--base", HEAD_B]]),
             ("no gdd", None, {}, alone, "landed", []),
             ("fails", "broken-hook", {}, beside, "close_pending", [["broken-hook", *facts]]),
             ("cannot start", "absent-hook", {}, beside, "close_pending", [["absent-hook", *facts]]),
@@ -436,7 +438,7 @@ class LandQueueLogicTests(unittest.TestCase):
                 states.append((entry.state, entry.close_attempts))
         self.assertEqual(states, [("close_pending", 1), ("landed", 1)])
         facts = ["--repo", str(self.wt), "--goal", "g92", "--pr", "92", "--head", HEAD_A]
-        self.assertEqual(seen, [[*close, *facts]] * 2)
+        self.assertEqual(seen, [[*close, *facts, "--base", HEAD_A]] * 2)
 
     def test_enqueue_records_the_hook_and_refuses_a_repository_one(self) -> None:
         qfile = self.tmp / "q.json"
@@ -752,6 +754,25 @@ class CatchupGitTests(unittest.TestCase):
         self.assertFalse(self.wt.exists())
         self.assertEqual(git(self.main, "branch", "--list", "feat/pr1"), "")
         self.assertEqual(git(self.main, "ls-remote", "--heads", "origin", "feat/pr1"), "")
+
+    def test_default_close_records_the_base_of_the_entry_remote_and_branch(self) -> None:
+        git(self.main, "push", "-q", "origin", "main:release")
+        git(self.main, "remote", "rename", "origin", "upstream")
+        base = git(self.main, "rev-parse", "HEAD")
+        pr_head = git(self.wt, "rev-parse", "HEAD")
+        e = lq.QueueEntry(
+            pr=336, worktree=str(self.wt), goal="g336", remote="upstream", base_branch="release",
+            allow_no_machine_review=True, verified_head=pr_head, gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh(pr_head, "2" * 40)),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed", detail)
+        header, row = (line.split("\t") for line in self.ledger.read_text(encoding="utf-8").splitlines())
+        closed = dict(zip(header, row))
+        self.assertEqual((closed["goal"], closed["base_sha"], closed["head_sha"]), ("g336", base, pr_head))
 
     def test_landing_preserves_dirty_linked_worktree_and_local_branch(self) -> None:
         pr_head = git(self.wt, "rev-parse", "HEAD")
