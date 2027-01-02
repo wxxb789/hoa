@@ -120,7 +120,7 @@ Python 3.14 与 harness 的 Python 依赖锁定在根目录 `pyproject.toml` + `
 
 | Job | 命令 / 范围 | 检查内容 |
 |---|---|---|
-| `test` | `uv run --locked python .harness/check.py`（`core` 和 `evals`） | 全部静态门禁（privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、GDD 独立检查及路由 eval |
+| `test` | `uv run --locked python .harness/check.py`（`core` 和 `evals`） | 全部静态门禁（privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR changesets）、Ruff、LF 行尾检查、pytest 套件、GDD 独立检查及路由 eval |
 | `windows-cli` | Windows 上运行 `uv run --locked python .harness/check.py --group cli-harness` | 每次 PR/push 上针对 `hoa_cli` 与 `.harness/tests` 的快速 Windows 覆盖 |
 | `gdd-runner` | Linux + Windows 上运行 `uv run --locked python .harness/check.py --group gdd-runner` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
 | `gdd-observer` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` | Linux + Windows 上的插件 typecheck 和 Vitest |

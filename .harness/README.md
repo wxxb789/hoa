@@ -49,7 +49,7 @@ Outside CI and without `--full`, the gate does only the work the working tree ne
   (`PR_BASE_SHA`, `PUSH_BEFORE`, ...) also keys on the commits they and HEAD resolve to.
 
 Not cached (always run): `pep723-imports` (reads the native parser outside the tree) and
-`skill-revisions` (compares with `origin/main`, and also checks `project.version` against it). CI-only
+`changesets` (compares with `origin/main`). CI-only
 locally: `secrets` (gitleaks; CI requires it on every push and PR, and the local privacy scan covers
 keys, tokens and home paths). `--list` marks each check's `scope`.
 
@@ -106,7 +106,7 @@ fails too, so delete it in the change that shrinks the file.
   `pytest` wherever `.harness` is on `sys.path`
 - `.harness/tests/` — harness self-tests (runner, real-YAML CI parity, wheel exclusion proof, lockfile hygiene)
 - `.harness/waivers/` — committed exceptions (empty by default)
-- `.harness/{generate_index.py,generate_manifests.py,vendor_shared.py,version.py}` — catalog/manifest/vendoring/revision tooling
+- `.harness/{generate_index.py,generate_manifests.py,vendor_shared.py,changesets.py}` — catalog/manifest/vendoring/release tooling
 
 ## Statuses & Exit Codes
 
@@ -127,6 +127,8 @@ fails too, so delete it in the change that shrinks the file.
   - `gdd-runner` job (Linux + Windows matrix): runs `uv run --locked python .harness/check.py --group gdd-runner` (Linux adds private `tmux` test)
   - `gdd-observer` job (Linux + Windows matrix): installs pnpm deps and runs `uv run --locked python .harness/check.py --group gdd-observer`
   - `gdd-runner-macos` / `gdd-windows-stress` jobs: opt-in `workflow_dispatch` inputs (`run_macos`, `run_windows_stress`)
-- PR-only checks (`skill-revisions`, `--base` privacy blob scan) activate when `GITHUB_EVENT_NAME` is set.
+- `.github/workflows/release.yml`: after CI succeeds for a push to `main`, consumes `changes/*.md`
+  (`changesets.py release`), regenerates, commits and tags `v<version>`.
+- PR-only checks (`changesets`, `--base` privacy blob scan) activate when `GITHUB_EVENT_NAME` is set.
 - Parallel tests: `pytest -n 4` on Windows (avoids CPU-contention on 5s launch guards) and `-n auto` on Linux.
 - Packaging: `.harness/tests/test_wheel_packaging.py` builds a real wheel and asserts `hoa_cli` is present with zero `.harness/` entries.

@@ -45,7 +45,7 @@ on any other basis:
    `{DIRTY, CONFLICTING, BEHIND}`, and freshly fetched `origin/<baseRefName>` is an ancestor of
    `headRefOid` (pass `--allow-behind-base` only on repos that deliberately skip strict base
    currency; conflicts always block). When the base branch moves, rebase onto the latest base and
-   re-verify gates, CI, and machine review on the new head ([restack](restack.md));
+   re-verify gates, CI, and machine review on the new head;
 4. unresolved review threads = 0;
 5. local gate re-run recorded for this tree (no `--gates-rc` ⇒ `UNKNOWN` ⇒ blocked).
 
@@ -80,7 +80,7 @@ git fetch origin main
 A repository that declares no such gate skips this step: it is not part of the generic protocol. A
 non-zero exit blocks the merge. The fetch comes first so a sibling PR that merged after your last
 fetch cannot hide behind a stale base. The fix is a rebase plus raising what the gate names above the
-base's values; [restack](restack.md) does both.
+base's values.
 
 ## Submit and confirm landing
 

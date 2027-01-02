@@ -141,7 +141,7 @@ builds at once on a host sized for one. Launcher contract, artifacts, recovery a
 - `references/phase-prompts.md` — the variable table for those templates (no prompt bodies).
 - `references/transport.md` — launcher contract, artifacts, recovery, liveness.
 - the `gdd-pr-land` package — merge verdict, model-pinned machine-review loop, check watching,
-  landing queue, restack.
+  landing queue.
 - `references/pr-body.md` — the PR body shape for a goal increment (evidence table, non-adoptions,
   clause→evidence mapping).
 - `references/evidence-fairness.md` — making a "cheaper/faster" claim survive review.

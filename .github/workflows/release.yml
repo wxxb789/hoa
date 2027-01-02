@@ -1,0 +1,61 @@
+name: Release
+
+# Consumes changes/*.md once CI passed for a push to main. Without fragments it does nothing, which
+# also ends the run that the release commit's own CI triggers.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never drop a queued run; the fast-forward-only push settles races.
+  group: release-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # `branches` filters the head branch, so a pull request from a fork's main would match too.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          # The main ruleset rejects GITHUB_TOKEN pushes but lets deploy keys bypass it.
+          # Without the secret, checkout falls back to GITHUB_TOKEN.
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Release the pending changesets
+        env:
+          VERIFIED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Only a tip that passed CI is released; a newer tip gets its own run.
+          tip="$(git ls-remote origin refs/heads/main)"
+          if [ "${tip%%[[:space:]]*}" != "$VERIFIED" ]; then
+            echo "main moved past $VERIFIED; leaving the release to its CI run"
+            exit 0
+          fi
+          version="$(uv run --locked python .harness/changesets.py release)"
+          [ -n "$version" ] || exit 0
+          uv run --locked python .harness/generate_manifests.py
+          uv run --locked python .harness/generate_index.py
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="github-actions@example.com" \
+            commit -m "chore(release): v$version"
+          git tag "v$version"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$version"

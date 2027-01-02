@@ -70,19 +70,28 @@ Claude Code 原生的 `plugin eval` 测试 plugin 形态的包；Anthropic 的 `
 
 ## Revision 与双语政策
 
-没有发布包：`npx skills` 直接从 GitHub 默认分支安装。`pyproject.toml` 中的
-`project.version` 是 `hoa-cli` 包和生成的 plugin manifest 的版本号，不管 skill 本身。
-PR 只要改动了任何分发给用户的 skill 或插件包，就要递增 `project.version`，因为 Claude Code 只有在该版本号
-变化时才会刷新已安装的 plugin。在 pull request 上，只要 `skills/`、`.claude-plugin/`、`.cursor-plugin/`、
-`.codex-plugin/`、`.agents/plugins/` 或 `package.json` 有改动，而 `project.version` 不高于 origin/main
-上的版本，`check-revisions` 就会失败：先运行 `uv version --bump patch`，再运行 `uv run --locked python .harness/generate_manifests.py`。
-每个 skill 用整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill
-目录，就将其加一，但只加 revision 并不能把改动送到 Claude Code 用户手上。
-新名称（包括改名）从 `"1"` 开始，改名须登记到
-[退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移不算对 skill 的变更：保留原 revision，
-也不需要退役登记（但仍须递增 `project.version`）；平移并改动包内任何文件则必须加一。
-运行 `uv run --locked python .harness/version.py check-revisions`。
-[变更日志](../CHANGELOG.md)按日期编排，可选；早期条目保留历史项目和单 skill 版本。
+`npx skills` 直接从 GitHub 默认分支安装。`pyproject.toml` 中的 `project.version` 是 `hoa-cli`
+包和生成的 plugin manifest 的版本号，不管 skill 本身；Claude Code 只有在该版本号变化时才会刷新
+已安装的 plugin。每个 skill 用 `metadata.revision` 记录自己的迭代。
+
+Pull request 不改这两个号，也不在[变更日志](../CHANGELOG.md)里写版本标题。凡改动 `skills/`、
+`.claude-plugin/`、`.cursor-plugin/`、`.codex-plugin/`、`.agents/plugins/` 或 `package.json` 的
+PR，都要添加一个 changeset 片段 `changes/<slug>.md`：
+
+```markdown
+patch: gdd, gdd-pr-land
+One line of changelog text.
+```
+
+首行是级别（`patch`、`minor` 或 `major`）和所有改动过的 skill。新名称（包括改名）从
+`metadata.revision: "1"` 开始，不列入片段；改名须登记到
+[退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移需要片段，但不列 skill。
+用 `uv run --locked python .harness/changesets.py check` 检查。
+
+`main` 上 CI 通过后，[release workflow](../.github/workflows/release.yml) 会提升
+`project.version` 和列出的 revision，重新生成 manifest 与索引，写变更日志，删除片段，并打
+`v<version>` tag。`main` 的 ruleset 要求走 pull request，因此该 workflow 用保存在
+`RELEASE_DEPLOY_KEY` secret 中的可写 deploy key 推送。
 
 对于双语文档，英文是权威版本；简体中文镜像在同一次 commit 更新，保持章节顺序、事实和
 链接目标等效。技术术语和命令保持一致。[索引](../index.zh-CN.md)从一个来源生成两种语言。

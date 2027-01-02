@@ -234,14 +234,14 @@ def _py_script_check(
     return _runner
 
 
-def _check_skill_revisions(ctx: CheckContext) -> CheckResult:
+def _check_changesets(ctx: CheckContext) -> CheckResult:
     if not on_pull_request(ctx):
         return CheckResult("SKIP", "not a pull_request event")
     return _run_py_script(
         ctx.root,
-        ".harness/version.py",
-        ("check-revisions",),
-        ok_fallback="skill revisions clean",
+        ".harness/changesets.py",
+        ("check",),
+        ok_fallback="changesets clean",
     )
 
 
@@ -525,10 +525,10 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     ),
     # Compares against origin/main (git history): always runs.
     CheckSpec(
-        "skill-revisions",
-        "PR bumps changed skills' revisions and project.version",
+        "changesets",
+        "PR adds a changeset for shipped changes",
         "core",
-        _check_skill_revisions,
+        _check_changesets,
         required_when=on_pull_request,
     ),
     CheckSpec("ruff-lint", "Ruff lint passes", "core", _check_ruff_lint, pure=True),

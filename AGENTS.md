@@ -77,6 +77,14 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
   registration. Run the unified repo gate with `uv run --locked python .harness/check.py`; locally it
   runs only what changed, `--full` (and CI) runs everything (see [`.harness/README.md`](.harness/README.md)).
 
+## Changesets and releases
+
+Never edit `project.version`, `metadata.revision`, or a CHANGELOG version heading in a PR. A PR that
+touches a shipped path (`skills/`, the plugin manifest folders, root `package.json`) adds
+`changes/<slug>.md`: a first line `<patch|minor|major>: <changed skills>`, then the changelog text.
+The release workflow consumes the fragments after CI passes on `main`
+([`docs/contributing.md`](docs/contributing.md#revisions-and-bilingual-policy)).
+
 ## Composition contracts
 
 These contracts bind the curated catalog in `skills/`. Skills are grouped into six functional
@@ -124,8 +132,7 @@ never carries its category. A family uses `<family>-<object>-<verb>` with one me
 `hoa-` is only for the skill-library family: skills that act on skills or on the owner's usage
 history. A prefix never decides a category. A rename goes through `.harness/retired_skills.toml` in
 the same change; a category move keeps the name, creates no retired entry, and leaves the revision
-alone unless the package is also edited, but it changes the skill's pack, so it bumps
-`project.version`.
+alone unless the package is also edited, but it changes the skill's pack, so it needs a changeset.
 Binding detail:
 [`rules/skill-naming.md`](rules/skill-naming.md).
 
