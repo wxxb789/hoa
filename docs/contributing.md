@@ -104,11 +104,12 @@ needs a fragment but lists no skill. Fragments sit directly in `changes/`; do no
 edit or delete a pending one, or reuse the name of a released one. Check with
 `uv run --locked python .harness/changesets.py check`.
 
-After CI passes on `main`, the [release workflow](../.github/workflows/release.yml)
+A release is started by hand. The [release workflow](../.github/workflows/release.yml)
 raises `project.version` and the listed revisions, regenerates the manifests and
-indexes, writes the changelog, deletes the fragments, and tags `v<version>`. The
-`main` ruleset requires pull requests, so the workflow pushes with a write deploy
-key stored in the `RELEASE_DEPLOY_KEY` secret, and fails when that secret is empty.
+indexes, writes the changelog, deletes the fragments and pushes the result to
+`release/v<version>`; the operator opens, merges and tags it as described in
+[Releasing](../.harness/README.md#releasing). `check` accepts a diff that only
+releases: every pending fragment deleted, the changelog, and version numbers.
 
 For bilingual docs, English is the source of truth; update the Simplified
 Chinese mirror in the same commit, in the same section order, with the same

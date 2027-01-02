@@ -143,6 +143,26 @@ def test_check_against_base_history(repo: Path, history: list[dict[str, str | No
     assert (finding or "") in result.stderr
 
 
+@pytest.mark.parametrize(("extra", "finding"), [
+    pytest.param({}, None, id="release"),
+    pytest.param({f"{KEPT}/notes.md": "slipped in\n"}, "only a release changes it",
+                 id="release-plus-edit"),
+])
+def test_check_release_diff(repo: Path, extra: dict[str, str | None],
+                            finding: str | None) -> None:
+    apply(repo, {**EDIT, **NAMED})
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "pending")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert run(repo, "release").returncode == 0
+    apply(repo, extra)
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "release")
+    result = run(repo, "check")
+    assert result.returncode == (1 if finding else 0), result.stderr
+    assert (finding or "") in result.stderr
+
+
 def test_pure_move_needs_a_fragment_but_names_no_skill(repo: Path) -> None:
     (repo / MOVED).parent.mkdir()
     git(repo, "mv", KEPT, MOVED)

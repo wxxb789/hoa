@@ -89,10 +89,10 @@ One line of changelog text.
 片段须直接放在 `changes/` 下；不要修改或删除待发布的片段，也不要复用已发布片段的文件名。
 用 `uv run --locked python .harness/changesets.py check` 检查。
 
-`main` 上 CI 通过后，[release workflow](../.github/workflows/release.yml) 会提升
-`project.version` 和列出的 revision，重新生成 manifest 与索引，写变更日志，删除片段，并打
-`v<version>` tag。`main` 的 ruleset 要求走 pull request，因此该 workflow 用保存在
-`RELEASE_DEPLOY_KEY` secret 中的可写 deploy key 推送；该 secret 为空时直接失败。
+发布由人手动发起。[release workflow](../.github/workflows/release.yml) 提升 `project.version`
+和列出的 revision，重新生成 manifest 与索引，写变更日志，删除片段，并把结果推送到
+`release/v<version>`；操作者再按 [Releasing](../.harness/README.md#releasing) 开 PR、合并并打
+tag。只做发布的 diff（删除全部待发布片段、变更日志和版本号）可通过 `check`。
 
 对于双语文档，英文是权威版本；简体中文镜像在同一次 commit 更新，保持章节顺序、事实和
 链接目标等效。技术术语和命令保持一致。[索引](../index.zh-CN.md)从一个来源生成两种语言。

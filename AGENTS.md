@@ -82,8 +82,8 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 Never edit `project.version`, `metadata.revision`, or a CHANGELOG version heading in a PR. A PR that
 touches a shipped path (`skills/`, the plugin manifest folders, root `package.json`) adds
 `changes/<slug>.md`: a first line `<patch|minor|major>: <changed skills>`, then the changelog text.
-The release workflow consumes the fragments after CI passes on `main`
-([`docs/contributing.md`](docs/contributing.md#revisions-and-bilingual-policy)).
+A manually started release consumes the fragments ([runbook](.harness/README.md#releasing),
+[policy](docs/contributing.md#revisions-and-bilingual-policy)).
 
 ## Composition contracts
 

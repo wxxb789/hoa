@@ -2,7 +2,7 @@
 
 Usage:
     uv run python .harness/changesets.py check     # PR gate
-    uv run python .harness/changesets.py release   # release workflow, on main
+    uv run python .harness/changesets.py release   # release workflow, for a release branch
 
 A fragment is `changes/<slug>.md`, directly in that folder. Its first line is `<patch|minor|major>: <skill>, <skill>`
 (the list may be empty); the rest is the changelog text.
@@ -11,7 +11,9 @@ A fragment is `changes/<slug>.md`, directly in that folder. Its first line is `<
 the branch adds no fragment, or when a changed skill is named by none of the added fragments. New
 skills start at `metadata.revision: "1"` and are not named; a pure package move changes no skill.
 It also fails when the branch edits or deletes a pending fragment, adds one whose name origin/main
-has already released, or changes `project.version` or an existing skill's revision.
+has already released, or changes `project.version` or an existing skill's revision. A diff that
+only releases passes: every pending fragment deleted, CHANGELOG.md, and version numbers
+(`project.version` among them).
 
 `release` raises `project.version` (pyproject.toml and uv.lock) by the largest level, raises
 `metadata.revision` of every named skill by one, adds a CHANGELOG.md section and deletes the
@@ -122,17 +124,37 @@ def _version_findings(base: str) -> list[str]:
             for place, before in old.items() if new.get(place) != before]
 
 
+def _mask_versions(text: str) -> str:
+    return re.sub(r"""^(\s*"?(?:version|revision|__version__)"?\s*[:=]\s*["']?)[\d.]+""",
+                  r"\1N", text, flags=re.M)
+
+
+def _is_release(base: str, changes: list[tuple[str, list[str]]], pending: set[str]) -> bool:
+    """Whether the diff is what `release` and the generators write, and nothing else."""
+    deleted = {paths[0] for status, paths in changes if status == "D"}
+    modified = {paths[0] for status, paths in changes if status == "M"}
+    if not (pending and pending <= deleted and {"CHANGELOG.md", "pyproject.toml"} <= modified):
+        return False
+    return all(
+        (status == "D" and paths[0] in pending)
+        or (status == "M" and (paths[0] == "CHANGELOG.md" or _mask_versions(_blob(base, paths[0]))
+            == _mask_versions((ROOT / paths[0]).read_text(encoding="utf-8"))))
+        for status, paths in changes)
+
+
 def check() -> str:
     """Require fragments for shipped changes; return what the success line says."""
     base = _git("merge-base", "HEAD", BASE_REF)[0].strip()
     untracked = _git("ls-files", "--others", "--exclude-standard", "-z")
     entries = iter(_git("diff", "--name-status", "-z", "--find-renames", base))
     changed: list[str] = []
+    changes: list[tuple[str, list[str]]] = []
     added = list(untracked)
     skills: set[str] = set()
     for status in entries:
         paths = [next(entries) for _ in range(2 if status[0] in "RC" else 1)]
         changed += paths
+        changes.append((status, paths))
         if status[0] in "ARC":
             added.append(paths[-1])
         # A file that only changed category stays the same member of the same skill.
@@ -140,6 +162,10 @@ def check() -> str:
                 and _member(paths[0]) == _member(paths[1])):
             skills.update(_member(p)[0] for p in paths if p.startswith("skills/"))
     skills.update(_member(p)[0] for p in untracked if p.startswith("skills/"))
+    pending = set(filter(_is_fragment, _git("ls-tree", "-r", "-z", "--name-only", base, "--",
+                                            f"{FRAGMENT_DIR}/")))
+    if not untracked and _is_release(base, changes, pending):
+        return f"release of {len(pending)} changeset(s)"
 
     shipped = sorted(p for p in {*changed, *untracked} if p.startswith(SHIPPED_PATHS))
     fragments = [read_fragment(ROOT / p) for p in added if _is_fragment(p)]
@@ -153,9 +179,8 @@ def check() -> str:
     findings += _version_findings(base)
     findings += [f"{p}: fragments must sit directly in {FRAGMENT_DIR}/"
                  for p in added if p.startswith(f"{FRAGMENT_DIR}/") and p.count("/") > 1]
-    pending = _git("ls-tree", "-r", "-z", "--name-only", base, "--", f"{FRAGMENT_DIR}/")
     findings += [f"{p}: this pending changeset belongs to an earlier change; restore it and add "
-                 "your own" for p in sorted(set(filter(_is_fragment, pending)) & set(changed))]
+                 "your own" for p in sorted(pending & set(changed))]
     findings += [f"{p}: already released ({BASE_REF} deleted it); drop it, or use a new name for "
                  "a new change" for p in added if _is_fragment(p)
                  and _git("log", BASE_REF, "--diff-filter=D", "--format=%H", "--", p)]

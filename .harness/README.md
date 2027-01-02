@@ -127,8 +127,22 @@ fails too, so delete it in the change that shrinks the file.
   - `gdd-runner` job (Linux + Windows matrix): runs `uv run --locked python .harness/check.py --group gdd-runner` (Linux adds private `tmux` test)
   - `gdd-observer` job (Linux + Windows matrix): installs pnpm deps and runs `uv run --locked python .harness/check.py --group gdd-observer`
   - `gdd-runner-macos` / `gdd-windows-stress` jobs: opt-in `workflow_dispatch` inputs (`run_macos`, `run_windows_stress`)
-- `.github/workflows/release.yml`: after CI succeeds for a push to `main`, consumes `changes/*.md`
-  (`changesets.py release`), regenerates, commits and tags `v<version>`.
+- `.github/workflows/release.yml`: `workflow_dispatch` only; pushes `release/v<version>` (see
+  [Releasing](#releasing)).
 - PR-only checks (`changesets`, `--base` privacy blob scan) activate when `GITHUB_EVENT_NAME` is set.
 - Parallel tests: `pytest -n 4` on Windows (avoids CPU-contention on 5s launch guards) and `-n auto` on Linux.
 - Packaging: `.harness/tests/test_wheel_packaging.py` builds a real wheel and asserts `hoa_cli` is present with zero `.harness/` entries.
+
+## Releasing
+
+Nothing releases by itself. With your own `gh` login:
+
+1. `gh workflow run release.yml`, then wait for the run. It refuses without `changes/*.md` or
+   without a successful CI run on the tip of `main`, and pushes `release/v<version>`.
+2. `gh pr create --base main --head release/v<version> --title "chore(release): v<version>"`,
+   then pass the usual merge gate.
+3. `gh pr merge <n> --squash --match-head-commit <head sha>`.
+4. `git fetch origin main`, then
+   `git tag v<version> <merge sha> && git push origin v<version>`.
+
+If `main` moves before the merge, close the PR, delete the branch and start again.
