@@ -1,4 +1,4 @@
-"""Git repository identity and legacy checkout names shared by GDD state."""
+"""Git repository identity, legacy checkout names and the ledger path shared by GDD state."""
 
 import hashlib
 import os
@@ -9,6 +9,24 @@ from pathlib import Path
 type StrPath = str | os.PathLike[str]
 
 import gdd_process
+import skill_config
+
+
+def xdg_state_home() -> str:
+    return os.environ.get("XDG_STATE_HOME") or os.path.join(
+        os.path.expanduser("~"), ".local", "state"
+    )
+
+
+def state_file(repo: skill_config.RepoRoot = None) -> str:
+    """The ledger path (`GDD_STATE_FILE`); GDD's other state sits beside it."""
+    return skill_config.resolve(
+        "gdd",
+        "GDD_STATE_FILE",
+        default=os.path.join(xdg_state_home(), "hoa", "gdd", "ledger.tsv"),
+        repo_root=repo,
+        allow_repo=False,
+    )
 
 
 def _git_output(path: StrPath, *args: str) -> bytes | None:

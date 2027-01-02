@@ -41,6 +41,7 @@ sys.modules.setdefault("agent_run", sys.modules[__name__])
 import gdd_process
 import skill_config
 import stage_result
+from gdd_kernel_types import KILLED_EXITS, TIMEOUT_EXIT
 from provider_evidence import ProviderFailure, message_failure
 from run_gc import RunGC, gc_claiming as gc_claiming
 from run_process import (
@@ -76,8 +77,7 @@ from run_supervisors import (
 )
 
 IS_WINDOWS = gdd_process.IS_WINDOWS
-KILLED_EXITS = (130, -2, 137, -9, 143, -15)
-KILL_EXIT, TIMEOUT_EXIT = 143, 124
+KILL_EXIT = 143
 POLL, PROGRESS_SECONDS = 0.25, 2.0
 CMD_UNSAFE = gdd_process.CMD_UNSAFE
 ABS_PATH_RE = re.compile(

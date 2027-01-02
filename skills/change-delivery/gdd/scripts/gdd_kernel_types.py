@@ -11,7 +11,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, Literal, get_args
 
-from gdd_plan import STAGE_BUDGETS
+# Constants the runner, the run plan and nonconvergence share with the kernel; they import them here.
+# Exit codes of an interrupted child, and of a run that hit its time limit.
+KILLED_EXITS = (130, -2, 137, -9, 143, -15)
+TIMEOUT_EXIT = 124
+# Dispatches per agent stage.
+STAGE_BUDGETS = {"implement": 2, "simplify": 2, "apply": 2, "review": 2, "fix": 2}
+
+
+def diff_grew(initial: int | None, net_loc: int) -> bool:
+    """The `diff_growth` rule: more than 150 net lines and over half of the initial diff."""
+    if initial is None:
+        return False
+    return net_loc - initial > 150 and 2 * (net_loc - initial) > max(0, initial)
+
 
 type GoalStatus = Literal["ready", "provisional", "draft", "superseded", "completed"]
 type Stage = Literal[

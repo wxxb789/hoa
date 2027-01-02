@@ -60,8 +60,7 @@ from gdd_kernel_types import (
     Mode,
     Policy,
 )
-from gdd_plan import state_file
-from repo_identity import StrPath, repo_common_root, repo_state_key
+from repo_identity import StrPath, repo_common_root, repo_state_key, state_file
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance

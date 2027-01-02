@@ -6,6 +6,12 @@ generated plugin manifests, not the skills, but any PR that changes a shipped sk
 must bump it. Earlier entries retain the retired project `VERSION` numbers and historical per-skill
 versions.
 
+## 2027-01-02
+
+- `gdd`: the v2 kernel, its types and the store no longer import `agent_run`, `nonconvergence` or
+  `gdd_plan`; the constants and path helpers they share now live on the kernel side. No behaviour
+  change.
+
 ## 2026-12-31
 
 - **Breaking for `gdd`:** `--failover-from`, run-plan tiers (`--tier`, `tiers`, `GDD_TIERS`),
