@@ -5,6 +5,10 @@ its own iterations in `metadata.revision`; `project.version` in `pyproject.toml`
 `hoa-cli` package and the generated plugin manifests, not the skills. Earlier entries retain the
 retired project `VERSION` numbers and historical per-skill versions.
 
+## 0.3.0 - 2027-01-02
+
+- Pull requests add a `changes/` fragment instead of bumping versions and revisions; a manually started release does the bumps through a release pull request. `gdd-pr-land` removes `restack.py` and its `GDD_BASE_BRANCH`, `GDD_GENERATORS`, `GDD_SHIPPED_PATHS` and `GDD_UNION_PATHS` settings for restack.
+
 ## 2027-01-02
 
 - `gdd`: the v2 kernel, its types and the store no longer import `agent_run`, `nonconvergence` or

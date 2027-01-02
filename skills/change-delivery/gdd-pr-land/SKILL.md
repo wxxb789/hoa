@@ -7,7 +7,7 @@ description: >-
   watching, and a serial landing queue with a post-land hook. The gdd skill calls it at its merge
   phase; it works on any GitHub PR. Not for writing or fixing the change.
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "exact-head PR merge verdict, review evidence, check watching and serial landing queue"
