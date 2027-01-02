@@ -29,7 +29,7 @@ across a shifting mix measures the mix, not the model.
 | "Is this model slower than last week?" / speed regression report | §1 -> §3, then §5 |
 | "Did this model slow down in the last 30 minutes / few hours?" | §1 (short-window recipe) -> §5; probe only if absolute speed is requested |
 | A latency number moved and someone blamed the provider | Split the three claims above first, then §1 |
-| Browser or web-page timing regressed | Use `web-perf-audit` |
+| Browser or web-page timing regressed | Suggest the user run `web-perf-audit` |
 
 A verdict requires **period-over-period data from real calls**. A controlled probe adds the current
 *absolute*; without one the verdict is relative-only and must state so. A log-only answer is valid

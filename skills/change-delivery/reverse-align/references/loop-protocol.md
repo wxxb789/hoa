@@ -191,8 +191,8 @@ The increment: a rate limiter reads the clock through a monotonic source instead
 
 - An undecided *requirement* before work starts belongs in `spec-convergence`; this loop runs on
   verifiable increments once work is underway or finished.
-- If a session is spinning in place or widening scope across turns, halt it with `spin-breaker`
-  first, then resume small-increment alignment.
+- If a session is spinning in place or widening scope across turns, stop and suggest the user run
+  `spin-breaker` first (the model cannot invoke it), then resume small-increment alignment.
 - Claims about third-party or runtime evidence are audited by their own verification skills; this
   loop aligns the human's grasp and overrides the agent's assumptions.
 - Recurring `Open debt` and `Overridden assumptions` entries are high-signal inputs for periodic

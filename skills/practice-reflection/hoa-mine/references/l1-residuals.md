@@ -11,7 +11,8 @@ an L1 rubric. The input is the pivot spans from L0-surviving sessions.
   `$OUT/l1-r1-scored.jsonl`, then run `residuals` with that stage and scored
   file, the candidate spans, and `--output "$OUT/r1-residuals.json"`. Use
   `--rubrics <file>` when supplying a custom rubric document. Inspect Round 1
-  before editing the taxonomy; hand deeper refinement off to `rubric-tune`.
+  before editing the taxonomy; for deeper refinement, suggest the user run `rubric-tune` (the model
+  cannot invoke it).
 
 ## Inspect the residual report
 

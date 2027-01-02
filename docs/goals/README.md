@@ -38,7 +38,7 @@ completion evidence in Git history, `evals/results/`, or `docs/evidence/`.
 | [0030 — GDD dispatch and ledger tests fit the 1,000-line cap](0030-gdd-dispatch-tests-under-size-cap.md) | ready | — |
 | [0031 — GDD nonconvergence tests fit the 1,000-line cap](0031-nonconvergence-tests-under-size-cap.md) | ready | — |
 | [0032 — Test selection ignores the skill names in the config module's per-skill tables](0032-selection-skips-config-table-keys.md) | ready | — |
-| [0033 — Skills suggest a hidden sibling instead of telling the model to use it](0033-hidden-sibling-lines-say-the-user-runs-them.md) | provisional | — |
+| [0033 — Skills suggest a hidden sibling instead of telling the model to use it](archive/0033-hidden-sibling-lines-say-the-user-runs-them.md) | archived 2027-01-02 | this PR |
 | [0034 — The GDD nonconvergence tests run faster](0034-faster-nonconvergence-tests.md) | provisional | — |
 | [0035 — The native PEP 723 parser no longer carries the alerted `rsa` crate](0035-rsa-alert-on-the-native-parser.md) | provisional | — |
 | [0036 — `agent_run.py` fits the 1,000-line cap](0036-split-agent-run.md) | provisional | — |

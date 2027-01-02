@@ -27,8 +27,8 @@ regressions come from mismatched clocks, unpinned deployments, or costs in an un
 |---|---|
 | "Why did this page get slower/faster?" or a version-to-version latency/byte delta | §1 clock and instrument, then §2 layer attribution |
 | "Where can we still optimize?" or a ranked browser cost inventory | §2 layers, §3 cost shape, then §4 report |
-| A benchmark claim governing a ship/no-ship gate | Pair §1 with `bench-evidence` |
-| LLM endpoint latency / TTFT / tokens per second regressed | Use `inference-latency` |
+| A benchmark claim governing a ship/no-ship gate | Apply §1, and suggest the user run `bench-evidence` for the gate |
+| LLM endpoint latency / TTFT / tokens per second regressed | Suggest the user run `inference-latency` |
 
 Not for: server API throughput, static bundle size with no runtime question, or framework selection.
 

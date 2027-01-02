@@ -1,9 +1,9 @@
 # Goal 0033 — Skills suggest a hidden sibling instead of telling the model to use it
 
-Status: provisional — revalidate before activation
+Status: completed
 Cycle Budget: 2-4h (max 24h full cycle)
 Prerequisite: none
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 
