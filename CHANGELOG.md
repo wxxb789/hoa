@@ -8,6 +8,12 @@ versions.
 
 ## 2026-12-31
 
+- **Breaking for `gdd`:** `--failover-from`, run-plan tiers (`--tier`, `tiers`, `GDD_TIERS`),
+  finding- and round-count escalation (`budgets.escalate_*`, `escalation_role`) and auto-stack overlays
+  (`GDD_AUTO_STACK`, `auto_stack`) are removed, and `gdd.py stage --resume-run <run>` now continues a
+  failed or interrupted run in its Host session and worktree. Drop the removed keys from your run plans
+  (rerun `gdd.py setup` for stored ones) and any `gdd` `tiers` table from `skills.*`, which otherwise
+  fails with a `ConfigError` in other skills and some `hoa` commands too.
 - The `gdd` skill package no longer carries the test suite's Windows no-window guard. It moved to
   `.harness/pytest/nowindow/`, and a pytest plugin that `pytest.ini` loads replaces the root
   `conftest.py`.
