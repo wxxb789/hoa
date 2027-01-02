@@ -8,7 +8,7 @@ description: >-
   and redoes its version and revision bookkeeping. The gdd skill calls it at its merge phase; it
   works on any GitHub PR. Not for writing or fixing the change.
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "exact-head PR merge verdict, review evidence, check watching, serial landing queue and branch restack"

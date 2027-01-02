@@ -7,7 +7,7 @@ description: >-
   identity, and test virtualized-list reachability. Not for LLM speed (inference-latency) or
   pass/fail campaigns (bench-evidence).
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "attribute browser and static-site latency with one clock per claim, layer decomposition (transfer/engine/page), cost curves, and served-artifact checks"
