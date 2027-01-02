@@ -28,8 +28,8 @@ Observed at `8234ed9e`: the file is 1,435 lines (2,267 after `ruff format`) with
 - `stress_windows.py` names `test_gdd.py::LaunchTests::test_live_run_blocks_and_stale_run_does_not`,
   and the flaky-test entry in `TODO.md` names a `LastRunAttributionTests` case. A moved test keeps
   both current.
-- The file ships with the `gdd` skill, so the change raises that skill's `metadata.revision` and
-  `project.version` (the `skill-revisions` gate checks both).
+- The file ships with the `gdd` skill, so the change adds a changeset fragment naming
+  the skill.
 - Non-goals: production code, the other oversized files, and new test coverage.
 
 ## Done when

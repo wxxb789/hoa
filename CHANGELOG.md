@@ -2,8 +2,8 @@
 
 The release workflow writes each version's section from the `changes/` fragments. Each skill counts
 its own iterations in `metadata.revision`; `project.version` in `pyproject.toml` versions the
-`hoa-cli` package and the generated plugin manifests, not the skills. Earlier entries retain the retired project `VERSION` numbers and historical per-skill
-versions.
+`hoa-cli` package and the generated plugin manifests, not the skills. Earlier entries retain the
+retired project `VERSION` numbers and historical per-skill versions.
 
 ## 2027-01-02
 

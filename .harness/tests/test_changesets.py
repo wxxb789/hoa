@@ -40,6 +40,15 @@ def write(root: Path, relative: str, text: str = "changed\n") -> None:
     target.write_bytes(text.encode("utf-8"))
 
 
+def apply(root: Path, files: dict[str, str | None]) -> None:
+    """Write each file; None deletes it."""
+    for relative, text in files.items():
+        if text is None:
+            (root / relative).unlink()
+        else:
+            write(root, relative, text)
+
+
 def git(root: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(root), *args], env=GIT_ENV, capture_output=True, check=True)
 
@@ -88,14 +97,47 @@ NAMED = {"changes/a.md": "patch: kept\nEdited notes.\n"}
                   "changes/a.md": "minor:\nNew skill.\n"}, None, id="new-skill"),
     pytest.param({f"{FRESH}/SKILL.md": skill_text("fresh", "2"),
                   "changes/a.md": "minor:\nNew skill.\n"}, "must start at", id="new-at-2"),
+    pytest.param({**EDIT, **NAMED, "changes/sub/b.md": "patch:\nText.\n"},
+                 "changes/sub/b.md: fragments must sit directly", id="nested-fragment"),
+    pytest.param({"CHANGELOG.md": None,
+                  "HISTORY.md": "# Changelog\n\nIntro.\n\n## 2000-01-01\n\n- Old.\n"},
+                 None, id="root-rename"),
+    pytest.param({"pyproject.toml": '[project]\nname = "fixture"\nversion = "0.2.0"\n'},
+                 "pyproject.toml: project.version", id="project-version"),
+    pytest.param({"uv.lock": '[[package]]\nname = "fixture"\nversion = "0.2.0"\n'},
+                 "uv.lock: the fixture version", id="lock-version"),
+    pytest.param({f"{KEPT}/SKILL.md": skill_text("kept", "3"), **NAMED},
+                 "kept: metadata.revision", id="revision-bump"),
 ])
 @pytest.mark.parametrize("commit", [False, True], ids=["worktree", "committed"])
-def test_check(repo: Path, files: dict[str, str], finding: str | None, commit: bool) -> None:
-    for relative, text in files.items():
-        write(repo, relative, text)
+def test_check(repo: Path, files: dict[str, str | None], finding: str | None,
+               commit: bool) -> None:
+    apply(repo, files)
     if commit:
         git(repo, "add", "-A")
         git(repo, "commit", "--quiet", "-m", "change")
+    result = run(repo, "check")
+    assert result.returncode == (1 if finding else 0), result.stderr
+    assert (finding or "") in result.stderr
+
+
+@pytest.mark.parametrize(("history", "files", "finding"), [
+    pytest.param([NAMED, {"changes/a.md": None}], {**EDIT, **NAMED}, "already released",
+                 id="resurrected"),
+    pytest.param([NAMED], {"changes/a.md": None}, "changes/a.md: this pending", id="deleted"),
+    pytest.param([NAMED], {"changes/a.md": "patch: kept\nRewritten.\n"},
+                 "changes/a.md: this pending", id="modified"),
+    pytest.param([NAMED], {**EDIT, "changes/b.md": "patch: kept\nMore.\n"}, None,
+                 id="pending-untouched"),
+])
+def test_check_against_base_history(repo: Path, history: list[dict[str, str | None]],
+                                    files: dict[str, str | None], finding: str | None) -> None:
+    for step in history:
+        apply(repo, step)
+        git(repo, "add", "-A")
+        git(repo, "commit", "--quiet", "-m", "history")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    apply(repo, files)
     result = run(repo, "check")
     assert result.returncode == (1 if finding else 0), result.stderr
     assert (finding or "") in result.stderr
@@ -110,7 +152,10 @@ def test_pure_move_needs_a_fragment_but_names_no_skill(repo: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_release_consumes_fragments(repo: Path) -> None:
+@pytest.mark.parametrize("quote", ['"', "'"], ids=["double", "single"])
+def test_release_consumes_fragments(repo: Path, quote: str) -> None:
+    write(repo, f"{KEPT}/SKILL.md",
+          skill_text("kept", "2").replace('revision: "2"', f"revision: {quote}2{quote}"))
     write(repo, "changes/a.md", "patch: kept\nFixed it.\n")
     write(repo, "changes/b.md", "minor: kept, removed-since\nAdded a thing\nover two lines.\n")
     result = run(repo, "release")
@@ -119,7 +164,7 @@ def test_release_consumes_fragments(repo: Path) -> None:
     lock = (repo / "uv.lock").read_text()
     assert 'name = "fixture"\nversion = "0.2.0"' in lock
     assert 'name = "dep"\nversion = "0.1.9"' in lock
-    assert 'revision: "3"' in (repo / KEPT / "SKILL.md").read_text()
+    assert f"revision: {quote}3{quote}" in (repo / KEPT / "SKILL.md").read_text()
     changelog = (repo / "CHANGELOG.md").read_text()
     new, old = changelog.index("## 0.2.0 - "), changelog.index("## 2000-01-01")
     assert new < changelog.index("- Fixed it.\n- Added a thing\n  over two lines.\n") < old

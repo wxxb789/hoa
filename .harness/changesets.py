@@ -4,12 +4,14 @@ Usage:
     uv run python .harness/changesets.py check     # PR gate
     uv run python .harness/changesets.py release   # release workflow, on main
 
-A fragment is `changes/<slug>.md`. Its first line is `<patch|minor|major>: <skill>, <skill>`
+A fragment is `changes/<slug>.md`, directly in that folder. Its first line is `<patch|minor|major>: <skill>, <skill>`
 (the list may be empty); the rest is the changelog text.
 
 `check` fails when a path shipped to plugin users differs from the merge base with origin/main and
 the branch adds no fragment, or when a changed skill is named by none of the added fragments. New
 skills start at `metadata.revision: "1"` and are not named; a pure package move changes no skill.
+It also fails when the branch edits or deletes a pending fragment, adds one whose name origin/main
+has already released, or changes `project.version` or an existing skill's revision.
 
 `release` raises `project.version` (pyproject.toml and uv.lock) by the largest level, raises
 `metadata.revision` of every named skill by one, adds a CHANGELOG.md section and deletes the
@@ -36,6 +38,7 @@ from lib.proc import NO_WINDOW
 
 ROOT = HARNESS_DIR.parent
 FRAGMENT_DIR = "changes"
+BASE_REF = "origin/main"
 LEVELS = ("patch", "minor", "major")
 # What plugin users receive.
 SHIPPED_PATHS = (
@@ -91,9 +94,37 @@ def _member(path: str) -> tuple[str, str]:
     return (parts[0] if parts else ""), "/".join(parts[1:])
 
 
+def _is_fragment(path: str) -> bool:
+    """Whether `release` would consume this repository path."""
+    folder, _, name = path.rpartition("/")
+    return folder == FRAGMENT_DIR and name.endswith(".md")
+
+
+def _versions(pyproject: str, lock: str) -> dict[str, str | None]:
+    """The project version by the place that records it."""
+    project = tomllib.loads(pyproject)["project"]
+    locked = next((package.get("version") for package in tomllib.loads(lock).get("package", [])
+                   if package["name"] == project["name"]), None)
+    return {"pyproject.toml: project.version": project["version"],
+            f"uv.lock: the {project['name']} version": locked}
+
+
+def _blob(revision: str, path: str) -> str:
+    return "".join(_git("show", f"{revision}:{path}"))
+
+
+def _version_findings(base: str) -> list[str]:
+    """Findings for a project version that differs from the base."""
+    old = _versions(_blob(base, "pyproject.toml"), _blob(base, "uv.lock"))
+    new = _versions((ROOT / "pyproject.toml").read_text(encoding="utf-8"),
+                    (ROOT / "uv.lock").read_text(encoding="utf-8"))
+    return [f"{place} changed from {before} to {new.get(place)}; only a release changes it"
+            for place, before in old.items() if new.get(place) != before]
+
+
 def check() -> str:
     """Require fragments for shipped changes; return what the success line says."""
-    base = _git("merge-base", "HEAD", "origin/main")[0].strip()
+    base = _git("merge-base", "HEAD", BASE_REF)[0].strip()
     untracked = _git("ls-files", "--others", "--exclude-standard", "-z")
     entries = iter(_git("diff", "--name-status", "-z", "--find-renames", base))
     changed: list[str] = []
@@ -105,30 +136,45 @@ def check() -> str:
         if status[0] in "ARC":
             added.append(paths[-1])
         # A file that only changed category stays the same member of the same skill.
-        if not (status == "R100" and _member(paths[0]) == _member(paths[1])):
+        if not (status == "R100" and all(p.startswith("skills/") for p in paths)
+                and _member(paths[0]) == _member(paths[1])):
             skills.update(_member(p)[0] for p in paths if p.startswith("skills/"))
     skills.update(_member(p)[0] for p in untracked if p.startswith("skills/"))
 
     shipped = sorted(p for p in {*changed, *untracked} if p.startswith(SHIPPED_PATHS))
-    fragments = [read_fragment(ROOT / p) for p in added
-                 if p.startswith(f"{FRAGMENT_DIR}/") and p.endswith(".md")]
-    base_skills = {_member(p)[0]
+    fragments = [read_fragment(ROOT / p) for p in added if _is_fragment(p)]
+    base_skills = {_member(p)[0]: p
                    for p in _git("ls-tree", "-r", "-z", "--name-only", base, "--", "skills/")
                    if p.endswith("/SKILL.md")}
     packages = _packages()
     named = {name for fragment in fragments for name in fragment.skills}
     findings = [f"{FRAGMENT_DIR}/: {name!r} is not a skill this branch changes an earlier "
-                "revision of" for name in sorted(named - (packages.keys() & base_skills))]
+                "revision of" for name in sorted(named - (packages.keys() & base_skills.keys()))]
+    findings += _version_findings(base)
+    findings += [f"{p}: fragments must sit directly in {FRAGMENT_DIR}/"
+                 for p in added if p.startswith(f"{FRAGMENT_DIR}/") and p.count("/") > 1]
+    pending = _git("ls-tree", "-r", "-z", "--name-only", base, "--", f"{FRAGMENT_DIR}/")
+    findings += [f"{p}: this pending changeset belongs to an earlier change; restore it and add "
+                 "your own" for p in sorted(set(filter(_is_fragment, pending)) & set(changed))]
+    findings += [f"{p}: already released ({BASE_REF} deleted it); drop it, or use a new name for "
+                 "a new change" for p in added if _is_fragment(p)
+                 and _git("log", BASE_REF, "--diff-filter=D", "--format=%H", "--", p)]
     if shipped and not fragments:
         findings.append(f"{FRAGMENT_DIR}/: shipped paths changed ({shipped[0]}) but the branch adds "
                         f"no changeset; add {FRAGMENT_DIR}/<slug>.md")
     for name in sorted(skills & packages.keys()):
+        revision = sm.read_skill(packages[name]).require_catalog()["revision"]
         if name not in base_skills:
-            revision = sm.read_skill(packages[name]).require_catalog()["revision"]
             if revision != "1":
                 findings.append(f"{name}: new skill must start at metadata.revision \"1\", "
                                 f"got \"{revision}\"")
-        elif name not in named:
+            continue
+        path = base_skills[name]
+        before = sm.historical_revision(_blob(base, path), Path(path))
+        if int(revision) != before:
+            findings.append(f"{name}: metadata.revision changed from {before} to {revision}; "
+                            "only a release changes it")
+        if name not in named:
             findings.append(f"{FRAGMENT_DIR}/: skill {name!r} changed but no added changeset "
                             "names it")
     if findings:
@@ -137,9 +183,9 @@ def check() -> str:
 
 
 def _replace_once(path: Path, pattern: str, value: str) -> None:
-    """Replace what follows group 1 of `pattern`, up to the closing quote."""
+    """Replace what follows group 1 of `pattern`, up to its lookahead."""
     text = path.read_bytes().decode("utf-8")
-    text, count = re.subn(pattern, lambda m: m[1] + value + m[2], text, count=1, flags=re.M)
+    text, count = re.subn(pattern, lambda m: m[1] + value, text, count=1, flags=re.M)
     if not count:
         raise ValueError(f"{path.name}: nothing matches {pattern!r}")
     path.write_bytes(text.encode("utf-8"))
@@ -156,14 +202,14 @@ def release(today: str) -> str | None:
     parts[index:] = [parts[index] + 1] + [0] * (2 - index)
     version = ".".join(map(str, parts))
     old = re.escape(project["version"])
-    _replace_once(ROOT / "pyproject.toml", rf'^(version = "){old}(")', version)
+    _replace_once(ROOT / "pyproject.toml", rf'^(version = "){old}(?=")', version)
     _replace_once(ROOT / "uv.lock",
-                  rf'^(name = "{re.escape(project["name"])}"\r?\nversion = "){old}(")', version)
+                  rf'^(name = "{re.escape(project["name"])}"\r?\nversion = "){old}(?=")', version)
     packages = _packages()
     # A name without a package was removed or renamed after its fragment landed.
     for name in sorted({n for f in fragments for n in f.skills} & packages.keys()):
         revision = int(sm.read_skill(packages[name]).require_catalog()["revision"])
-        _replace_once(packages[name], r'^(  revision: ")\d+(")', str(revision + 1))
+        _replace_once(packages[name], r"""^(  revision: (["']?))\d+(?=\2)""", str(revision + 1))
     entries = "".join("- " + f.text.replace("\n", "\n  ") + "\n" for f in fragments)
     changelog = ROOT / "CHANGELOG.md"
     head, mark, rest = changelog.read_bytes().decode("utf-8").partition("\n## ")

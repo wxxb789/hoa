@@ -86,12 +86,13 @@ One line of changelog text.
 首行是级别（`patch`、`minor` 或 `major`）和所有改动过的 skill。新名称（包括改名）从
 `metadata.revision: "1"` 开始，不列入片段；改名须登记到
 [退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移需要片段，但不列 skill。
+片段须直接放在 `changes/` 下；不要修改或删除待发布的片段，也不要复用已发布片段的文件名。
 用 `uv run --locked python .harness/changesets.py check` 检查。
 
 `main` 上 CI 通过后，[release workflow](../.github/workflows/release.yml) 会提升
 `project.version` 和列出的 revision，重新生成 manifest 与索引，写变更日志，删除片段，并打
 `v<version>` tag。`main` 的 ruleset 要求走 pull request，因此该 workflow 用保存在
-`RELEASE_DEPLOY_KEY` secret 中的可写 deploy key 推送。
+`RELEASE_DEPLOY_KEY` secret 中的可写 deploy key 推送；该 secret 为空时直接失败。
 
 对于双语文档，英文是权威版本；简体中文镜像在同一次 commit 更新，保持章节顺序、事实和
 链接目标等效。技术术语和命令保持一致。[索引](../index.zh-CN.md)从一个来源生成两种语言。

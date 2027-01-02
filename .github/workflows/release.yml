@@ -28,11 +28,15 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The main ruleset rejects GITHUB_TOKEN pushes; only the deploy key can push the release.
+      - name: Require the release deploy key
+        env:
+          KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::The RELEASE_DEPLOY_KEY secret is empty; store a write deploy key in it to release."; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-          # The main ruleset rejects GITHUB_TOKEN pushes but lets deploy keys bypass it.
-          # Without the secret, checkout falls back to GITHUB_TOKEN.
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

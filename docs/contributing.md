@@ -100,14 +100,15 @@ The first line is the level (`patch`, `minor` or `major`) and every changed skil
 New skill names, including renames, start at `metadata.revision: "1"` and are not
 listed; register a rename in the
 [retired skill registry](../.harness/retired_skills.toml). A pure category move
-needs a fragment but lists no skill. Check with
+needs a fragment but lists no skill. Fragments sit directly in `changes/`; do not
+edit or delete a pending one, or reuse the name of a released one. Check with
 `uv run --locked python .harness/changesets.py check`.
 
 After CI passes on `main`, the [release workflow](../.github/workflows/release.yml)
 raises `project.version` and the listed revisions, regenerates the manifests and
 indexes, writes the changelog, deletes the fragments, and tags `v<version>`. The
 `main` ruleset requires pull requests, so the workflow pushes with a write deploy
-key stored in the `RELEASE_DEPLOY_KEY` secret.
+key stored in the `RELEASE_DEPLOY_KEY` secret, and fails when that secret is empty.
 
 For bilingual docs, English is the source of truth; update the Simplified
 Chinese mirror in the same commit, in the same section order, with the same

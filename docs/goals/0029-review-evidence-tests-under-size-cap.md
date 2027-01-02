@@ -21,8 +21,8 @@ Observed at `8234ed9e`: the file is 1,007 lines but 1,692 after `ruff format`, w
   `TODO.md` item; whichever of Goals 0025-0031 lands last removes the item.
 - A file made by a split is fully annotated: it gets no `ruff.toml` waiver and no
   `.harness/ty-baseline.json` entry.
-- The file ships with the `gdd-pr-land` skill, so the change raises that skill's `metadata.revision` and
-  `project.version` (the `skill-revisions` gate checks both).
+- The file ships with the `gdd-pr-land` skill, so the change adds a changeset fragment naming
+  the skill.
 - Non-goals: production code, the other oversized files, and new test coverage.
 
 ## Done when
