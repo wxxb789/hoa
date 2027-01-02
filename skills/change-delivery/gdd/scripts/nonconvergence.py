@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import agent_run
 import gdd_process
 from gdd_commit import git_inventory
+from gdd_kernel_types import diff_grew
 from gdd_launch import active_runs, resolve_lineage_dir
 from gdd_plan import dispatch_run_name, ledger_rows, run_state_for, state_file
 from gdd_stage import AUTHORING_STAGES, _validate_repo_relative_pattern, goal_requires_oracle
@@ -748,7 +749,7 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
     initial = initial_net_loc if initial_net_loc is not None else next(
         (row.get("net_loc") for row in history if row["stage"] == "implement"), None,
     )
-    if initial is not None and net_loc - initial > 150 and 2 * (net_loc - initial) > max(0, initial):
+    if diff_grew(initial, net_loc):
         reasons.append({"code": "diff_growth", "initial_net_loc": initial, "net_loc": net_loc})
     if out_of_scope:
         reasons.append({"code": "out_of_scope", "paths": sorted(out_of_scope)})

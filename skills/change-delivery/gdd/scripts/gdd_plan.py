@@ -16,10 +16,11 @@ import agent_run
 import gdd_process
 import gdd_slots
 import skill_config
+from gdd_kernel_types import STAGE_BUDGETS
+from repo_identity import state_file, xdg_state_home
 
 SKILL = "gdd"
 AGENT_STAGES = {"implement", "simplify", "apply", "review", "fix"}
-STAGE_BUDGETS = {"implement": 2, "simplify": 2, "apply": 2, "review": 2, "fix": 2}
 RUN_PLAN_ROLE_FIELDS = ("agent", "model", "thinking", "max_time", "profile")
 RUN_PLAN_TOP_KEYS = (
     "stages",
@@ -56,12 +57,6 @@ class LedgerError(Exception):
     pass
 
 
-def xdg_state_home():
-    return os.environ.get("XDG_STATE_HOME") or os.path.join(
-        os.path.expanduser("~"), ".local", "state"
-    )
-
-
 def config(key, *, flag=None, default=None, repo=None, allow_repo=False):
     """Resolve one documented GDD key through the shared resolver."""
     return skill_config.resolve(
@@ -79,15 +74,6 @@ def configured_gates(repo=None):
     except ValueError as exc:
         raise ValueError(f"GDD_GATES: {exc}") from exc
     return gates
-
-
-def state_file(repo=None):
-    return config(
-        "GDD_STATE_FILE",
-        default=os.path.join(xdg_state_home(), "hoa", "gdd", "ledger.tsv"),
-        repo=repo,
-        allow_repo=False,
-    )
 
 
 def task_root(repo=None):
