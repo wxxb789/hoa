@@ -1,7 +1,7 @@
 {
   "name": "hoa",
   "displayName": "HOA — Engineering Skills & Goal-Driven Delivery",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "description": "Portable engineering, research, and goal-driven delivery (GDD) skills for coding agents with C++ zero-overhead opt-in packs.",
   "author": {
     "name": "wxxb789"

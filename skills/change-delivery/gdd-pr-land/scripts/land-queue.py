@@ -25,11 +25,11 @@ Design invariants (learned from production landing daemons):
     pre-verified `--gates-rc` bound to that exact `verified_head`; `--gates-rc 0`
     is never fabricated.
   - Auto-merged PRs (`queued_auto`) poll live PR state to confirm `MERGED` and
-    run the post-land hook instead of re-entering the open-PR merge gate.
-  - The queue never calls its callers: what happens after a confirmed merge is the
-    operator's post-land hook (`--post-land` / `GDD_POST_LAND`), run as
-    `<hook> --repo WORKTREE --goal GOAL --pr N --head SHA`; a failing hook stays
-    `close_pending` and is retried without re-merging.
+    run the post-land command instead of re-entering the open-PR merge gate.
+  - A confirmed merge runs one post-land command: the operator's hook (`--post-land`
+    / `GDD_POST_LAND`), else `gdd.py close` of the gdd package installed beside this
+    one, else nothing. It gets `--repo WORKTREE --goal GOAL --pr N --head SHA`; a
+    failing one stays `close_pending` and is retried without re-merging.
   - `--dry-run` skips remote/worktree mutations (`catchup_worktree`, marker comments,
     merge, queue writes) while still executing local read-only gate/merge checks.
   - Queue file updates are lock-serialized and reconciled against the latest
@@ -372,7 +372,7 @@ def resolve_configured_gates(cli_gates: list[str] | None, *, repo: str | Path | 
 
 
 def resolve_post_land(flag: str | None, *, repo: str | Path) -> str | None:
-    """The operator-only command run after a confirmed merge; None runs nothing."""
+    """The operator-only command that replaces gdd's close after a confirmed merge; None keeps it."""
     return skill_config.resolve("gdd", "GDD_POST_LAND", flag=flag, repo_root=repo, allow_repo=False)
 
 
@@ -508,19 +508,36 @@ def classify_merge_check(rc: int, payload: dict | None, raw_out: str) -> tuple[s
 def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str, *, cleanup: bool = True) -> tuple[str, str]:
     entry.merge_commit = merge_oid
     entry.merged_head = head_sha
-    # The merge already happened: whatever the hook does, keep the entry retryable.
+    step, note = "the post-land hook", ""
+    # The merge already happened: whatever runs now, keep the entry retryable.
     try:
         hook = entry.post_land or resolve_post_land(None, repo=entry.worktree)
+        # gdd is an optional flat sibling, not a declared dependency: it depends on this package.
+        gdd_cli = SCRIPT_DIR.parents[1] / "gdd" / "scripts" / "gdd.py"
+        command: list[str] = []
         if hook:
+            command = split_command(hook)
+        elif gdd_cli.is_file():
+            step, command = "gdd close", [sys.executable, "-B", str(gdd_cli), "close"]
+        else:
+            note = " (no post-land hook; gdd not found)"
+        if command:
             facts = ["--repo", entry.worktree, "--goal", entry.goal, "--pr", str(entry.pr), "--head", head_sha]
-            rc_c, c_out, c_err = _run([*split_command(hook), *facts], cwd=entry.worktree)
+            if step == "gdd close":
+                # `close` resolves its own base against `origin`; this entry may target another remote.
+                ref = f"refs/remotes/{entry.remote}/{entry.base_branch}"
+                rc_b, b_out, b_err = _run(["git", "-C", entry.worktree, "merge-base", ref, head_sha])
+                if rc_b != 0:
+                    raise QueueError(f"git merge-base {ref} failed: {(b_err or b_out).strip() or rc_b}")
+                facts += ["--base", b_out.strip()]
+            rc_c, c_out, c_err = _run([*command, *facts], cwd=entry.worktree)
             if rc_c != 0:
                 raise QueueError((c_err or c_out).strip() or f"exit {rc_c}")
     except (OSError, ValueError, QueueError, skill_config.ConfigError) as exc:
-        return "close_pending", f"merged {merge_oid[:12]} but the post-land hook failed: {exc}"
+        return "close_pending", f"merged {merge_oid[:12]} but {step} failed: {exc}"
     if cleanup:
         _cleanup_merged_branch_and_worktree(entry, head_sha)
-    return "landed", f"merged {merge_oid[:12]}" + ("" if hook else " (no post-land hook)")
+    return "landed", f"merged {merge_oid[:12]}{note}"
 
 
 def _poll_auto_merge(entry: QueueEntry, *, dry_run: bool = False) -> tuple[str, str]:
@@ -947,7 +964,7 @@ def build_parser() -> argparse.ArgumentParser:
     enq.add_argument("--allow-no-machine-review", action="store_true")
     enq.add_argument("--post-land", default=None,
                      help="command run after the merge is confirmed, with --repo/--goal/--pr/--head "
-                          "appended (default: GDD_POST_LAND; none runs nothing)")
+                          "appended (default: GDD_POST_LAND, else gdd's close when gdd is installed)")
     enq.set_defaults(func=cmd_enqueue)
 
     st = sub.add_parser("status", help="print queue entries and state")

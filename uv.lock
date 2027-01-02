@@ -22,7 +22,7 @@ wheels = [
 
 [[package]]
 name = "hoa-cli"
-version = "0.2.11"
+version = "0.2.12"
 source = { editable = "." }
 dependencies = [
     { name = "markdown-it-py" },

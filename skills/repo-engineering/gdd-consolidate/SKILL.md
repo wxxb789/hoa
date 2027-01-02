@@ -7,7 +7,7 @@ description: >-
   bloat, compress tests with C1 proof, and reconcile Core Design. Not for single-PR cleanup
   (ce-simplify-code), single-module design (codebase-design), or read-only review (hoa-reckon).
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "evidence-triggered architectural deepening, anti-rot consolidation, and Core Design reconciliation when churn or duplication signals warrant"
@@ -36,8 +36,8 @@ simplification, or deletion.
   accumulated AI slop/defensive bloat/excuse comments, compressing duplicated tests with C1
   mutation non-weakening proof, and reconciling `docs/core-design.md` / `.harness/` guards.
 - **Not for:** Single-PR local diff cleanup (use `ce-simplify-code`), read-only repository status
-  or roadmap reckoning without executing refactors (use `hoa-reckon`), or unattended
-  feature delivery (use `gdd`).
+  or roadmap reckoning without executing refactors (suggest the user run `hoa-reckon`), or
+  unattended feature delivery (suggest the user run `gdd`).
 
 ## Workflow (4 Phases)
 

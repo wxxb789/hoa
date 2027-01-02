@@ -352,7 +352,19 @@ class LandQueueLogicTests(unittest.TestCase):
         self.assertEqual(outcome, "dry_run")
         self.assertIn("auto-merge completed cccccccccccc", detail)
 
-    def _merge_with_hook(self, hook: str | None, env: dict[str, str]) -> tuple[str, list[list[str]]]:
+    def _installed(self, root: str, *, gdd: bool) -> tuple[Path, list[str]]:
+        """A flat skills root: gdd-pr-land's scripts folder and the close command of a sibling gdd."""
+        scripts = self.tmp / root / "gdd-pr-land" / "scripts"
+        scripts.mkdir(parents=True)
+        gdd_cli = self.tmp / root / "gdd" / "scripts" / "gdd.py"
+        if gdd:
+            gdd_cli.parent.mkdir(parents=True)
+            gdd_cli.touch()
+        return scripts, [sys.executable, "-B", str(gdd_cli), "close"]
+
+    def _merge_with_hook(
+        self, hook: str | None, env: dict[str, str], scripts: Path
+    ) -> tuple[str, str, list[list[str]]]:
         entry = lq.QueueEntry(
             pr=91, worktree=str(self.wt), goal="g91", state="queued_auto", queued_head=HEAD_A,
             post_land=hook,
@@ -363,6 +375,8 @@ class LandQueueLogicTests(unittest.TestCase):
         def fake_run(argv, cwd=None):
             if argv[:3] == ["gh", "pr", "view"]:
                 return 0, view, ""
+            if argv[0] == "git":
+                return 0, HEAD_B + "\n", ""
             seen.append(argv)
             if argv[0] == "broken-hook":
                 return 3, "", "ledger busy"
@@ -371,23 +385,60 @@ class LandQueueLogicTests(unittest.TestCase):
             return 0, "", ""
 
         clean = {"XDG_CONFIG_HOME": str(self.tmp / "cfg"), "GDD_POST_LAND": "", **env}
-        with mock.patch.dict(os.environ, clean), mock.patch.object(lq, "_run", side_effect=fake_run):
-            outcome, _ = lq.attempt_land_entry(entry)
-        return outcome, seen
+        with mock.patch.dict(os.environ, clean), mock.patch.object(lq, "_run", side_effect=fake_run), \
+                mock.patch.object(lq, "SCRIPT_DIR", scripts):
+            outcome, detail = lq.attempt_land_entry(entry)
+        return outcome, detail, seen
 
-    def test_post_land_hook_runs_after_a_confirmed_merge(self) -> None:
+    def test_a_confirmed_merge_runs_the_hook_or_else_the_sibling_gdd_close(self) -> None:
         facts = ["--repo", str(self.wt), "--goal", "g91", "--pr", "91", "--head", HEAD_A]
+        beside, close = self._installed("with-gdd", gdd=True)
+        alone, _ = self._installed("without-gdd", gdd=False)
         cases = (
-            ("entry", "close-goal --strict", {}, "landed", [["close-goal", "--strict", *facts]]),
-            ("configured", None, {"GDD_POST_LAND": "close-goal"}, "landed", [["close-goal", *facts]]),
-            ("none", None, {}, "landed", []),
-            ("fails", "broken-hook", {}, "close_pending", [["broken-hook", *facts]]),
-            ("cannot start", "absent-hook", {}, "close_pending", [["absent-hook", *facts]]),
-            ("cannot parse", None, {"GDD_POST_LAND": "close-goal 'open"}, "close_pending", []),
+            ("entry", "close-goal --strict", {}, beside, "landed", [["close-goal", "--strict", *facts]]),
+            ("configured", None, {"GDD_POST_LAND": "close-goal"}, beside, "landed",
+             [["close-goal", *facts]]),
+            ("default", None, {}, beside, "landed", [[*close, *facts, "--base", HEAD_B]]),
+            ("no gdd", None, {}, alone, "landed", []),
+            ("fails", "broken-hook", {}, beside, "close_pending", [["broken-hook", *facts]]),
+            ("cannot start", "absent-hook", {}, beside, "close_pending", [["absent-hook", *facts]]),
+            ("cannot parse", None, {"GDD_POST_LAND": "close-goal 'open"}, beside, "close_pending", []),
         )
-        for label, hook, env, outcome, calls in cases:
+        details: dict[str, str] = {}
+        for label, hook, env, scripts, outcome, calls in cases:
             with self.subTest(label):
-                self.assertEqual(self._merge_with_hook(hook, env), (outcome, calls))
+                got, details[label], seen = self._merge_with_hook(hook, env, scripts)
+                self.assertEqual((got, seen), (outcome, calls))
+        # A missing gdd is reported: its landing line is not the one of a landing that closed the goal.
+        self.assertNotEqual(details["no gdd"], details["default"])
+
+    def test_a_failed_default_close_stays_pending_and_is_retried_alone(self) -> None:
+        beside, close = self._installed("with-gdd", gdd=True)
+        entry = lq.QueueEntry(pr=92, worktree=str(self.wt), goal="g92", state="queued_auto", queued_head=HEAD_A)
+        view = json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": "c" * 40}})
+        exits = iter((1, 0))
+        seen: list[list[str]] = []
+
+        def fake_run(argv: list[str], cwd: str | None = None) -> tuple[int, str, str]:
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, view, ""
+            if argv[0] == "git":
+                return 0, HEAD_A + "\n", ""
+            seen.append(argv)
+            return next(exits), "", "ledger busy"
+
+        clean = {"XDG_CONFIG_HOME": str(self.tmp / "cfg"), "GDD_POST_LAND": ""}
+        states = []
+        with mock.patch.dict(os.environ, clean), mock.patch.object(lq, "_run", side_effect=fake_run), \
+                mock.patch.object(lq, "SCRIPT_DIR", beside):
+            for now in (100.0, 500.0):
+                lq.process_one_cycle(
+                    [entry], now=now, retry_interval=300.0, starve_threshold=3, max_blocked_attempts=3
+                )
+                states.append((entry.state, entry.close_attempts))
+        self.assertEqual(states, [("close_pending", 1), ("landed", 1)])
+        facts = ["--repo", str(self.wt), "--goal", "g92", "--pr", "92", "--head", HEAD_A]
+        self.assertEqual(seen, [[*close, *facts, "--base", HEAD_A]] * 2)
 
     def test_enqueue_records_the_hook_and_refuses_a_repository_one(self) -> None:
         qfile = self.tmp / "q.json"
@@ -604,6 +655,17 @@ class CatchupGitTests(unittest.TestCase):
         git(self.wt, "commit", "-q", "-m", "pr1")
         git(self.wt, "push", "-q", "-u", "origin", "feat/pr1")
 
+        # A landing here runs the real `gdd.py close`: keep the operator's ledger and settings out of it.
+        self.ledger = self.tmp / "ledger.tsv"
+        isolated = mock.patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.tmp / "cfg"),
+            "GDD_POST_LAND": "",
+            "GDD_BASE_BRANCH": "",
+            "GDD_STATE_FILE": str(self.ledger),
+        })
+        isolated.start()
+        self.addCleanup(isolated.stop)
+
     def test_catchup_accepts_disjoint_main_advance(self) -> None:
         (self.main / "b.txt").write_text("b1\nb2\n", encoding="utf-8")
         git(self.main, "add", "b.txt")
@@ -650,7 +712,7 @@ class CatchupGitTests(unittest.TestCase):
         with self.assertRaisesRegex(lq.QueueError, "worktree does not exist"):
             lq.validate_git_worktree(str(self.tmp / "missing-wt"))
 
-    def _run_with_stubbed_gh_and_close(self, pr_head: str, merge_oid: str):
+    def _run_with_stubbed_gh(self, pr_head: str, merge_oid: str):
         real_run = lq._run
 
         def fake_run(argv, cwd=None):
@@ -679,14 +741,38 @@ class CatchupGitTests(unittest.TestCase):
             gates_rc=0,
         )
         with (
-            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(pr_head, "1" * 40)),
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh(pr_head, "1" * 40)),
             mock.patch.object(lq.time, "sleep"),
         ):
             outcome, detail = lq.attempt_land_entry(e)
         self.assertEqual(outcome, "landed", detail)
+        header, row = (line.split("\t") for line in self.ledger.read_text(encoding="utf-8").splitlines())
+        closed = dict(zip(header, row))
+        self.assertEqual(
+            (closed["goal"], closed["stage"], closed["pr"], closed["head_sha"]), ("g335", "done", "335", pr_head)
+        )
         self.assertFalse(self.wt.exists())
         self.assertEqual(git(self.main, "branch", "--list", "feat/pr1"), "")
         self.assertEqual(git(self.main, "ls-remote", "--heads", "origin", "feat/pr1"), "")
+
+    def test_default_close_records_the_base_of_the_entry_remote_and_branch(self) -> None:
+        git(self.main, "push", "-q", "origin", "main:release")
+        git(self.main, "remote", "rename", "origin", "upstream")
+        base = git(self.main, "rev-parse", "HEAD")
+        pr_head = git(self.wt, "rev-parse", "HEAD")
+        e = lq.QueueEntry(
+            pr=336, worktree=str(self.wt), goal="g336", remote="upstream", base_branch="release",
+            allow_no_machine_review=True, verified_head=pr_head, gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh(pr_head, "2" * 40)),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed", detail)
+        header, row = (line.split("\t") for line in self.ledger.read_text(encoding="utf-8").splitlines())
+        closed = dict(zip(header, row))
+        self.assertEqual((closed["goal"], closed["base_sha"], closed["head_sha"]), ("g336", base, pr_head))
 
     def test_landing_preserves_dirty_linked_worktree_and_local_branch(self) -> None:
         pr_head = git(self.wt, "rev-parse", "HEAD")
@@ -701,7 +787,7 @@ class CatchupGitTests(unittest.TestCase):
             gates_rc=0,
         )
         with (
-            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(pr_head, "2" * 40)),
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh(pr_head, "2" * 40)),
             mock.patch.object(lq.time, "sleep"),
         ):
             outcome, detail = lq.attempt_land_entry(e)
@@ -734,7 +820,7 @@ class CatchupGitTests(unittest.TestCase):
             gates_rc=0,
         )
         with (
-            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(merged_head, "3" * 40)),
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh(merged_head, "3" * 40)),
             mock.patch.object(lq.time, "sleep"),
         ):
             outcome, detail = lq.attempt_land_entry(e)
@@ -767,7 +853,7 @@ class CatchupGitTests(unittest.TestCase):
             gates_rc=0,
         )
         with (
-            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(merged_head, "4" * 40)),
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh(merged_head, "4" * 40)),
             mock.patch.object(lq.time, "sleep"),
         ):
             outcome, detail = lq.attempt_land_entry(e)

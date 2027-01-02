@@ -6,7 +6,7 @@ description: >-
   directories, deduplicate identical artifacts, and repair manifests, receipts, and links bound to
   old paths. Not for exact-deliverable.
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "merge overlapping research streams into one project and repair the records that bound the old paths"
@@ -22,8 +22,9 @@ into B, delete A, dedup B, then review the union and evolve the deliverable. Thi
 relocation + reconciliation problem, not a copy-paste: research repos bind artifact paths in
 manifests, receipts, study-control records and navigation docs.
 
-If the evolved deliverable has a length/format contract, assemble and QA it with the discipline
-of `exact-deliverable`; this skill covers the merge and reconciliation around it.
+If the evolved deliverable has a length/format contract, suggest the user run `exact-deliverable`
+to assemble and QA it; the model cannot invoke it. This skill covers the merge and reconciliation
+around it.
 
 ## Procedure
 

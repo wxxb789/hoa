@@ -22,8 +22,8 @@ for a full prune):
 Give each assessed skill exactly one: `keep`, `keep explicit-only`, `merge into <name>`,
 `cut`, `needs A/B`, or `needs owner`. State the evidence that earns it. Do not equate no
 observed usage with no value. `keep explicit-only` is for valuable manual workflows; verify that
-required sibling Read links still resolve. A single skill needing deeper judgment goes to
-`hoa-skill-review`; provenance and upstream freshness stay with `hoa-skill-curate`.
+required sibling Read links still resolve. For a single skill needing deeper judgment, suggest
+the user run `hoa-skill-review`; provenance and upstream freshness stay with `hoa-skill-curate`.
 
 For a locally authored skill with no upstream, the owner's rule is **180 days unloaded, or
 never loaded** makes it a cut candidate, unless current projects suggest a plausible near-term
