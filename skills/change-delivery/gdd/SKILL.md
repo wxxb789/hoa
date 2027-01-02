@@ -6,7 +6,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "98"
+  revision: "99"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -103,7 +103,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_SKILLS_ROOT` | override custom sibling route root | lexical sibling skills root |
 | `GDD_LAUNCHER`, `GDD_AGENT`, `GDD_PROFILE`, `GDD_MODEL`, `GDD_THINKING`, `GDD_MAX_TIME`, `GDD_OMP_STAGE_SKILLS` | launcher/agent/OMP-profile, model/thinking/max-time (`flag > plan > env > skills.toml`), and OMP stage-scoped skills (`all` opts out of default `--no-skills`; or `stage=skill`, e.g. `review=ce-code-review`, so `review` can discover installed skills) | bundled `scripts/agent_run.py` with 8 built-in CLI routes (`scripts/routes/`, default `omp`), unset model/thinking/profile, `--no-skills` on staged OMP runs (zero-overhead isolation); opt-in orchestrator adapters in `scripts/adapters/{orca,paseo}-run.py` |
 | `GDD_RUN_DETACH` | detach mode: `auto`, `systemd`, `launchd`, `setsid`, `windows`, or environment-only `tmux` / `herdr` | `auto` (Linux user unit, macOS LaunchAgent, POSIX double fork, or native Windows) |
-| `GDD_TEMPLATES`, `GDD_GOAL_GLOB` | stage-template root; goal-contract glob | the bundled `references/stage-templates`; `docs/goals/*<goal>*.md` |
+| `GDD_TEMPLATES`, `GDD_GOAL_GLOB`, `GDD_STAGES` | stage-template root; goal-contract glob; skills bound to [stage slots](references/stage-slots.md) (operator-only) | the bundled `references/stage-templates`; `docs/goals/*<goal>*.md`; none |
 | `GDD_BASE_BRANCH` | default base branch name (`gdd.py stage/commit/close/status` and `delivery-state.py show`) | remote `HEAD` (`origin/HEAD`), else `main` |
 | `GDD_CYCLE_TIMING` | opt in to the active-time dispatch cap and status timing (operator-only) | off |
 | `GDD_CI_BUDGET`, `GDD_CI_WASTE` | delivery-pipeline budget checked at the start of a chain ([phase 1](references/phases/01-branch-dispatch.md)): wall-clock ceiling for the median green push run on the base, and the failed + cancelled share of recent runs above which CI is fixed before feature goals | `30m` / `30%` |

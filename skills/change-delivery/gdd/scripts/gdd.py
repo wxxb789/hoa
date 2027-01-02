@@ -47,6 +47,7 @@ Environment or operator config file:
     GDD_OMP_STAGE_SKILLS
                     OMP stage-scoped skill control (`all` opts out of default
                     `--no-skills`; or `stage=skill` / JSON map for `--skill`)
+    GDD_STAGES      skills bound to stage slots, JSON (references/stage-slots.md)
 
 All keys above resolve through the shared resolver: flag, then run plan role
 (where applicable), then environment, then [gdd] in
@@ -82,8 +83,8 @@ sidecar failure warns on stderr and never affects the run or the ledger.
 # the nonconvergence engine and the freeze gate. Older interpreters ignore the name and import
 # eagerly. None of these modules has an import side effect a light verb depends on.
 __lazy_modules__ = [
-    "agent_run", "freeze_gate", "gdd_commit", "gdd_launch", "gdd_plan", "gdd_stage",
-    "gdd_wave2", "nonconvergence", "repo_identity", "stage_result",
+    "agent_run", "freeze_gate", "gdd_commit", "gdd_launch", "gdd_plan", "gdd_slots",
+    "gdd_stage", "gdd_wave2", "nonconvergence", "repo_identity", "stage_result",
 ]
 
 import argparse
@@ -103,6 +104,7 @@ if SCRIPT_DIR not in sys.path:
 sys.dont_write_bytecode = True  # no __pycache__ inside an installed skill
 import agent_run as agent_run
 import gdd_process
+import gdd_slots
 import skill_config
 import stage_result
 from gdd_commit import (
@@ -253,6 +255,8 @@ def cmd_stage(args):
         )
     if getattr(args, "probe_report", None) is not None and args.stage != "review":
         fail(f"--probe-report is only consumed by the read-only review stage, not {args.stage}")
+    if args.land and args.stage != "fix":
+        fail(f"--land marks a fix for a refused merge (the land-fix slot), not {args.stage}")
 
     # Timing is operator-only; don't discover a repo just to reject a mechanical stage.
     timing_setting = config("GDD_CYCLE_TIMING", default="", repo=False, allow_repo=False)
@@ -367,6 +371,9 @@ def cmd_stage(args):
 
     if mechanical_error is not None:
         fail(mechanical_error)
+    slots = gdd_slots.goal_slots(repo, plan, args.bind or ())
+    if isinstance(slots, gdd_slots.SlotProblem):
+        return slots.refuse()
     templates = os.path.expanduser(
         config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, allow_repo=False)
     )
@@ -498,6 +505,7 @@ def cmd_stage(args):
         args.stage, rendered, getattr(args, "probe_report", None), expected_head=head
     )
     notes = (plan or {}).get("notes") or []
+    rendered = gdd_slots.attach(rendered, slots.for_stage("land-fix" if args.land else args.stage))
     prompt_path = write_stage_prompt(
         task_root(), repo_name, args.goal, args.stage, rendered, notes
     )
@@ -713,7 +721,11 @@ def cmd_setup(args):
         merge_plans_fn=merge_plans,
     )
     path = run_plan_path(repo_name, args.goal)
-    write_run_plan(path, merge_plans(effective_defaults, override))
+    plan = merge_plans(effective_defaults, override)
+    slots = gdd_slots.goal_slots(repo, plan)
+    if isinstance(slots, gdd_slots.SlotProblem):
+        return slots.refuse()
+    write_run_plan(path, plan)
     setup_note = f"plan={path}" + (f" tier={selected_tier}" if selected_tier else "")
     ledger_append(repo, args.goal, "setup", "-", "-", "-", note=setup_note)
     print(f"run plan: {path}")
@@ -850,6 +862,7 @@ Environment or operator config file:
   GDD_OMP_STAGE_SKILLS
                   OMP stage-scoped skill control (`all` opts out of default
                   `--no-skills`; or `stage=skill` / JSON map for `--skill`)
+  GDD_STAGES      skills bound to stage slots, JSON (references/stage-slots.md)
 
 All keys above also resolve from [gdd] in $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}
 (fallback ~/.config/hoa/skills.toml); only GDD_GOAL_GLOB is allowlisted in <repo>/.hoa/skills.*.
@@ -943,6 +956,8 @@ def build_parser():
         help="exact skill name or path forwarded as --no-skills --skill <path> on OMP (repeatable)",
     )
     stage.add_argument("--templates", default=None, help="template directory")
+    stage.add_argument("--bind", action="append", metavar="SLOT=SKILL", help="bind a stage slot to a skill (repeatable)")
+    stage.add_argument("--land", action="store_true", help="a fix for a refused merge: the land-fix slot")
     stage.add_argument(
         "--guidance-file",
         default=None,

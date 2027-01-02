@@ -162,7 +162,10 @@ def resolve_rates_path(
         return Path(env_value).expanduser()
     cfg = config_path("mirror")
     if cfg.is_file():
-        section = read_skills_config(cfg).get("mirror", {})
+        # Another skill's nested operator tables (`[gdd.stages]`) must not fail this lookup.
+        section = read_skills_config(cfg, allow_structured_tables=True).get(
+            "mirror", {}
+        )
         value = (
             section.get("rates_file") or section.get("HOA_MIRROR_RATES_FILE") or ""
         ).strip()

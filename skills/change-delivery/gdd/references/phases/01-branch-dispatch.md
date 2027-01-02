@@ -54,6 +54,8 @@ Ask the owner once, in one round, only for what `GDD_RUN_PLAN_DEFAULTS` does not
 - budgets: `rounds` per stage, plan-wide `max_time`, optional `token_cap`;
 - `notes`.
 
+A plan may also bind skills to [stage slots](../stage-slots.md) under `stages`.
+
 Do not re-ask mid-run. Change the plan only on the owner's request, by re-running setup. Setup validates the plan
 and names the offending key: `max_time` accepts the launcher's duration grammar (`90`, `90s`, `0.5h`); a numeric
 value is forwarded in plain decimal (`30.5`, never `1e-05`) and judged in that form; zero, overflow and non-finite

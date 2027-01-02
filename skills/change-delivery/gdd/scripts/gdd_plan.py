@@ -13,6 +13,7 @@ from pathlib import Path
 
 import agent_run
 import gdd_process
+import gdd_slots
 import skill_config
 
 SKILL = "gdd"
@@ -21,6 +22,7 @@ STAGE_BUDGETS = {"implement": 2, "simplify": 2, "apply": 2, "review": 2, "fix": 
 RUN_PLAN_ROLE_FIELDS = ("agent", "model", "thinking", "max_time", "profile")
 RUN_PLAN_SUBROLE_FIELDS = ("agent", "model", "thinking", "max_time", "profile")
 RUN_PLAN_TOP_KEYS = (
+    "stages",
     "roles",
     "budgets",
     "notes",
@@ -356,6 +358,9 @@ def plan_problem(plan, *, _allow_tiers=True):
     for index, note in enumerate(notes):
         if not isinstance(note, str):
             return f"run plan: 'notes[{index}]' must be a string"
+    if plan.get("stages") is not None:
+        if problem := gdd_slots.table_problem(plan["stages"]):
+            return f"run plan: {problem.key}: {problem.detail}"
     return None
 
 
@@ -388,6 +393,9 @@ def merge_plans(defaults, override):
             budgets[key] = default_budgets[key]
     if budgets:
         merged["budgets"] = budgets
+    stages = gdd_slots.merge_tables(defaults.get("stages") or {}, override.get("stages") or {})
+    if stages:
+        merged["stages"] = stages
     if "notes" in override:
         merged["notes"] = override["notes"]
     elif "notes" in defaults:

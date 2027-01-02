@@ -39,6 +39,10 @@ resolve against the repo root (`--guidance-file` resolves against the caller's c
 stages (`review`, `simplify`) ignore ambient `GDD_WORKER_GUIDANCE_FILE` and reject explicit
 `--guidance-file`. When unset, rendered prompts are unchanged.
 
+A bound [stage slot](stage-slots.md) appends that skill's `SKILL.md` after the rendered template;
+unbound slots leave the prompt unchanged. A fix for a refused merge is `gdd.py stage --stage fix
+--land`, which applies the `land-fix` slot.
+
 `${GATES}` is free-form text substituted verbatim, not a command object: when the repo supports it,
 pass one runnable command with an explicit working directory through `--gates`; otherwise the worker
 runs each gate as given.

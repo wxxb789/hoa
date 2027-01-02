@@ -13,6 +13,7 @@ from unittest.mock import patch
 from hoa_cli.cli import main
 from hoa_cli.config import ConfigError, resolve_endpoint
 from hoa_cli.decisions.client import parse_decisions_response
+from hoa_cli.mirror.rates import resolve_rates_path
 
 
 def stage(marker="baseline"):
@@ -252,6 +253,16 @@ class HoaCliTests(unittest.TestCase):
             resolve_endpoint("rubric-judge", env=env, repo_root=repo)
         self.assertIn(str(untrusted.resolve()), str(error.exception))
         self.assertIn("gdd.tiers", str(error.exception))
+
+    def test_mirror_rates_lookup_reads_past_another_skills_nested_tables(self) -> None:
+        xdg = self.root / "xdg"
+        (xdg / "hoa").mkdir(parents=True)
+        (xdg / "hoa" / "skills.toml").write_text(
+            '[mirror]\nrates_file = "rates.json"\n[gdd.stages]\nreview = "rv"\n',
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)}, clear=True):
+            self.assertEqual(resolve_rates_path(None), Path("rates.json"))
 
     def test_endpoint_config_errors_name_section_key_and_bad_line_or_encoding(self):
         config = self.root / "hoa" / "skills.yaml"

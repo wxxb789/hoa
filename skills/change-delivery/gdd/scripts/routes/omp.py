@@ -10,6 +10,7 @@ from pathlib import Path
 import agent_run
 import skill_config
 from agent_run import Route, flags, fold_message_events, message_succeeded
+from skill_lookup import find_skill
 
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 
 _OPT_OUT_VALUES = frozenset({"all", "on", "true", "1", "with-skills"})
 _OPT_IN_NO_SKILLS = frozenset({"none", "off", "false", "0", "no-skills"})
-_SAFE_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*$", re.DOTALL | re.MULTILINE)
 _HIDDEN_RE = re.compile(
     r"^(?:disable-model-invocation|disableModelInvocation|hide):[ \t]*(?:true|True|TRUE)[ \t]*(?:#.*)?$",
@@ -71,22 +71,6 @@ def _parse_stage_skills_config(raw: str | None) -> tuple[bool | None, dict[str, 
     return None, stage_map
 
 
-def _find_skill_in_root(resolved_root: Path, skill_name: str) -> str | None:
-    """Resolve a literal skill name under a flat or category-grouped skills root (no glob)."""
-    flat = resolved_root / skill_name / "SKILL.md"
-    if flat.is_file():
-        return str(flat)
-    try:
-        children = sorted(p for p in resolved_root.iterdir() if p.is_dir())
-    except OSError:
-        return None
-    for category_dir in children:
-        candidate = category_dir / skill_name / "SKILL.md"
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 def _resolve_skill_path(spec: str) -> str | None:
     """Resolve a skill file path, skill directory, or literal skill name safely to an existing path."""
     cleaned = spec.strip()
@@ -99,34 +83,12 @@ def _resolve_skill_path(spec: str) -> str | None:
         skill_md = direct / "SKILL.md"
         if skill_md.is_file():
             return str(skill_md.resolve())
-    if any(ch in cleaned for ch in "*?[]"):
-        return None
-    if _SAFE_SKILL_NAME_RE.fullmatch(cleaned) and cleaned not in (".", ".."):
-        roots: list[Path] = []
-        try:
-            roots.append(agent_run.skills_root())
-        except Exception:
-            pass
-        home = Path(os.path.expanduser("~"))
-        roots.extend((home / ".agents" / "skills", home / ".omp" / "agent" / "skills"))
-        seen: set[Path] = set()
-        for root in roots:
-            if not root.is_dir():
-                continue
-            try:
-                resolved_root = root.resolve()
-            except OSError:
-                continue
-            if resolved_root in seen:
-                continue
-            seen.add(resolved_root)
-            if found := _find_skill_in_root(resolved_root, cleaned):
-                return found
-            parent_root = resolved_root.parent
-            if parent_root != resolved_root and parent_root.is_dir():
-                if found := _find_skill_in_root(parent_root, cleaned):
-                    return found
-    return None
+    try:
+        primary = agent_run.skills_root()
+    except Exception:
+        primary = None
+    found = find_skill(cleaned, primary)
+    return str(found) if found else None
 
 
 def _is_hidden_skill(skill_md: str) -> bool:
