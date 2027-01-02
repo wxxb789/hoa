@@ -9,7 +9,7 @@
     {
       "name": "hoa",
       "source": "./skills",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Portable engineering, research, and goal-driven delivery (GDD) skills for coding agents with C++ zero-overhead opt-in packs.",
       "author": {
         "name": "wxxb789",
@@ -79,7 +79,7 @@
     {
       "name": "hoa-change-delivery",
       "source": "./skills/change-delivery",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Decide, hand off, steer and ship a change: design docs, specs, goal files, staged CLI runs, tmux agent panes, operator-run hosts, alignment checks, spin breaks, candidate revision, releases.",
       "author": {
         "name": "wxxb789",
@@ -111,7 +111,7 @@
     {
       "name": "hoa-repo-engineering",
       "source": "./skills/repo-engineering",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Build or restructure code and repo machinery correctly: .NET builds and NuGet locks, static-site image pipelines, vendored upstream trees, check harnesses, scheduled Git sync, consolidation sweeps.",
       "author": {
         "name": "wxxb789",
@@ -138,7 +138,7 @@
     {
       "name": "hoa-verification",
       "source": "./skills/verification",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Verdicts and diagnoses on what already exists: hermetic probes, fail-closed gates, handoff and report audits, benchmarks, LLM and web latency, secret leaks, SSH forensics, rubric scoring and tuning.",
       "author": {
         "name": "wxxb789",
@@ -170,7 +170,7 @@
     {
       "name": "hoa-research-writing",
       "source": "./skills/research-writing",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Find sources and write from them: web and X search, OCR corpus extraction, research-run merging, sourced analysis, claim boundaries, exact-count drafts and publishable prose.",
       "author": {
         "name": "wxxb789",
@@ -198,7 +198,7 @@
     {
       "name": "hoa-practice-reflection",
       "source": "./skills/practice-reflection",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Look back over completed work, never the current session: mine session history and memory for guardrails, retro practice across repos, reckon with one repository's practices. Reports only.",
       "author": {
         "name": "wxxb789",
@@ -222,7 +222,7 @@
     {
       "name": "hoa-agent-equipment",
       "source": "./skills/agent-equipment",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Skills and what agents run on: create, review, port, curate and audit skills; rewrite standing instructions, persona and permissions; keep model and approval settings equal across coding CLIs.",
       "author": {
         "name": "wxxb789",

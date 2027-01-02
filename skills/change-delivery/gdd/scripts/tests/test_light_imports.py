@@ -32,3 +32,17 @@ def test_light_invocations_leave_heavy_modules_unimported(argv: list[str]) -> No
     imported = {line.rsplit("|", 1)[-1].strip() for line in proc.stderr.splitlines() if "|" in line}
     assert imported & set(HEAVY) == set()
     assert "usage:" in proc.stdout
+
+
+def test_kernel_and_store_import_without_the_runner_modules() -> None:
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS)!r})\n"
+        "import gdd_kernel, gdd_kernel_types, gdd_store\n"
+        "print(sorted({'agent_run', 'nonconvergence', 'gdd_plan'} & set(sys.modules)))\n"
+    )
+    proc = gdd_process.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", timeout=60
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "[]"

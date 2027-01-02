@@ -17,10 +17,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Literal, get_args
 
-from agent_run import KILLED_EXITS, TIMEOUT_EXIT
 from gdd_kernel_types import (
     DEFAULT_POLICY,
+    KILLED_EXITS,
     NOTIFICATIONS,
+    TIMEOUT_EXIT,
     AgentStage,
     Approved,
     AskModel,
@@ -60,6 +61,7 @@ from gdd_kernel_types import (
     Step,
     StepDone,
     Stop,
+    diff_grew,
 )
 from goal_headers import (
     MAX_FULL_CYCLE_HOURS,
@@ -69,7 +71,6 @@ from goal_headers import (
     oracle_required,
     state_header,
 )
-from nonconvergence import stop_reasons
 
 
 # A transition's result. `None` effects mean the pending ones stay outstanding.
@@ -549,13 +550,13 @@ def _must_fix(goal_state: GoalState, event: RunDone, policy: Policy) -> _Next:
 
 
 def _grown(goal_state: GoalState, net_loc: int) -> tuple[GoalState, str]:
-    """Nonconvergence's `diff_growth` stop for a diff of `net_loc` lines: why it fires, or "".
+    """The `diff_growth` stop for a diff of `net_loc` lines: why it fires, or "".
 
     A stop moves the baseline to this size. A check that passes ends the growth spell, so the next
     growth gets its own justified retry.
     """
     first = goal_state.initial_net_loc
-    if not stop_reasons([], net_loc=net_loc, initial_net_loc=first):
+    if not diff_grew(first, net_loc):
         return replace(goal_state, growth_retried=False), ""
     why = f"diff_growth: net lines grew from {first} to {net_loc}"
     return replace(goal_state, initial_net_loc=net_loc), why

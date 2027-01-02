@@ -5,6 +5,12 @@ its own iterations in `metadata.revision`; `project.version` in `pyproject.toml`
 `hoa-cli` package and the generated plugin manifests, not the skills. Earlier entries retain the retired project `VERSION` numbers and historical per-skill
 versions.
 
+## 2027-01-02
+
+- `gdd`: the v2 kernel, its types and the store no longer import `agent_run`, `nonconvergence` or
+  `gdd_plan`; the constants and path helpers they share now live on the kernel side. No behaviour
+  change.
+
 ## 2026-12-31
 
 - **Breaking for `gdd`:** `--failover-from`, run-plan tiers (`--tier`, `tiers`, `GDD_TIERS`),
