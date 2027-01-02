@@ -59,7 +59,7 @@ set them.
 | `GDD_BOT_REVIEW_AUTHORS` | review-bot logins whose exact-head review counts as machine review ([review-bot evidence](references/bot-review-loop.md#review-bot-evidence)) | none (bot source off) |
 | `GDD_GATES` | JSON array of local gate commands for `land-queue.py` and `restack.py` (`--gate`) | none |
 | `GDD_LAND_QUEUE` | landing queue file (`--queue`) | `${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/land-queue.json` |
-| `GDD_POST_LAND` | command the queue runs after a confirmed merge (`--post-land`) | none (runs nothing) |
+| `GDD_POST_LAND` | command the queue runs after a confirmed merge (`--post-land`) | `gdd.py close` of the `gdd` package beside this one; nothing without it |
 | `GDD_BASE_BRANCH` | base branch `restack.py` rebases onto (`--base`) | remote `HEAD`, else `main` |
 | `GDD_GENERATORS` | JSON array of commands `restack.py` regenerates with (`--generate`) | the tracked `.harness/generate_*.py` |
 | `GDD_SHIPPED_PATHS` | JSON array of pathspecs whose change raises `project.version` (`--shipped`) | `SHIPPED_PATHS` in `.harness/version.py` |

@@ -13,13 +13,10 @@ uv run <gdd-skill>/../gdd-pr-land/scripts/pr-merge-check.py <pr> --repo <path> -
    the reviewer, or `none`.
 2. **Merge-time version precondition.** After the rebase, run the gate the project **profile**
    declares for merge time. A repo whose profile declares none skips it: it is not generic protocol.
-3. **More than one active lane:** land through `gdd-pr-land`'s `land-queue.py`, with gdd's ledger
-   close as the post-land hook (`--post-land` at `enqueue`, or `GDD_POST_LAND`; absolute path):
-
-   ```text
-   uv run <gdd-skill>/scripts/gdd.py close
-   ```
-
+3. **More than one active lane:** land through `gdd-pr-land`'s `land-queue.py`. After a confirmed
+   merge it records gdd's ledger close itself (`gdd.py close`). A configured post-land hook
+   (`--post-land` at `enqueue`, or `GDD_POST_LAND`) replaces that close, so a hook that must keep
+   the ledger runs `gdd.py close` itself.
 4. **Base moved:** `gdd-pr-land`'s `restack.py` rebases the PR worktree and redoes its bumps; the
    new head needs new review and gates.
 
