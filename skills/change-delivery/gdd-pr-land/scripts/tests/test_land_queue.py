@@ -653,11 +653,12 @@ class CatchupGitTests(unittest.TestCase):
         git(self.wt, "commit", "-q", "-m", "pr1")
         git(self.wt, "push", "-q", "-u", "origin", "feat/pr1")
 
-        # A landing here runs the real `gdd.py close`: keep its ledger and config out of the operator's.
+        # A landing here runs the real `gdd.py close`: keep the operator's ledger and settings out of it.
         self.ledger = self.tmp / "ledger.tsv"
         isolated = mock.patch.dict(os.environ, {
             "XDG_CONFIG_HOME": str(self.tmp / "cfg"),
             "GDD_POST_LAND": "",
+            "GDD_BASE_BRANCH": "",
             "GDD_STATE_FILE": str(self.ledger),
         })
         isolated.start()
